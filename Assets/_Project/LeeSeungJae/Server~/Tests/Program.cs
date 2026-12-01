@@ -31,10 +31,13 @@ internal sealed partial class TestSuite
             // The standalone test process has its own environment. Both hosts use
             // the in-memory transport even if the developer normally has a real key.
             Environment.SetEnvironmentVariable("OPENAI_API_KEY", null);
+            Environment.SetEnvironmentVariable("GEMINI_API_KEY", null);
+            Environment.SetEnvironmentVariable("GOOGLE_API_KEY", null);
             await suite.RunHostAsync(suite.CheckNoKeyAsync);
             Environment.SetEnvironmentVariable("OPENAI_API_KEY", KeyMarker);
             await suite.RunHostAsync(suite.CheckGatewayAsync);
             suite.CheckLogs();
+            await suite.CheckGeminiProviderAsync();
             Console.WriteLine($"PASS {suite.passed} offline gateway checks.");
             return 0;
         }

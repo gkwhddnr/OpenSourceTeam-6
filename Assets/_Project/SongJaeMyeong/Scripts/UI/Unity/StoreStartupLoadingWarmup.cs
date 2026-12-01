@@ -268,6 +268,17 @@ namespace OpenSourceTeam6.UI.Unity
                 transientMaterials.Add(mat);
                 TryAddUniqueMaterial(mat, seenVariantKeys, targetList);
             }
+
+            Shader urpUnlit = Shader.Find("Universal Render Pipeline/Unlit");
+            if (urpUnlit != null && targetList.Count < MaxNonCharacterProxyCount)
+            {
+                Material waterMat = new Material(urpUnlit) { name = "Warmup_FloodWaterUnlit" };
+                if (waterMat.HasProperty("_Surface")) waterMat.SetFloat("_Surface", 1f);
+                waterMat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                waterMat.renderQueue = 3000;
+                transientMaterials.Add(waterMat);
+                TryAddUniqueMaterial(waterMat, seenVariantKeys, targetList);
+            }
         }
 
         private Transform CreateCharacterWarmupProxy(GameObject baseCharPrefab, Material targetMat, int index)

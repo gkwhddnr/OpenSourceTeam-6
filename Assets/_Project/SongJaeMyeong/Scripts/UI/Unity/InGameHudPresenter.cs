@@ -9,6 +9,14 @@ using UnityEngine.UI;
 namespace OpenSourceTeam6.UI.Unity
 {
     using Time = UnityEngine.Time;
+
+    public enum ChatLogSenderKind
+    {
+        Player = 0,
+        Employee = 1,
+        System = 2
+    }
+
     public sealed class InGameHudPresenter : MonoBehaviour
     {
         [Header("Root")]
@@ -104,6 +112,7 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 openCommandOverlayButton.onClick.AddListener(HandleOpenOverlayClicked);
             }
+            UiCrispTypographyUtility.ApplyToHierarchy(hudRoot != null ? hudRoot : gameObject);
         }
 
         private void OnDisable()
@@ -157,21 +166,36 @@ namespace OpenSourceTeam6.UI.Unity
                 EnsureDockChatHistoryWidgets();
                 ApplyChatHistoryExpandedState();
                 RefreshChatHistoryView();
+                UiCrispTypographyUtility.ApplyToHierarchy(target);
             }
         }
 
+        private const string PlayerChatColorHex = "#FFFFFF";
+        private const string EmployeeChatColorHex = "#66B8FF";
+        private const string SystemChatColorHex = "#5CE08A";
+
         public void AppendChatLog(string speakerLabel, string message, bool isEmployee = false)
+        {
+            string cleanSpeaker = string.IsNullOrWhiteSpace(speakerLabel) ? string.Empty : speakerLabel.Trim();
+            ChatLogSenderKind senderKind = (cleanSpeaker == "안내" || cleanSpeaker == "시스템")
+                ? ChatLogSenderKind.System
+                : (isEmployee ? ChatLogSenderKind.Employee : ChatLogSenderKind.Player);
+            AppendChatLog(speakerLabel, message, senderKind);
+        }
+
+        public void AppendChatLog(string speakerLabel, string message, ChatLogSenderKind senderKind)
         {
             if (string.IsNullOrWhiteSpace(message)) return;
 
-            string cleanSpeaker = string.IsNullOrWhiteSpace(speakerLabel)
-                ? (isEmployee ? "알바" : "사장")
-                : speakerLabel.Trim();
+            string fallbackSpeaker = senderKind == ChatLogSenderKind.Employee
+                ? "알바"
+                : (senderKind == ChatLogSenderKind.System ? "시스템" : "사장");
+            string cleanSpeaker = string.IsNullOrWhiteSpace(speakerLabel) ? fallbackSpeaker : speakerLabel.Trim();
             string cleanMessage = message.Trim();
-            string tagColor = cleanSpeaker == "안내"
-                ? "#A8C4DF"
-                : (isEmployee ? "#8CE9D4" : "#FFD97D");
-            string entry = $"<color={tagColor}>[{cleanSpeaker}]</color>  {cleanMessage}";
+            string colorHex = senderKind == ChatLogSenderKind.Employee
+                ? EmployeeChatColorHex
+                : (senderKind == ChatLogSenderKind.System ? SystemChatColorHex : PlayerChatColorHex);
+            string entry = $"<color={colorHex}>[{cleanSpeaker}]  {cleanMessage}</color>";
 
             if (chatHistoryEntries.Count > 0 &&
                 string.Equals(chatHistoryEntries[chatHistoryEntries.Count - 1], entry, StringComparison.Ordinal))
@@ -529,11 +553,13 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (transcriptText != null && !string.IsNullOrWhiteSpace(recognizedTranscript))
             {
-                transcriptText.text = $"인식 문장: \"{recognizedTranscript.Trim()}\"";
+                transcriptText.supportRichText = true;
+                transcriptText.text = $"<color={PlayerChatColorHex}>인식 문장: \"{recognizedTranscript.Trim()}\"</color>";
             }
             else if (transcriptText != null && stage == VoiceProcessStage.Listening)
             {
-                transcriptText.text = "인식 문장: (말씀하시는 내용을 듣고 있습니다... [R]을 떼거나 [V]를 누르면 전송)";
+                transcriptText.supportRichText = true;
+                transcriptText.text = $"<color={SystemChatColorHex}>인식 문장: (말씀하시는 내용을 듣고 있습니다... [R]을 떼거나 [V]를 누르면 전송)</color>";
             }
         }
 
@@ -541,10 +567,12 @@ namespace OpenSourceTeam6.UI.Unity
         {
             if (transcriptText != null && !string.IsNullOrWhiteSpace(feedback.RecognizedText))
             {
-                transcriptText.text = $"인식 문장: \"{feedback.RecognizedText.Trim()}\"";
+                transcriptText.supportRichText = true;
+                transcriptText.text = $"<color={PlayerChatColorHex}>인식 문장: \"{feedback.RecognizedText.Trim()}\"</color>";
             }
 
             if (feedbackBannerBg == null || feedbackBannerText == null) return;
+            feedbackBannerText.supportRichText = true;
 
             string prefix;
             switch (feedback.Kind)
@@ -578,17 +606,33 @@ namespace OpenSourceTeam6.UI.Unity
             if (!string.IsNullOrWhiteSpace(feedback.EmployeeDialogue))
             {
                 string trimmedDialogue = feedback.EmployeeDialogue.Trim();
-                bool detailAlreadyHasDialogue =
-                    !string.IsNullOrWhiteSpace(feedback.DetailMessage) &&
-                    feedback.DetailMessage.IndexOf(trimmedDialogue, StringComparison.Ordinal) >= 0;
+                int dlgIndex = !string.IsNullOrWhiteSpace(feedback.DetailMessage)
+                    ? feedback.DetailMessage.IndexOf(trimmedDialogue, StringComparison.Ordinal)
+                    : -1;
 
-                feedbackBannerText.text = detailAlreadyHasDialogue
-                    ? $"{prefix}{actionPart}  {feedback.DetailMessage}"
-                    : $"{prefix}{actionPart}  알바: \"{trimmedDialogue}\"  —  {feedback.DetailMessage}";
+                if (dlgIndex >= 0)
+                {
+                    string beforeDlg = feedback.DetailMessage.Substring(0, dlgIndex);
+                    string afterDlg = feedback.DetailMessage.Substring(dlgIndex + trimmedDialogue.Length);
+                    feedbackBannerText.text =
+                        $"<color={SystemChatColorHex}>{prefix}{actionPart}  {beforeDlg}</color>" +
+                        $"<color={EmployeeChatColorHex}>{trimmedDialogue}</color>" +
+                        $"<color={SystemChatColorHex}>{afterDlg}</color>";
+                }
+                else
+                {
+                    string detailSuffix = string.IsNullOrWhiteSpace(feedback.DetailMessage)
+                        ? string.Empty
+                        : $"  —  {feedback.DetailMessage}";
+                    feedbackBannerText.text =
+                        $"<color={SystemChatColorHex}>{prefix}{actionPart}  </color>" +
+                        $"<color={EmployeeChatColorHex}>알바: \"{trimmedDialogue}\"</color>" +
+                        $"<color={SystemChatColorHex}>{detailSuffix}</color>";
+                }
             }
             else
             {
-                feedbackBannerText.text = $"{prefix}{actionPart}  {feedback.DetailMessage}";
+                feedbackBannerText.text = $"<color={SystemChatColorHex}>{prefix}{actionPart}  {feedback.DetailMessage}</color>";
             }
         }
 
@@ -697,7 +741,7 @@ namespace OpenSourceTeam6.UI.Unity
                     Text hintText = expandedCollapseHintRoot.GetComponent<Text>();
                     hintText.font = uiFont;
                     hintText.fontSize = postItContent != null ? 34 : 17;
-                    hintText.fontStyle = FontStyle.Bold;
+                    hintText.fontStyle = FontStyle.Normal;
                     hintText.color = new Color(0.24f, 0.20f, 0.16f, 0.88f);
                     hintText.alignment = TextAnchor.MiddleRight;
                     hintText.horizontalOverflow = HorizontalWrapMode.Overflow;
@@ -770,7 +814,7 @@ namespace OpenSourceTeam6.UI.Unity
                     Text expandText = expandObj.GetComponent<Text>();
                     expandText.font = uiFont;
                     expandText.fontSize = 36;
-                    expandText.fontStyle = FontStyle.Bold;
+                    expandText.fontStyle = FontStyle.Normal;
                     expandText.color = Color.white;
                     expandText.alignment = TextAnchor.MiddleCenter;
                     expandText.horizontalOverflow = HorizontalWrapMode.Overflow;
@@ -887,7 +931,7 @@ namespace OpenSourceTeam6.UI.Unity
                     Text expandText = expandObj.GetComponent<Text>();
                     expandText.font = uiFont;
                     expandText.fontSize = 36;
-                    expandText.fontStyle = FontStyle.Bold;
+                    expandText.fontStyle = FontStyle.Normal;
                     expandText.color = Color.white;
                     expandText.alignment = TextAnchor.MiddleCenter;
                     expandText.horizontalOverflow = HorizontalWrapMode.Overflow;
@@ -981,7 +1025,7 @@ namespace OpenSourceTeam6.UI.Unity
                     Text titleTxt = titleObj.GetComponent<Text>();
                     titleTxt.font = uiFont;
                     titleTxt.fontSize = 32;
-                    titleTxt.fontStyle = FontStyle.Bold;
+                    titleTxt.fontStyle = FontStyle.Normal;
                     titleTxt.color = new Color(0.86f, 0.94f, 1f, 1f);
                     titleTxt.alignment = TextAnchor.MiddleLeft;
                     titleTxt.raycastTarget = false;
@@ -1000,7 +1044,7 @@ namespace OpenSourceTeam6.UI.Unity
                     Text foldTxt = foldBtnObj.GetComponent<Text>();
                     foldTxt.font = uiFont;
                     foldTxt.fontSize = 32;
-                    foldTxt.fontStyle = FontStyle.Bold;
+                    foldTxt.fontStyle = FontStyle.Normal;
                     foldTxt.color = new Color(0.38f, 0.96f, 0.84f, 1f);
                     foldTxt.alignment = TextAnchor.MiddleRight;
                     foldTxt.raycastTarget = true;

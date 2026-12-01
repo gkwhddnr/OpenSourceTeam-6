@@ -1,6 +1,7 @@
 using System;
 using OpenSourceTeam6.UI.Core;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 namespace OpenSourceTeam6.UI.Unity
@@ -34,6 +35,13 @@ namespace OpenSourceTeam6.UI.Unity
         private EmployeePersonaSetupData _currentPersona = EmployeePersonaPresets.CreatePreset1();
         private int _currentTargetBalanceWon = 10000;
         private bool _currentUsesSalesTarget = true;
+        private bool _appliedReadabilityBoost;
+        private bool _narrativeScrollInitialized;
+        private ScrollRect _narrativeScrollRect;
+        private RectTransform _narrativeViewport;
+        private RectTransform _narrativeContent;
+        private Scrollbar _narrativeScrollbar;
+        private float _lastViewportWidth;
 
         public bool IsVisible => (_panelRoot != null ? _panelRoot : gameObject).activeSelf;
         public StoreEndingType CurrentEndingType { get; private set; }
@@ -77,6 +85,8 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 _returnLobbyButton.onClick.AddListener(HandleReturnLobbyClicked);
             }
+
+            ApplyCrispTypography();
         }
 
         private void OnDisable()
@@ -112,6 +122,48 @@ namespace OpenSourceTeam6.UI.Unity
             }
         }
 
+        private void Update()
+        {
+            if (!IsVisible || _narrativeScrollRect == null)
+            {
+                return;
+            }
+
+            if (_narrativeViewport != null && Mathf.Abs(_narrativeViewport.rect.width - _lastViewportWidth) > 1f)
+            {
+                RefreshNarrativeScrollLayout(resetToTop: false);
+            }
+
+            if (_narrativeScrollbar == null || !_narrativeScrollbar.gameObject.activeSelf)
+            {
+                return;
+            }
+
+            Keyboard kb = Keyboard.current;
+            if (kb == null)
+            {
+                return;
+            }
+
+            float pos = _narrativeScrollRect.verticalNormalizedPosition;
+            if (kb.pageUpKey.wasPressedThisFrame)
+            {
+                _narrativeScrollRect.verticalNormalizedPosition = Mathf.Clamp01(pos + 0.35f);
+            }
+            else if (kb.pageDownKey.wasPressedThisFrame)
+            {
+                _narrativeScrollRect.verticalNormalizedPosition = Mathf.Clamp01(pos - 0.35f);
+            }
+            else if (kb.upArrowKey.isPressed)
+            {
+                _narrativeScrollRect.verticalNormalizedPosition = Mathf.Clamp01(pos + 1.4f * UnityEngine.Time.unscaledDeltaTime);
+            }
+            else if (kb.downArrowKey.isPressed)
+            {
+                _narrativeScrollRect.verticalNormalizedPosition = Mathf.Clamp01(pos - 1.4f * UnityEngine.Time.unscaledDeltaTime);
+            }
+        }
+
         public void SetVisible(bool isVisible)
         {
             GameObject target = _panelRoot != null ? _panelRoot : gameObject;
@@ -119,6 +171,308 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 target.SetActive(isVisible);
             }
+
+            if (isVisible)
+            {
+                ApplyCrispTypography();
+            }
+        }
+
+        private void ApplyCrispTypography()
+        {
+            GameObject root = _panelRoot != null ? _panelRoot : gameObject;
+            if (root == null || !root.activeInHierarchy)
+            {
+                return;
+            }
+
+            EnsureScrollableNarrativeArea();
+
+            if (!_appliedReadabilityBoost)
+            {
+                _appliedReadabilityBoost = true;
+                BoostMinFontSize(_conditionSummaryText, 18);
+                BoostButtonLabelMinFontSize(_previewNormal1Button, 18);
+                BoostButtonLabelMinFontSize(_previewNormal2Button, 18);
+                BoostButtonLabelMinFontSize(_previewBad1Button, 18);
+                BoostButtonLabelMinFontSize(_previewBad2Button, 18);
+                BoostButtonLabelMinFontSize(_retryGameButton, 22);
+                BoostButtonLabelMinFontSize(_returnLobbyButton, 22);
+            }
+
+            UiCrispTypographyUtility.ApplyToHierarchy(root);
+            RefreshNarrativeScrollLayout(resetToTop: false);
+        }
+
+        private void EnsureScrollableNarrativeArea()
+        {
+            if (_narrativeScrollInitialized)
+            {
+                return;
+            }
+
+            if (_personaSummaryText == null && _narrativeBodyText == null)
+            {
+                return;
+            }
+
+            Transform boxTransform = _narrativeBodyText != null
+                ? _narrativeBodyText.transform.parent
+                : _personaSummaryText.transform.parent;
+            if (boxTransform == null)
+            {
+                return;
+            }
+
+            Image boxImage = boxTransform.GetComponent<Image>();
+            if (boxImage != null)
+            {
+                boxImage.raycastTarget = true;
+            }
+
+            RectTransform viewportRt = FindChildRect(boxTransform, "EndingNarrativeScrollViewport");
+            if (viewportRt == null)
+            {
+                GameObject viewportObj = new GameObject("EndingNarrativeScrollViewport", typeof(RectTransform), typeof(Image), typeof(RectMask2D));
+                viewportRt = viewportObj.GetComponent<RectTransform>();
+                viewportRt.SetParent(boxTransform, worldPositionStays: false);
+                Image viewportImg = viewportObj.GetComponent<Image>();
+                viewportImg.color = Color.clear;
+                viewportImg.raycastTarget = true;
+            }
+            else if (viewportRt.GetComponent<RectMask2D>() == null)
+            {
+                viewportRt.gameObject.AddComponent<RectMask2D>();
+            }
+
+            viewportRt.anchorMin = Vector2.zero;
+            viewportRt.anchorMax = Vector2.one;
+            viewportRt.pivot = new Vector2(0.5f, 0.5f);
+            viewportRt.offsetMin = Vector2.zero;
+            viewportRt.offsetMax = new Vector2(-18f, 0f);
+            _narrativeViewport = viewportRt;
+
+            RectTransform contentRt = FindChildRect(viewportRt, "EndingNarrativeScrollContent");
+            if (contentRt == null)
+            {
+                GameObject contentObj = new GameObject("EndingNarrativeScrollContent", typeof(RectTransform));
+                contentRt = contentObj.GetComponent<RectTransform>();
+                contentRt.SetParent(viewportRt, worldPositionStays: false);
+            }
+
+            contentRt.anchorMin = new Vector2(0f, 1f);
+            contentRt.anchorMax = new Vector2(1f, 1f);
+            contentRt.pivot = new Vector2(0.5f, 1f);
+            contentRt.anchoredPosition = Vector2.zero;
+            contentRt.sizeDelta = new Vector2(0f, 224f);
+            _narrativeContent = contentRt;
+
+            ConfigureScrollableCrispText(_personaSummaryText, contentRt, supersampledFontSize: 36, lineSpacing: 1.25f);
+            ConfigureScrollableCrispText(_narrativeBodyText, contentRt, supersampledFontSize: 38, lineSpacing: 1.38f);
+
+            RectTransform scrollbarRt = FindChildRect(boxTransform, "EndingNarrativeScrollbar");
+            Scrollbar scrollbar = scrollbarRt != null ? scrollbarRt.GetComponent<Scrollbar>() : null;
+            if (scrollbar == null)
+            {
+                GameObject scrollbarObj = new GameObject("EndingNarrativeScrollbar", typeof(RectTransform), typeof(Image), typeof(Scrollbar));
+                scrollbarRt = scrollbarObj.GetComponent<RectTransform>();
+                scrollbarRt.SetParent(boxTransform, worldPositionStays: false);
+                scrollbarRt.anchorMin = new Vector2(1f, 0f);
+                scrollbarRt.anchorMax = new Vector2(1f, 1f);
+                scrollbarRt.pivot = new Vector2(1f, 0.5f);
+                scrollbarRt.offsetMin = new Vector2(-14f, 10f);
+                scrollbarRt.offsetMax = new Vector2(-6f, -10f);
+
+                Image trackImage = scrollbarObj.GetComponent<Image>();
+                trackImage.color = new Color(1f, 1f, 1f, 0.12f);
+
+                RectTransform slidingArea = CreateFullStretchRect("SlidingArea", scrollbarRt);
+                RectTransform handleRt = CreateFullStretchRect("Handle", slidingArea);
+                Image handleImg = handleRt.gameObject.AddComponent<Image>();
+                handleImg.color = new Color(0.70f, 0.80f, 0.94f, 0.72f);
+
+                scrollbar = scrollbarObj.GetComponent<Scrollbar>();
+                scrollbar.direction = Scrollbar.Direction.BottomToTop;
+                scrollbar.handleRect = handleRt;
+                scrollbar.targetGraphic = handleImg;
+                Navigation nav = scrollbar.navigation;
+                nav.mode = Navigation.Mode.None;
+                scrollbar.navigation = nav;
+                ColorBlock colors = scrollbar.colors;
+                colors.normalColor = new Color(0.70f, 0.80f, 0.94f, 0.72f);
+                colors.highlightedColor = new Color(0.84f, 0.91f, 1f, 0.92f);
+                colors.pressedColor = new Color(0.56f, 0.70f, 0.88f, 1f);
+                scrollbar.colors = colors;
+            }
+            _narrativeScrollbar = scrollbar;
+
+            ScrollRect scrollRect = boxTransform.GetComponent<ScrollRect>();
+            if (scrollRect == null)
+            {
+                scrollRect = boxTransform.gameObject.AddComponent<ScrollRect>();
+            }
+            scrollRect.horizontal = false;
+            scrollRect.vertical = true;
+            scrollRect.movementType = ScrollRect.MovementType.Clamped;
+            scrollRect.inertia = true;
+            scrollRect.decelerationRate = 0.12f;
+            scrollRect.scrollSensitivity = 32f;
+            scrollRect.viewport = _narrativeViewport;
+            scrollRect.content = _narrativeContent;
+            scrollRect.verticalScrollbar = _narrativeScrollbar;
+            scrollRect.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.Permanent;
+            _narrativeScrollRect = scrollRect;
+
+            _narrativeScrollInitialized = true;
+        }
+
+        private static void ConfigureScrollableCrispText(Text txt, RectTransform contentRt, int supersampledFontSize, float lineSpacing)
+        {
+            if (txt == null)
+            {
+                return;
+            }
+
+            if (txt.transform.parent != contentRt)
+            {
+                txt.transform.SetParent(contentRt, worldPositionStays: false);
+            }
+
+            txt.fontStyle = FontStyle.Normal;
+            Shadow[] shadows = txt.GetComponents<Shadow>();
+            for (int i = 0; i < shadows.Length; i++)
+            {
+                if (shadows[i] != null && !(shadows[i] is Outline))
+                {
+                    shadows[i].enabled = false;
+                }
+            }
+
+            txt.alignment = TextAnchor.UpperLeft;
+            txt.horizontalOverflow = HorizontalWrapMode.Wrap;
+            txt.verticalOverflow = VerticalWrapMode.Overflow;
+            txt.lineSpacing = lineSpacing;
+            txt.fontSize = supersampledFontSize;
+
+            RectTransform rt = txt.rectTransform;
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 1f);
+            rt.localScale = new Vector3(0.5f, 0.5f, 1f);
+        }
+
+        private void RefreshNarrativeScrollLayout(bool resetToTop)
+        {
+            if (!_narrativeScrollInitialized || _narrativeViewport == null || _narrativeContent == null)
+            {
+                return;
+            }
+
+            Canvas.ForceUpdateCanvases();
+
+            float viewportWidth = _narrativeViewport.rect.width;
+            if (viewportWidth < 100f)
+            {
+                viewportWidth = 870f;
+            }
+
+            float viewportHeight = _narrativeViewport.rect.height;
+            if (viewportHeight < 50f)
+            {
+                viewportHeight = 224f;
+            }
+
+            _lastViewportWidth = viewportWidth;
+
+            const float leftPad = 22f;
+            const float rightPad = 14f;
+            const float topPad = 14f;
+            const float bottomPad = 16f;
+            const float sectionGap = 12f;
+            const float textScale = 0.5f;
+
+            float visualWidth = Mathf.Max(200f, viewportWidth - leftPad - rightPad);
+            float localWidth = visualWidth / textScale;
+            float yCursor = topPad;
+
+            if (_personaSummaryText != null)
+            {
+                float summaryLocalHeight = MeasureLocalPreferredHeight(_personaSummaryText, localWidth);
+                RectTransform rt = _personaSummaryText.rectTransform;
+                rt.anchoredPosition = new Vector2(leftPad, -yCursor);
+                rt.sizeDelta = new Vector2(localWidth, summaryLocalHeight + 8f);
+                yCursor += summaryLocalHeight * textScale + sectionGap;
+            }
+
+            if (_narrativeBodyText != null)
+            {
+                float bodyLocalHeight = MeasureLocalPreferredHeight(_narrativeBodyText, localWidth);
+                RectTransform rt = _narrativeBodyText.rectTransform;
+                rt.anchoredPosition = new Vector2(leftPad, -yCursor);
+                rt.sizeDelta = new Vector2(localWidth, bodyLocalHeight + 12f);
+                yCursor += bodyLocalHeight * textScale + bottomPad;
+            }
+
+            float totalHeight = Mathf.Max(viewportHeight, yCursor);
+            _narrativeContent.sizeDelta = new Vector2(0f, totalHeight);
+
+            if (_narrativeScrollbar != null)
+            {
+                _narrativeScrollbar.gameObject.SetActive(yCursor > viewportHeight + 2f);
+            }
+
+            Canvas.ForceUpdateCanvases();
+
+            if (resetToTop && _narrativeScrollRect != null)
+            {
+                _narrativeScrollRect.velocity = Vector2.zero;
+                _narrativeScrollRect.verticalNormalizedPosition = 1f;
+            }
+        }
+
+        private static float MeasureLocalPreferredHeight(Text txt, float localWidth)
+        {
+            TextGenerationSettings settings = txt.GetGenerationSettings(new Vector2(localWidth, 0f));
+            float ppu = Mathf.Max(0.01f, txt.pixelsPerUnit);
+            return txt.cachedTextGeneratorForLayout.GetPreferredHeight(txt.text ?? string.Empty, settings) / ppu;
+        }
+
+        private static RectTransform FindChildRect(Transform parent, string childName)
+        {
+            Transform found = parent != null ? parent.Find(childName) : null;
+            return found != null ? found.GetComponent<RectTransform>() : null;
+        }
+
+        private static RectTransform CreateFullStretchRect(string name, Transform parent)
+        {
+            GameObject obj = new GameObject(name, typeof(RectTransform));
+            RectTransform rt = obj.GetComponent<RectTransform>();
+            rt.SetParent(parent, worldPositionStays: false);
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+            return rt;
+        }
+
+        private static void BoostMinFontSize(Text txt, int minSize)
+        {
+            if (txt != null && txt.fontSize < minSize)
+            {
+                txt.fontSize = minSize;
+            }
+        }
+
+        private static void BoostButtonLabelMinFontSize(Button btn, int minSize)
+        {
+            if (btn == null)
+            {
+                return;
+            }
+
+            Text label = btn.GetComponentInChildren<Text>(true);
+            BoostMinFontSize(label, minSize);
         }
 
         public void RenderEnding(DaySettlementResult settlement, EmployeePersonaSetupData persona)
@@ -130,8 +484,30 @@ namespace OpenSourceTeam6.UI.Unity
             RenderReport(report);
         }
 
+        public void RenderSpecialEnding(
+            StoreEndingType endingType,
+            EmployeePersonaSetupData persona,
+            float endingStress,
+            int finalBalanceWon,
+            int targetBalanceWon,
+            bool usesSalesTarget)
+        {
+            _currentPersona = persona;
+            _currentUsesSalesTarget = usesSalesTarget;
+            _currentTargetBalanceWon = targetBalanceWon > 0 ? targetBalanceWon : 10000;
+            StoreEndingReport report = StoreEndingRules.BuildReport(
+                endingType,
+                persona,
+                endingStress,
+                finalBalanceWon,
+                _currentTargetBalanceWon,
+                usesSalesTarget);
+            RenderReport(report);
+        }
+
         public void RenderReport(StoreEndingReport report)
         {
+            ApplyCrispTypography();
             CurrentEndingType = report.EndingType;
 
             if (_headerBanner != null)
@@ -146,6 +522,9 @@ namespace OpenSourceTeam6.UI.Unity
                         break;
                     case StoreEndingType.BadEnding1_TargetShortfall:
                         _headerBanner.color = new Color(0.56f, 0.22f, 0.28f, 1f);
+                        break;
+                    case StoreEndingType.BadEnding3_Arsonist:
+                        _headerBanner.color = new Color(0.84f, 0.22f, 0.08f, 1f);
                         break;
                     default:
                         _headerBanner.color = new Color(0.72f, 0.14f, 0.16f, 1f);
@@ -177,6 +556,8 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 _narrativeBodyText.text = report.NarrativeBodyText;
             }
+
+            RefreshNarrativeScrollLayout(resetToTop: true);
         }
 
         private void HandlePreviewNormal1Clicked()

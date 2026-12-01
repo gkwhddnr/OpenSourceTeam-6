@@ -277,6 +277,7 @@ namespace OpenSourceTeam6.UI.Core
         public IReadOnlyList<StoreSalesLogEntry> SalesLog => salesLog;
         public int TodayRevenueWon { get; private set; }
         public int CumulativeRevenueWon { get; private set; }
+        public int TodayCleanlinessPenaltyWon { get; private set; }
         public int TodayUnitsSold { get; private set; }
         public int TotalUnitsSold { get; private set; }
 
@@ -302,6 +303,7 @@ namespace OpenSourceTeam6.UI.Core
             salesLog.Clear();
             TodayRevenueWon = 0;
             CumulativeRevenueWon = 0;
+            TodayCleanlinessPenaltyWon = 0;
             TodayUnitsSold = 0;
             TotalUnitsSold = 0;
 
@@ -569,6 +571,7 @@ namespace OpenSourceTeam6.UI.Core
         public void BeginNewDay()
         {
             TodayRevenueWon = 0;
+            TodayCleanlinessPenaltyWon = 0;
             TodayUnitsSold = 0;
             for (int i = 0; i < items.Count; i++)
             {
@@ -579,6 +582,32 @@ namespace OpenSourceTeam6.UI.Core
                 }
                 items[i].TodaySoldCount = 0;
             }
+        }
+
+        /// <summary>
+        /// 바닥 오염 미처리 시 당일 매출에서 청결 패널티를 차감한다(최저 0원).
+        /// </summary>
+        public int ApplyCleanlinessPenalty(int amountWon)
+        {
+            if (amountWon <= 0) return 0;
+
+            int actualDeduct = Math.Min(TodayRevenueWon, amountWon);
+            if (actualDeduct > 0)
+            {
+                TodayRevenueWon -= actualDeduct;
+                CumulativeRevenueWon = Math.Max(0, CumulativeRevenueWon - actualDeduct);
+            }
+            TodayCleanlinessPenaltyWon += amountWon;
+            return actualDeduct;
+        }
+
+        public void RecordBonusRevenue(int amountWon)
+        {
+            if (amountWon <= 0) return;
+            TodayRevenueWon += amountWon;
+            CumulativeRevenueWon += amountWon;
+            TodayUnitsSold += 1;
+            TotalUnitsSold += 1;
         }
 
         /// <summary>
@@ -809,6 +838,12 @@ namespace OpenSourceTeam6.UI.Core
                         : "알바 계산";
                     sb.AppendLine($"  [{e.GameClockText}] 손님#{e.CustomerId} · [{e.ProductTag}] {e.DisplayName} (+{e.UnitPriceWon:N0}원) — {byKor}");
                 }
+            }
+
+            if (TodayCleanlinessPenaltyWon > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine($"[ 매장 청결 패널티 ]  바닥 오염 미처리 차감: -{TodayCleanlinessPenaltyWon:N0}원");
             }
 
             sb.AppendLine();

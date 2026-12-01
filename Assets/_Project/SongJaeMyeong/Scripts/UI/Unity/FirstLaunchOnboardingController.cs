@@ -345,7 +345,7 @@ namespace OpenSourceTeam6.UI.Unity
             bootIntroText = textObj.GetComponent<Text>();
             bootIntroText.font = resolvedFont;
             bootIntroText.fontSize = 136;
-            bootIntroText.fontStyle = FontStyle.Bold;
+            bootIntroText.fontStyle = FontStyle.Normal;
             bootIntroText.color = new Color(0.98f, 0.98f, 0.97f, 1f);
             bootIntroText.alignment = TextAnchor.MiddleCenter;
             bootIntroText.horizontalOverflow = HorizontalWrapMode.Overflow;
@@ -428,7 +428,7 @@ namespace OpenSourceTeam6.UI.Unity
             Text titleText = titleObj.GetComponent<Text>();
             titleText.font = resolvedFont;
             titleText.fontSize = 26;
-            titleText.fontStyle = FontStyle.Bold;
+            titleText.fontStyle = FontStyle.Normal;
             titleText.color = new Color(0.98f, 0.84f, 0.42f, 1f);
             titleText.alignment = TextAnchor.MiddleLeft;
             titleText.raycastTarget = false;
@@ -468,7 +468,7 @@ namespace OpenSourceTeam6.UI.Unity
             resumeGuidePromptText = promptObj.GetComponent<Text>();
             resumeGuidePromptText.font = resolvedFont;
             resumeGuidePromptText.fontSize = 20;
-            resumeGuidePromptText.fontStyle = FontStyle.Bold;
+            resumeGuidePromptText.fontStyle = FontStyle.Normal;
             resumeGuidePromptText.color = new Color(0.98f, 0.84f, 0.42f, 1f);
             resumeGuidePromptText.alignment = TextAnchor.MiddleRight;
             resumeGuidePromptText.raycastTarget = false;

@@ -1,8 +1,10 @@
+using System;
 using System.Reflection;
 using OpenSourceTeam6.Movement.Unity;
 using OpenSourceTeam6.Time.Unity;
 using OpenSourceTeam6.UI.Core;
 using UnityEngine;
+using UnityEngine.AI;
 
 namespace OpenSourceTeam6.UI.Unity
 {
@@ -11,6 +13,7 @@ namespace OpenSourceTeam6.UI.Unity
     /// 1) 로비·채용·정산·엔딩 화면에서는 제3자 조망 카메라(LobbyOverviewCamera)를 사용하고,
     ///    영업 시작(InGame) 시 1인칭 플레이어 카메라(PlayerRig)로 매끄럽게 전환한다.
     /// 2) 환경 설정의 마우스 감도 슬라이더(0.2x~3.0x)를 플레이어 MovementProfile 런타임 복제본에 실시간 반영한다.
+    /// 3) 일차 시작 시 플레이어를 설명서 앞으로 초기화하고 시점을 설명서에 맞춘다.
     /// </summary>
     [DefaultExecutionOrder(-60)]
     public sealed class WorkSceneCameraAndSensitivityController : MonoBehaviour
@@ -19,6 +22,26 @@ namespace OpenSourceTeam6.UI.Unity
             typeof(PlayerRigController).GetField("profile", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly FieldInfo ProfileSensitivityField =
             typeof(MovementProfile).GetField("lookSensitivity", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly FieldInfo RigLookField =
+            typeof(PlayerRigController).GetField("look", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly FieldInfo RigVerticalVelocityField =
+            typeof(PlayerRigController).GetField("verticalVelocity", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly FieldInfo RigEyePivotField =
+            typeof(PlayerRigController).GetField("eyePivot", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly FieldInfo RigCameraPresenterField =
+            typeof(PlayerRigController).GetField("cameraPresenter", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly MethodInfo PresenterPresentMethod =
+            RigCameraPresenterField?.FieldType.GetMethod("Present", BindingFlags.Instance | BindingFlags.Public);
+        private static readonly MethodInfo PresenterApplyMethod =
+            RigCameraPresenterField?.FieldType.GetMethod("Apply", BindingFlags.Instance | BindingFlags.Public);
+
+        private static readonly Vector3 DefaultManualPosition = new Vector3(-5.30f, 1.042f, -2.42f);
+        private const float DefaultPlayerBehindCounterZ = -3.08f;
+        private const float DefaultEyeHeight = 1.6f;
+        private const string PlayerAstronautPrefabPath =
+            "Assets/ThirdParty/polyperfect/Low Poly Animated People/- Prefabs/man_astronaut.prefab";
+        private const string StoreCharacterControllerPath =
+            "Assets/_Project/HaJongUk/Assets/CharacterAnimation/HJU_StoreCharacter.controller";
 
         [SerializeField] private StoreUiSessionController uiController;
         [SerializeField] private PlayerRigController playerRig;
@@ -37,6 +60,13 @@ namespace OpenSourceTeam6.UI.Unity
         private bool isUsingFirstPersonCamera;
         private bool wasCursorLockedInGame;
         private Quaternion lobbyBaseRotation;
+        private bool isSubscribedToUi;
+        private bool pendingPostFadeSpawnReset;
+        private Transform employeeTransform;
+        private Vector3 initialEmployeePosition;
+        private Quaternion initialEmployeeRotation = Quaternion.identity;
+        private bool hasCapturedEmployeeSpawn;
+        private Renderer[] playerVisualRenderers = Array.Empty<Renderer>();
 
         private void Awake()
         {
@@ -64,10 +94,7 @@ namespace OpenSourceTeam6.UI.Unity
                 uiController = FindAnyObjectByType<StoreUiSessionController>();
             }
 
-            if (uiController != null)
-            {
-                uiController.MouseSensitivityChanged += ApplyMouseSensitivityMultiplier;
-            }
+            BindUiEvents();
         }
 
         private void Start()
@@ -75,11 +102,16 @@ namespace OpenSourceTeam6.UI.Unity
             if (uiController == null)
             {
                 uiController = FindAnyObjectByType<StoreUiSessionController>();
-                if (uiController != null)
-                {
-                    uiController.MouseSensitivityChanged += ApplyMouseSensitivityMultiplier;
-                }
             }
+
+            BindUiEvents();
+            CaptureInitialEmployeeSpawn();
+            if (playerRig == null)
+            {
+                playerRig = FindAnyObjectByType<PlayerRigController>();
+            }
+            EnsurePlayerAstronautVisual();
+            ResetPlayerSpawnFacingManual();
 
             float savedMultiplier = uiController != null
                 ? uiController.CurrentMouseSensitivityMultiplier
@@ -91,9 +123,172 @@ namespace OpenSourceTeam6.UI.Unity
 
         private void OnDisable()
         {
-            if (uiController != null)
+            UnbindUiEvents();
+        }
+
+        private void BindUiEvents()
+        {
+            if (uiController == null || isSubscribedToUi)
             {
-                uiController.MouseSensitivityChanged -= ApplyMouseSensitivityMultiplier;
+                return;
+            }
+
+            uiController.MouseSensitivityChanged += ApplyMouseSensitivityMultiplier;
+            uiController.DayStarted += HandleDayStarted;
+            isSubscribedToUi = true;
+        }
+
+        private void UnbindUiEvents()
+        {
+            if (uiController == null || !isSubscribedToUi)
+            {
+                return;
+            }
+
+            uiController.MouseSensitivityChanged -= ApplyMouseSensitivityMultiplier;
+            uiController.DayStarted -= HandleDayStarted;
+            isSubscribedToUi = false;
+        }
+
+        private void HandleDayStarted()
+        {
+            ResetPlayerSpawnFacingManual();
+            ResetEmployeeSpawn();
+            pendingPostFadeSpawnReset = true;
+        }
+
+        private void ResetPlayerSpawnFacingManual()
+        {
+            if (playerRig == null)
+            {
+                playerRig = FindAnyObjectByType<PlayerRigController>();
+                if (playerRig == null)
+                {
+                    return;
+                }
+            }
+
+            GameObject manualObj = GameObject.Find("Counter_ManualCube");
+            Vector3 manualBasePos = manualObj != null ? manualObj.transform.position : DefaultManualPosition;
+            Vector3 manualLookTarget = manualObj != null && manualObj.TryGetComponent(out Collider manualCol)
+                ? manualCol.bounds.center
+                : manualBasePos + Vector3.up * 0.035f;
+
+            Vector3 spawnPos = new Vector3(manualBasePos.x, 0f, DefaultPlayerBehindCounterZ);
+
+            Transform eyePivot = RigEyePivotField?.GetValue(playerRig) as Transform;
+            float eyeHeight = eyePivot != null && eyePivot.localPosition.y > 0.1f
+                ? eyePivot.localPosition.y
+                : DefaultEyeHeight;
+
+            Vector3 eyePos = spawnPos + Vector3.up * eyeHeight;
+            Vector3 toTarget = manualLookTarget - eyePos;
+            float yawDegrees = Mathf.Atan2(toTarget.x, toTarget.z) * Mathf.Rad2Deg;
+            if (yawDegrees < 0f)
+            {
+                yawDegrees += 360f;
+            }
+
+            float horizontalDist = Mathf.Sqrt(toTarget.x * toTarget.x + toTarget.z * toTarget.z);
+            float pitchDegrees = Mathf.Clamp(
+                Mathf.Atan2(-toTarget.y, Mathf.Max(0.001f, horizontalDist)) * Mathf.Rad2Deg,
+                -80f,
+                80f);
+
+            CharacterController cc = playerRig.GetComponent<CharacterController>();
+            bool wasCcEnabled = cc != null && cc.enabled;
+            if (wasCcEnabled)
+            {
+                cc.enabled = false;
+            }
+
+            playerRig.transform.SetPositionAndRotation(spawnPos, Quaternion.Euler(0f, yawDegrees, 0f));
+
+            if (wasCcEnabled)
+            {
+                cc.enabled = true;
+            }
+
+            RigVerticalVelocityField?.SetValue(playerRig, 0f);
+            if (RigLookField != null)
+            {
+                object newLook = Activator.CreateInstance(RigLookField.FieldType, yawDegrees, pitchDegrees);
+                RigLookField.SetValue(playerRig, newLook);
+
+                object presenter = RigCameraPresenterField?.GetValue(playerRig);
+                if (presenter != null)
+                {
+                    PresenterPresentMethod?.Invoke(presenter, new[] { newLook });
+                    PresenterApplyMethod?.Invoke(presenter, null);
+                }
+            }
+
+            if (eyePivot != null)
+            {
+                eyePivot.localRotation = Quaternion.Euler(pitchDegrees, 0f, 0f);
+            }
+        }
+
+        private void CaptureInitialEmployeeSpawn()
+        {
+            if (hasCapturedEmployeeSpawn)
+            {
+                return;
+            }
+
+            if (employeeTransform == null)
+            {
+                GameObject empObj = GameObject.Find("Demo_Employee_NPC");
+                if (empObj != null)
+                {
+                    employeeTransform = empObj.transform;
+                }
+            }
+
+            if (employeeTransform == null)
+            {
+                return;
+            }
+
+            initialEmployeePosition = employeeTransform.position;
+            initialEmployeeRotation = employeeTransform.rotation;
+            hasCapturedEmployeeSpawn = true;
+        }
+
+        private void ResetEmployeeSpawn()
+        {
+            if (!hasCapturedEmployeeSpawn)
+            {
+                CaptureInitialEmployeeSpawn();
+                return;
+            }
+
+            if (employeeTransform == null)
+            {
+                return;
+            }
+
+            if (employeeTransform.TryGetComponent(out NavMeshAgent agent) && agent.isActiveAndEnabled)
+            {
+                if (agent.isOnNavMesh)
+                {
+                    agent.ResetPath();
+                }
+
+                agent.velocity = Vector3.zero;
+                Vector3 target = NavMesh.SamplePosition(initialEmployeePosition, out NavMeshHit hit, 2.0f, NavMesh.AllAreas)
+                    ? hit.position
+                    : initialEmployeePosition;
+                if (!agent.Warp(target))
+                {
+                    employeeTransform.position = target;
+                }
+
+                employeeTransform.rotation = initialEmployeeRotation;
+            }
+            else
+            {
+                employeeTransform.SetPositionAndRotation(initialEmployeePosition, initialEmployeeRotation);
             }
         }
 
@@ -114,6 +309,15 @@ namespace OpenSourceTeam6.UI.Unity
                 if (!hasInitializedCameraMode || shouldUseFirstPerson != isUsingFirstPersonCamera)
                 {
                     ApplyCameraMode(shouldUseFirstPerson, force: false);
+                }
+
+                if (pendingPostFadeSpawnReset &&
+                    shouldUseFirstPerson &&
+                    !uiController.IsTransitionFading &&
+                    !StoreStartupLoadingWarmup.IsWarmingUp)
+                {
+                    pendingPostFadeSpawnReset = false;
+                    ResetPlayerSpawnFacingManual();
                 }
 
 #if UNITY_EDITOR
@@ -205,6 +409,7 @@ namespace OpenSourceTeam6.UI.Unity
 
             hasInitializedCameraMode = true;
             isUsingFirstPersonCamera = useFirstPerson;
+            EnsurePlayerAstronautVisual();
 
             if (lobbyOverviewCamera != null)
             {
@@ -218,9 +423,24 @@ namespace OpenSourceTeam6.UI.Unity
                 playerFirstPersonCamera.tag = useFirstPerson ? "MainCamera" : "Untagged";
             }
 
-            if (playerVisualRenderer != null)
+            if (playerVisualRenderers != null && playerVisualRenderers.Length > 0)
             {
-                // 제3자 로비 카메라에서는 주황색 플레이어 캡슐을 보여주고, 1인칭 플레이 시에는 시야를 가리지 않도록 숨긴다.
+                for (int i = 0; i < playerVisualRenderers.Length; i++)
+                {
+                    if (playerVisualRenderers[i] != null)
+                    {
+                        playerVisualRenderers[i].enabled = !useFirstPerson;
+                    }
+                }
+
+                if (playerVisualRenderer != null && playerVisualRenderer.gameObject.name == "PlayerVisualCapsule")
+                {
+                    playerVisualRenderer.enabled = false;
+                }
+            }
+            else if (playerVisualRenderer != null)
+            {
+                // 제3자 로비 카메라에서는 플레이어 모델을 보여주고, 1인칭 플레이 시에는 시야를 가리지 않도록 숨긴다.
                 playerVisualRenderer.enabled = !useFirstPerson;
             }
 
@@ -237,6 +457,84 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     timeEnvironment.Configure(targetSun, activeCam);
                 }
+            }
+        }
+
+        private void EnsurePlayerAstronautVisual()
+        {
+            if (playerRig == null)
+            {
+                playerRig = FindAnyObjectByType<PlayerRigController>();
+                if (playerRig == null)
+                {
+                    return;
+                }
+            }
+
+            Transform capsuleTr = playerRig.transform.Find("PlayerVisualCapsule");
+            if (capsuleTr != null)
+            {
+                Renderer capRend = capsuleTr.GetComponent<Renderer>();
+                if (capRend != null) capRend.enabled = false;
+                if (capsuleTr.gameObject.activeSelf) capsuleTr.gameObject.SetActive(false);
+            }
+
+            Transform visualRootTr = playerRig.transform.Find("PlayerVisualRoot");
+#if UNITY_EDITOR
+            if (visualRootTr == null)
+            {
+                GameObject astroPrefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(PlayerAstronautPrefabPath);
+                if (astroPrefab != null)
+                {
+                    GameObject visualRootObj = new GameObject("PlayerVisualRoot");
+                    visualRootObj.transform.SetParent(playerRig.transform, false);
+                    visualRootObj.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+                    visualRootObj.transform.localScale = Vector3.one;
+                    visualRootTr = visualRootObj.transform;
+
+                    GameObject astroObj = Instantiate(astroPrefab, visualRootTr, false);
+                    astroObj.name = astroPrefab.name;
+                    astroObj.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+                    astroObj.transform.localScale = Vector3.one;
+
+                    foreach (Behaviour b in astroObj.GetComponentsInChildren<Behaviour>(true))
+                    {
+                        if (b != null &&
+                            (b is NavMeshAgent ||
+                             b.GetType().Name.EndsWith("_WanderScript", StringComparison.Ordinal) ||
+                             b.GetType().Name == "PolyMorpher"))
+                        {
+                            b.enabled = false;
+                        }
+                    }
+
+                    foreach (Collider col in astroObj.GetComponentsInChildren<Collider>(true))
+                    {
+                        if (col != null) col.enabled = false;
+                    }
+
+                    foreach (Rigidbody rb in astroObj.GetComponentsInChildren<Rigidbody>(true))
+                    {
+                        if (rb != null) rb.isKinematic = true;
+                    }
+
+                    Animator anim = astroObj.GetComponentInChildren<Animator>(true);
+                    RuntimeAnimatorController storeCtrl =
+                        UnityEditor.AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(StoreCharacterControllerPath);
+                    if (anim != null && storeCtrl != null)
+                    {
+                        anim.runtimeAnimatorController = storeCtrl;
+                        anim.applyRootMotion = false;
+                        anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                        anim.enabled = true;
+                    }
+                }
+            }
+#endif
+
+            if (visualRootTr != null)
+            {
+                playerVisualRenderers = visualRootTr.GetComponentsInChildren<Renderer>(true);
             }
         }
     }

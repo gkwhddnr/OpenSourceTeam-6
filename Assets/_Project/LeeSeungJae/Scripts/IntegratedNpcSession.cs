@@ -12,20 +12,40 @@ namespace EmployeeVoice
         [SerializeField] private StoreUiSessionController ui;
         [SerializeField] private NpcPopulationController population;
         private bool? lastPaused;
-        private int lastDay;
+        private int lastDay = -1;
         private StoreInventoryManager inventory;
+
+        private void Awake()
+        {
+            if (population != null && (ui == null || ui.CurrentMode != UiScreenMode.InGame))
+            {
+                population.SetPaused(true);
+                population.SetCustomerTarget(0);
+                population.SetPedestrianTarget(0);
+                lastPaused = true;
+                lastDay = -1;
+            }
+        }
 
         private void Start()
         {
+            EnsureInventory();
+            SyncPopulationSessionState();
+        }
+
+        private StoreInventoryManager EnsureInventory()
+        {
+            if (inventory != null) return inventory;
             foreach (StoreInventoryManager candidate in FindObjectsByType<StoreInventoryManager>())
                 if (candidate.gameObject.scene == gameObject.scene) { inventory = candidate; break; }
+            return inventory;
         }
 
         // The team inventory currently tracks counts, not a separate storeroom or shelf visuals.
         public bool TryRestock(string target, out string itemName)
         {
             itemName = null;
-            if (inventory == null || !TryCategory(target, out StoreItemCategory category)) return false;
+            if (EnsureInventory() == null || !TryCategory(target, out StoreItemCategory category)) return false;
             StoreItemRecord chosen = null;
             foreach (StoreItemRecord item in inventory.Ledger.Items)
                 if (item.Category == category && (chosen == null || item.CurrentStock < chosen.CurrentStock))
@@ -33,6 +53,160 @@ namespace EmployeeVoice
             if (chosen == null || !inventory.RecordRestock(chosen.ItemId, 3)) return false;
             itemName = chosen.DisplayName;
             return true;
+        }
+
+        public bool TryResolveMostNeededRestockTarget(out string targetCode)
+        {
+            targetCode = null;
+            if (EnsureInventory() == null || !inventory.TryResolveMostNeededRestockCategory(out StoreItemCategory category))
+                return false;
+
+            targetCode = ToTargetCode(category);
+            return !string.IsNullOrEmpty(targetCode);
+        }
+
+        public bool HasActiveSpill =>
+            EnsureInventory() != null &&
+            (inventory.ActiveSpillCount > 0 || (inventory.DailyEventsController != null && inventory.DailyEventsController.HasAnyCleanableEvent));
+
+        public bool TryGetNearestCleanTarget(Vector3 fromPosition, out Vector3 cleanPosition, out int spillId)
+        {
+            cleanPosition = Vector3.zero;
+            spillId = -1;
+            if (EnsureInventory() == null) return false;
+
+            bool hasSpill = inventory.TryGetNearestSpillPosition(fromPosition, out Vector3 spillPos, out int floorSpillId);
+            Vector3 eventPos = Vector3.zero;
+            int encodedEventId = -1;
+            bool hasEventClean = inventory.DailyEventsController != null &&
+                                 inventory.DailyEventsController.TryGetNearestCleanableEvent(fromPosition, out eventPos, out encodedEventId);
+
+            if (hasSpill && hasEventClean)
+            {
+                if ((spillPos - fromPosition).sqrMagnitude <= (eventPos - fromPosition).sqrMagnitude)
+                {
+                    cleanPosition = spillPos;
+                    spillId = floorSpillId;
+                }
+                else
+                {
+                    cleanPosition = eventPos;
+                    spillId = encodedEventId;
+                }
+                return true;
+            }
+
+            if (hasSpill)
+            {
+                cleanPosition = spillPos;
+                spillId = floorSpillId;
+                return true;
+            }
+
+            if (hasEventClean)
+            {
+                cleanPosition = eventPos;
+                spillId = encodedEventId;
+                return true;
+            }
+
+            return false;
+        }
+
+        public bool TryResolveDailyEventCommand(
+            string text,
+            Vector3 employeePos,
+            out Vector3 targetPos,
+            out int encodedActionId,
+            out string taskLabel,
+            out string dialogue)
+        {
+            targetPos = Vector3.zero;
+            encodedActionId = -1;
+            taskLabel = null;
+            dialogue = null;
+            if (string.IsNullOrWhiteSpace(text) || EnsureInventory() == null) return false;
+
+            StoreDailyEventsController events = inventory.DailyEventsController;
+            if (events == null) return false;
+
+            if (events.HasShoplifter && (text.Contains("도둑") || text.Contains("잡아")))
+            {
+                if (events.TryGetShoplifterPosition(out Vector3 thiefPos))
+                {
+                    targetPos = thiefPos;
+                    encodedActionId = 40000;
+                    taskLabel = "도둑 검거";
+                    dialogue = "네! 도둑 잡으러 바로 갈게요!";
+                    return true;
+                }
+            }
+
+            if ((events.IsRainStormActive || events.FloodLevel01 > 0.01f) &&
+                (text.Contains("배수") || text.Contains("물 빼") || text.Contains("물빼")))
+            {
+                targetPos = events.GetFloorDrainPosition();
+                encodedActionId = 30000;
+                taskLabel = "배수구 물 빼기";
+                dialogue = "네, 배수구 가서 물 빼고 올게요!";
+                return true;
+            }
+
+            if (events.HasCigaretteOrder && text.Contains("담배"))
+            {
+                targetPos = new Vector3(-5.85f, 0f, -3.05f);
+                encodedActionId = 50000;
+                taskLabel = "담배 응대";
+                dialogue = "네, 손님 담배 꺼내서 계산해드릴게요!";
+                return true;
+            }
+
+            return false;
+        }
+
+        public bool TryCompleteClean(int spillId, Vector3 employeePosition, out int remainingSpills)
+        {
+            remainingSpills = 0;
+            if (EnsureInventory() == null) return false;
+
+            StoreDailyEventsController events = inventory.DailyEventsController;
+            if (events != null)
+            {
+                if (spillId == 40000)
+                {
+                    return events.TryCatchShoplifter(byEmployee: true);
+                }
+                if (spillId == 30000)
+                {
+                    return events.DrainFloodWater(byEmployee: true);
+                }
+                if (spillId == 50000)
+                {
+                    return events.TryCompleteCigaretteByEmployee();
+                }
+                if (spillId >= 10000)
+                {
+                    bool done = events.TryCompleteCleanableEventByEmployee(spillId);
+                    remainingSpills = inventory.ActiveSpillCount + events.ActiveTrashCount + events.ActiveMessyShelfCount;
+                    return done;
+                }
+            }
+
+            return inventory.TryCleanSpillByEmployee(spillId, employeePosition, out remainingSpills);
+        }
+
+        private static string ToTargetCode(StoreItemCategory category)
+        {
+            switch (category)
+            {
+                case StoreItemCategory.Drink: return "WALK_IN";
+                case StoreItemCategory.Snack: return "SNACK";
+                case StoreItemCategory.Ramen: return "RAMEN";
+                case StoreItemCategory.Daily: return "DAILY_GOODS";
+                case StoreItemCategory.IceCream: return "ICE_CREAM";
+                case StoreItemCategory.FreshFood: return "HOT_FOOD";
+                default: return null;
+            }
         }
 
         private static bool TryCategory(string target, out StoreItemCategory category)
@@ -51,14 +225,32 @@ namespace EmployeeVoice
 
         private void Update()
         {
+            SyncPopulationSessionState();
+        }
+
+        private void SyncPopulationSessionState()
+        {
             if (ui == null || population == null) return;
-            bool paused = ui.CurrentMode != UiScreenMode.InGame || ui.IsPauseMenuOpen ||
+            bool isInGame = ui.CurrentMode == UiScreenMode.InGame;
+            bool paused = !isInGame || ui.IsPauseMenuOpen ||
                 ui.IsSettingsOpen || ui.IsTransitionFading;
             if (lastPaused != paused)
             {
                 population.SetPaused(paused);
                 lastPaused = paused;
             }
+
+            if (!isInGame)
+            {
+                if (population.CustomerTarget != 0 || population.PedestrianTarget != 0 || lastDay != -1)
+                {
+                    population.SetCustomerTarget(0);
+                    population.SetPedestrianTarget(0);
+                    lastDay = -1;
+                }
+                return;
+            }
+
             int day = Mathf.Max(1, ui.CurrentDayNumber);
             if (lastDay != day)
             {

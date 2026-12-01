@@ -177,6 +177,37 @@ namespace OpenSourceTeam6.UI.EditorTests
         }
 
         [Test]
+        public void DaySettlementSession_UseActualItemSalesOnly_UsesOnlyItemSalesWithoutTimeRevenueOrRestockPenalty()
+        {
+            DaySettlementSettings settings = DaySettlementSettings.CreateDemoPreset();
+            settings.TargetSalesRevenueWon = 10000;
+            settings.UseActualItemSalesOnly = true;
+
+            DaySettlementSession sessionShortfall = new DaySettlementSession(settings);
+            sessionShortfall.RecordWorkSample(StaffWorkRole.Checkout, currentStress: 20f, deltaSeconds: 90f);
+            Assert.AreEqual(0, sessionShortfall.EstimateLiveGrossSalesWon());
+
+            DaySettlementResult shortfall = sessionShortfall.SettleOnce(endingStress: 40f, extraItemSalesRevenueWon: 4800);
+            Assert.AreEqual(4800, shortfall.FinalSalesRevenueWon);
+            Assert.AreEqual(0, shortfall.CheckoutRevenueWon);
+            Assert.AreEqual(0, shortfall.RestockRevenueWon);
+            Assert.IsFalse(shortfall.RestockShortagePenaltyApplied);
+            Assert.AreEqual(1440, shortfall.CostOfGoodsWon);
+            Assert.AreEqual(-16640, shortfall.NetProfitWon);
+            Assert.AreEqual(33360, shortfall.FinalBalanceWon);
+            Assert.AreEqual(DayOutcomeGrade.FailedTargetShortfall, shortfall.OutcomeGrade);
+
+            DaySettlementSession sessionSuccess = new DaySettlementSession(settings);
+            sessionSuccess.RecordWorkSample(StaffWorkRole.Checkout, currentStress: 20f, deltaSeconds: 90f);
+            DaySettlementResult success = sessionSuccess.SettleOnce(endingStress: 40f, extraItemSalesRevenueWon: 12000);
+            Assert.AreEqual(12000, success.FinalSalesRevenueWon);
+            Assert.AreEqual(3600, success.CostOfGoodsWon);
+            Assert.AreEqual(-11600, success.NetProfitWon);
+            Assert.AreEqual(38400, success.FinalBalanceWon);
+            Assert.AreEqual(DayOutcomeGrade.StableSuccess, success.OutcomeGrade);
+        }
+
+        [Test]
         public void NestedLockCounter_PartialAndDuplicateDispose_KeepsLockUntilAllReleased()
         {
             NestedLockCounter counter = new NestedLockCounter();
@@ -293,6 +324,10 @@ namespace OpenSourceTeam6.UI.EditorTests
                 p3.Profile);
             Assert.AreEqual(30.6f, harshDeltaP3, 0.01f);
 
+            Assert.AreEqual(35f, StressRules.InsultBasePenalty, 0.01f);
+            Assert.AreEqual(17f, StressRules.EvaluateInsultExtraStressDelta(EmployeePersonalityProfile.CreateDefault()), 0.01f);
+            Assert.AreEqual(28.9f, StressRules.EvaluateInsultExtraStressDelta(p3.Profile), 0.01f);
+
             Assert.AreEqual(UtteranceTone.PoliteOrPraise, EmotionReactionRules.ParseKoreanTone("고마워 계산대 좀 부탁할게"));
             float praiseDeltaP3 = StressRules.EvaluateCommandStressDelta(
                 StoreCommandIntent.Checkout,
@@ -394,6 +429,66 @@ namespace OpenSourceTeam6.UI.EditorTests
             Assert.IsFalse(StoreDayTimeRules.ShouldRainForDay(2, enableDay2Or3RainEvent: false));
             Assert.IsTrue(StoreDayTimeRules.ShouldRainForDay(2, enableDay2Or3RainEvent: true));
             Assert.IsTrue(StoreDayTimeRules.ShouldRainForDay(3, enableDay2Or3RainEvent: true));
+        }
+
+        [Test]
+        public void StoreInventoryLedger_CleanlinessPenalty_DeductsRevenueAndResetsNextDay()
+        {
+            StoreInventoryLedger ledger = new StoreInventoryLedger();
+            string anyItemId = ledger.Items[0].ItemId;
+            int price = ledger.Items[0].UnitPriceWon;
+
+            Assert.IsTrue(ledger.TrySellItem(anyItemId, 1, out int soldWon));
+            Assert.AreEqual(price, ledger.TodayRevenueWon);
+
+            int expectedDeduct = Math.Min(soldWon, 500);
+            int actualDeducted = ledger.ApplyCleanlinessPenalty(500);
+            Assert.AreEqual(expectedDeduct, actualDeducted);
+            Assert.AreEqual(500, ledger.TodayCleanlinessPenaltyWon);
+            Assert.AreEqual(Math.Max(0, soldWon - 500), ledger.TodayRevenueWon);
+            Assert.AreEqual(Math.Max(0, soldWon - 500), ledger.CumulativeRevenueWon);
+
+            ledger.BeginNewDay();
+            Assert.AreEqual(0, ledger.TodayRevenueWon);
+            Assert.AreEqual(0, ledger.TodayCleanlinessPenaltyWon);
+        }
+
+        [Test]
+        public void DailyEventRules_CumulativeUnlocksAuditorPressureAndArsonistEnding_MatchSpec()
+        {
+            Assert.IsFalse(DailyEventRules.IsUnlockedOnDay(DailyEventType.FloorSpill, 1));
+            Assert.IsTrue(DailyEventRules.IsUnlockedOnDay(DailyEventType.FloorSpill, 2));
+            Assert.IsTrue(DailyEventRules.IsUnlockedOnDay(DailyEventType.CigaretteOrder, 3));
+            Assert.IsFalse(DailyEventRules.IsUnlockedOnDay(DailyEventType.DiningTrash, 3));
+            Assert.IsTrue(DailyEventRules.IsUnlockedOnDay(DailyEventType.DiningTrash, 4));
+            Assert.IsTrue(DailyEventRules.IsUnlockedOnDay(DailyEventType.MessyShelf, 4));
+            Assert.IsTrue(DailyEventRules.IsUnlockedOnDay(DailyEventType.RainFlooding, 5));
+            Assert.IsTrue(DailyEventRules.IsUnlockedOnDay(DailyEventType.Shoplifter, 6));
+            Assert.IsTrue(DailyEventRules.IsUnlockedOnDay(DailyEventType.Arsonist, 6));
+            Assert.IsFalse(DailyEventRules.IsUnlockedOnDay(DailyEventType.HqAuditor, 6));
+            Assert.IsTrue(DailyEventRules.IsUnlockedOnDay(DailyEventType.HqAuditor, 7));
+
+            // 7일차 누적(+α): 2~6일차 모든 이벤트 동시 해금
+            Assert.IsTrue(DailyEventRules.IsUnlockedOnDay(DailyEventType.FloorSpill, 7));
+            Assert.IsTrue(DailyEventRules.IsUnlockedOnDay(DailyEventType.CigaretteOrder, 7));
+            Assert.IsTrue(DailyEventRules.IsUnlockedOnDay(DailyEventType.RainFlooding, 7));
+            Assert.IsTrue(DailyEventRules.IsUnlockedOnDay(DailyEventType.Arsonist, 7));
+
+            // 감사관 압박 배율: 제한시간 단축, 패널티 증가
+            Assert.Less(DailyEventRules.ComputeEffectiveTimeLimitSeconds(15f, auditorActive: true), 15f);
+            Assert.Greater(DailyEventRules.ComputeEffectivePenaltyWon(1000, auditorActive: true), 1000);
+
+            // 6일차 방화범 엔딩 보고서 검증
+            StoreEndingReport arsonReport = StoreEndingRules.BuildReport(
+                StoreEndingType.BadEnding3_Arsonist,
+                EmployeePersonaPresets.CreatePreset1(),
+                endingStress: 40f,
+                finalBalanceWon: 12000,
+                targetBalanceWon: 60000,
+                isSalesTarget: true);
+            Assert.AreEqual(StoreEndingType.BadEnding3_Arsonist, arsonReport.EndingType);
+            StringAssert.Contains("방화범 엔딩", arsonReport.HeaderTitle);
+            StringAssert.Contains("전화기", arsonReport.NarrativeBodyText);
         }
     }
 }

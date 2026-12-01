@@ -49,6 +49,7 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             RefreshBgmQuickLabel();
+            UiCrispTypographyUtility.ApplyToHierarchy(panelRoot != null ? panelRoot : gameObject);
         }
 
         private void OnDisable()
@@ -85,6 +86,7 @@ namespace OpenSourceTeam6.UI.Unity
             if (visible)
             {
                 RefreshBgmQuickLabel();
+                UiCrispTypographyUtility.ApplyToHierarchy(target);
             }
         }
 

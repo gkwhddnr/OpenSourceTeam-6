@@ -128,6 +128,7 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             RefreshLabels();
+            UiCrispTypographyUtility.ApplyToHierarchy(panelRoot != null ? panelRoot : gameObject);
         }
 
         private void OnDisable()
@@ -178,6 +179,7 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 SyncSlidersWithoutNotify();
                 RefreshLabels();
+                UiCrispTypographyUtility.ApplyToHierarchy(target);
             }
         }
 

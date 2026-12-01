@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 using OpenSourceTeam6.Customers.Unity;
 using OpenSourceTeam6.Time.Unity;
 using OpenSourceTeam6.UI.Core;
@@ -41,6 +42,103 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 surface.AddData();
             }
+
+            EnsureDoubledCustomerPopulationAndQueueSlots();
+
+            if (npcPopulation != null && (uiController == null || uiController.CurrentMode != UiScreenMode.InGame))
+            {
+                // NpcPopulationController.Update(order 0)가 IntegratedNpcSession.Update(order 100)보다 먼저
+                // 1프레임 실행되어 로비 화면에 랜덤 손님/행인이 스폰된 채 얼어붙는 현상을 방지한다.
+                npcPopulation.SetPaused(true);
+                npcPopulation.SetCustomerTarget(0);
+                npcPopulation.SetPedestrianTarget(0);
+            }
+        }
+
+        private void EnsureDoubledCustomerPopulationAndQueueSlots()
+        {
+            if (npcPopulation == null)
+            {
+                npcPopulation = FindAnyObjectByType<NpcPopulationController>(FindObjectsInactive.Include);
+            }
+            if (npcPopulation == null) return;
+
+            const int TargetQueueSlotCount = 8;
+            Type npcType = typeof(NpcPopulationController);
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+
+            FieldInfo queueSlotsField = npcType.GetField("queueSlots", flags);
+            FieldInfo checkoutField = npcType.GetField("checkout", flags);
+            FieldInfo dayPopulationsField = npcType.GetField("dayPopulations", flags);
+            FieldInfo maxPopulationField = npcType.GetField("maxPopulation", flags);
+            FieldInfo spawnIntervalField = npcType.GetField("spawnInterval", flags);
+
+            Transform checkoutTr = checkoutField != null ? checkoutField.GetValue(npcPopulation) as Transform : null;
+            Vector3 checkoutPos = checkoutTr != null ? checkoutTr.position : new Vector3(-6.20f, 0f, -1.55f);
+
+            if (queueSlotsField != null)
+            {
+                Transform[] slots = new Transform[TargetQueueSlotCount];
+                for (int i = 0; i < TargetQueueSlotCount; i++)
+                {
+                    string slotName = $"QueueSlot_{i}";
+                    Transform slotTr = npcPopulation.transform.Find(slotName);
+                    Vector3 desired = new Vector3(checkoutPos.x + 0.90f + i * 0.80f, 0f, checkoutPos.z);
+                    if (slotTr == null)
+                    {
+                        GameObject slotObj = new GameObject(slotName);
+                        slotObj.transform.SetParent(npcPopulation.transform, false);
+                        slotTr = slotObj.transform;
+                    }
+                    slotTr.position = NavMesh.SamplePosition(desired, out NavMeshHit hit, 2.0f, NavMesh.AllAreas)
+                        ? hit.position
+                        : desired;
+                    slots[i] = slotTr;
+                }
+                queueSlotsField.SetValue(npcPopulation, slots);
+            }
+
+            if (maxPopulationField != null)
+            {
+                maxPopulationField.SetValue(npcPopulation, TargetQueueSlotCount);
+            }
+
+            if (spawnIntervalField != null && spawnIntervalField.GetValue(npcPopulation) is float curInterval && curInterval > 0.65f)
+            {
+                spawnIntervalField.SetValue(npcPopulation, 0.65f);
+            }
+
+            if (dayPopulationsField != null)
+            {
+                Type dayPopType = dayPopulationsField.FieldType.GetElementType();
+                if (dayPopType != null)
+                {
+                    FieldInfo dayField = dayPopType.GetField("day", BindingFlags.Instance | BindingFlags.Public);
+                    FieldInfo customersField = dayPopType.GetField("customers", BindingFlags.Instance | BindingFlags.Public);
+                    FieldInfo pedestriansField = dayPopType.GetField("pedestrians", BindingFlags.Instance | BindingFlags.Public);
+                    if (dayField != null && customersField != null && pedestriansField != null)
+                    {
+                        (int day, int customers, int pedestrians)[] doubledSpecs =
+                        {
+                            (1, 4, 2),
+                            (2, 6, 4),
+                            (3, 8, 6)
+                        };
+                        Array arr = Array.CreateInstance(dayPopType, doubledSpecs.Length);
+                        for (int i = 0; i < doubledSpecs.Length; i++)
+                        {
+                            object entry = Activator.CreateInstance(dayPopType);
+                            dayField.SetValue(entry, doubledSpecs[i].day);
+                            customersField.SetValue(entry, doubledSpecs[i].customers);
+                            pedestriansField.SetValue(entry, doubledSpecs[i].pedestrians);
+                            arr.SetValue(entry, i);
+                        }
+                        dayPopulationsField.SetValue(npcPopulation, arr);
+                    }
+                }
+            }
+
+            npcPopulation.SetDay(Mathf.Max(1, npcPopulation.Day));
         }
 
         private void EnsureLightingVariantStabilizer()
@@ -126,7 +224,8 @@ namespace OpenSourceTeam6.UI.Unity
                 return;
             }
 
-            bool shouldPause = uiController.CurrentMode != UiScreenMode.InGame ||
+            bool isInGame = uiController.CurrentMode == UiScreenMode.InGame;
+            bool shouldPause = !isInGame ||
                                uiController.IsPauseMenuOpen ||
                                uiController.IsSettingsOpen ||
                                uiController.IsTransitionFading;
@@ -134,6 +233,17 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 lastPauseState = shouldPause;
                 npcPopulation.SetPaused(shouldPause);
+            }
+
+            if (!isInGame)
+            {
+                if (npcPopulation.CustomerTarget != 0 || npcPopulation.PedestrianTarget != 0 || lastDay != -1)
+                {
+                    npcPopulation.SetCustomerTarget(0);
+                    npcPopulation.SetPedestrianTarget(0);
+                    lastDay = -1;
+                }
+                return;
             }
 
             int day = Mathf.Max(1, uiController.CurrentDayNumber);
@@ -146,9 +256,9 @@ namespace OpenSourceTeam6.UI.Unity
     }
 
     /// <summary>
-    /// URP 환경에서 낮→밤 전환 시 태양 광원이 정확히 0으로 꺼지거나 컬링 임계치 이하로 떨어져
-    /// 달빛(`LightShadows.None`)이 주광원(`mainLightIndex`)을 탈취하면서 `_MAIN_LIGHT_SHADOWS_CASCADE` 등의
-    /// 셰이더 배리언트가 런타임 전환되어 물체/캐릭터가 시안색으로 컴파일 대기하는 현상을 방지한다.
+    /// URP 환경에서 낮→밤 전환 시 주광원 셰이더 배리언트가 바뀌거나,
+    /// 비(RainFogEffect) 시작/종료 시 RenderSettings.fog(FOG_EXP2) 키워드가 런타임에 토글되면서
+    /// 씬 전체가 시안색(Compiling shader)으로 재컴파일되는 현상을 방지한다.
     /// </summary>
     [DefaultExecutionOrder(200)]
     public sealed class StoreLightingVariantStabilizer : MonoBehaviour
@@ -156,6 +266,7 @@ namespace OpenSourceTeam6.UI.Unity
         private const float MinMainLightIntensityFloor = 0.01f;
         private const float MinMoonLightIntensityFloor = 0.005f;
         private const float AnchorLightIntensity = 0.02f;
+        private const float DryInvisibleFogDensity = 0.00001f;
 
         private Light interiorVariantAnchorLight;
         private Light cachedMoonLight;
@@ -168,15 +279,35 @@ namespace OpenSourceTeam6.UI.Unity
         private void Awake()
         {
             RenderSettings.ambientMode = AmbientMode.Flat;
+            EnsureFogVariantLocked();
             EnsureInteriorVariantAnchorLight();
             StabilizeSunAndMoonLights();
         }
 
         private void LateUpdate()
         {
+            EnsureFogVariantLocked();
             if (!SuppressDuringWarmup)
             {
                 StabilizeSunAndMoonLights();
+            }
+        }
+
+        private static void EnsureFogVariantLocked()
+        {
+            // RainFogEffect가 비 시작 시 RenderSettings.fog=true (ExponentialSquared)로 켜고
+            // 비 종료 시 원래 값으로 복구하므로, 시작부터 시각적으로 0%에 가까운 극소 밀도의
+            // ExponentialSquared 안개를 상시 켜 두어 FOG_EXP2 셰이더 배리언트 재컴파일을 원천 차단한다.
+            if (!RenderSettings.fog)
+            {
+                RenderSettings.fog = true;
+                RenderSettings.fogMode = FogMode.ExponentialSquared;
+                RenderSettings.fogDensity = DryInvisibleFogDensity;
+            }
+            else if (RenderSettings.fogMode != FogMode.ExponentialSquared && RenderSettings.fogDensity <= 0.0001f)
+            {
+                RenderSettings.fogMode = FogMode.ExponentialSquared;
+                RenderSettings.fogDensity = DryInvisibleFogDensity;
             }
         }
 

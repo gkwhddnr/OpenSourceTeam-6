@@ -84,6 +84,8 @@ namespace OpenSourceTeam6.UI.Unity
         private int displayedTodayUnitsSold;
         private Coroutine checkoutSoundAndRollCoroutine;
         private bool isCheckoutSoundInProgress;
+        private StoreCleanlinessEventController cleanlinessController;
+        private StoreDailyEventsController dailyEventsController;
 
         public StoreInventoryLedger Ledger
         {
@@ -144,6 +146,8 @@ namespace OpenSourceTeam6.UI.Unity
             ResolveCounterObjects();
             IndexSceneShelfVisuals(syncLedgerCounts: true);
             EnsureNpcShelfProductsConfigured();
+            EnsureCleanlinessController();
+            EnsureDailyEventsController();
             SyncInspectorMirror();
             SaveSalesLogToDisk();
         }
@@ -194,6 +198,9 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     npcPopulation.SetPaused(!isPlayableInGame);
                 }
+
+                cleanlinessController?.Initialize(this, uiController, npcPopulation);
+                dailyEventsController?.Initialize(this, uiController, npcPopulation, cleanlinessController);
             }
 
             if (!isPlayableInGame)
@@ -320,10 +327,27 @@ namespace OpenSourceTeam6.UI.Unity
                 }
             }
 
-            // 2. 플레이어가 공용 포스기를 바라볼 때 안내 · [E] 직접 결제 처리
+            // 2. 플레이어가 공용 포스기/일차 이벤트 오브젝트를 바라볼 때 안내 · [E] 직접 상호작용
             if (uiController.IsCommandOverlayOpen || uiController.IsExternalModalOpen)
             {
                 SetPosPromptVisible(false, string.Empty);
+                return;
+            }
+
+            // 카운터 위 긴급 전화기·담배·도둑 등 일차별 이벤트 상호작용이 직접 조준된 경우 우선 처리
+            if (dailyEventsController != null &&
+                dailyEventsController.TryGetLookedAtEventPrompt(
+                    playerCamera,
+                    out string eventPrompt,
+                    out DailyEventInteractKind eventKind,
+                    out int eventSubId))
+            {
+                SetPosPromptVisible(true, eventPrompt);
+                Keyboard kb = Keyboard.current;
+                if (kb != null && kb.eKey.wasPressedThisFrame)
+                {
+                    dailyEventsController.InteractByPlayer(eventKind, eventSubId);
+                }
                 return;
             }
 
@@ -367,6 +391,18 @@ namespace OpenSourceTeam6.UI.Unity
                             : "[공용 계산대]  현재 계산 대기 중인 손님이 없습니다";
                     }
                     SetPosPromptVisible(true, waitMsg);
+                }
+                return;
+            }
+
+            if (cleanlinessController != null &&
+                cleanlinessController.TryGetLookedAtSpillPrompt(playerCamera, out string cleanPrompt, out int lookedSpillId))
+            {
+                SetPosPromptVisible(true, cleanPrompt);
+                Keyboard kb = Keyboard.current;
+                if (kb != null && kb.eKey.wasPressedThisFrame)
+                {
+                    cleanlinessController.CleanSpillByPlayer(lookedSpillId);
                 }
                 return;
             }
@@ -938,7 +974,7 @@ namespace OpenSourceTeam6.UI.Unity
                 ? manualText.font
                 : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             posPromptBadgeText.fontSize = 38;
-            posPromptBadgeText.fontStyle = FontStyle.Bold;
+            posPromptBadgeText.fontStyle = FontStyle.Normal;
             posPromptBadgeText.alignment = TextAnchor.MiddleCenter;
             posPromptBadgeText.color = new Color(0.28f, 0.98f, 0.84f, 1f);
             posPromptBadgeText.raycastTarget = false;
@@ -991,13 +1027,17 @@ namespace OpenSourceTeam6.UI.Unity
             ApplyInitialStockSeeds();
             IndexSceneShelfVisuals(syncLedgerCounts: true);
             EnsureNpcShelfProductsConfigured();
+            EnsureCleanlinessController();
+            EnsureDailyEventsController();
+            cleanlinessController?.ResetForDay(1);
+            dailyEventsController?.ResetForDay(1);
             displayedTodayRevenueWon = 0;
             displayedTodayUnitsSold = 0;
             SyncInspectorMirror();
             SaveSalesLogToDisk();
         }
 
-        public void BeginNextDay()
+        public void BeginNextDay(int? explicitDayNumber = null)
         {
             EnsureInitialized();
             if (checkoutSoundAndRollCoroutine != null)
@@ -1012,10 +1052,164 @@ namespace OpenSourceTeam6.UI.Unity
             staffCheckoutTimer = 0f;
             lastWaitingCustomerId = -1;
             ledger.BeginNewDay();
+            int targetDay = explicitDayNumber ?? (uiController != null ? uiController.CurrentDayNumber : 2);
+            EnsureCleanlinessController();
+            EnsureDailyEventsController();
+            cleanlinessController?.ResetForDay(targetDay);
+            dailyEventsController?.ResetForDay(targetDay);
             displayedTodayRevenueWon = 0;
             displayedTodayUnitsSold = 0;
             SyncInspectorMirror();
             SaveSalesLogToDisk();
+        }
+
+        public int ActiveSpillCount => cleanlinessController != null ? cleanlinessController.ActiveSpillCount : 0;
+
+        public StoreDailyEventsController DailyEventsController => EnsureDailyEventsController();
+
+        public StoreDailyEventsController EnsureDailyEventsController()
+        {
+            EnsureCleanlinessController();
+            if (dailyEventsController == null)
+            {
+                dailyEventsController = GetComponent<StoreDailyEventsController>();
+                if (dailyEventsController == null)
+                {
+                    dailyEventsController = gameObject.AddComponent<StoreDailyEventsController>();
+                }
+            }
+
+            dailyEventsController.Initialize(this, uiController, npcPopulation, cleanlinessController);
+            return dailyEventsController;
+        }
+
+        public void RecordBonusSaleWon(string itemId, string displayName, int amountWon)
+        {
+            EnsureInitialized();
+            if (amountWon <= 0) return;
+            ledger.RecordBonusRevenue(amountWon);
+            if (!isCheckoutSoundInProgress)
+            {
+                displayedTodayRevenueWon = ledger.TodayRevenueWon;
+                displayedTodayUnitsSold = ledger.TodayUnitsSold;
+            }
+            SyncInspectorMirror();
+            SaveSalesLogToDisk();
+            uiController?.NotifyInventoryRevenueChanged();
+        }
+
+        public int ApplyCleanlinessPenaltyWon(int amountWon)
+        {
+            EnsureInitialized();
+            int deducted = ledger.ApplyCleanlinessPenalty(amountWon);
+            if (!isCheckoutSoundInProgress)
+            {
+                displayedTodayRevenueWon = ledger.TodayRevenueWon;
+            }
+            SyncInspectorMirror();
+            SaveSalesLogToDisk();
+            uiController?.NotifyInventoryRevenueChanged();
+            return deducted;
+        }
+
+        public bool TryResolveMostNeededRestockCategory(out StoreItemCategory bestCategory)
+        {
+            EnsureInitialized();
+            bestCategory = StoreItemCategory.Snack;
+            if (ledger == null || ledger.Items == null || ledger.Items.Count == 0)
+            {
+                return false;
+            }
+
+            StoreItemCategory[] candidates =
+            {
+                StoreItemCategory.Snack,
+                StoreItemCategory.Ramen,
+                StoreItemCategory.Daily,
+                StoreItemCategory.IceCream,
+                StoreItemCategory.Drink,
+                StoreItemCategory.FreshFood
+            };
+
+            bool found = false;
+            int bestDeficit = -1;
+            float bestRatio = float.MaxValue;
+            int bestStock = int.MaxValue;
+
+            for (int c = 0; c < candidates.Length; c++)
+            {
+                StoreItemCategory cat = candidates[c];
+                int curTotal = 0;
+                int maxTotal = 0;
+                int deficitTotal = 0;
+                IReadOnlyList<StoreItemRecord> all = ledger.Items;
+                for (int i = 0; i < all.Count; i++)
+                {
+                    StoreItemRecord r = all[i];
+                    if (r.Category != cat) continue;
+                    curTotal += r.CurrentStock;
+                    maxTotal += Mathf.Max(1, r.MaxStock);
+                    if (r.CurrentStock < r.MaxStock)
+                    {
+                        deficitTotal += r.MaxStock - r.CurrentStock;
+                    }
+                }
+
+                if (maxTotal <= 0) continue;
+                float ratio = (float)curTotal / maxTotal;
+                bool better = !found ||
+                              deficitTotal > bestDeficit ||
+                              (deficitTotal == bestDeficit && (ratio < bestRatio - 0.001f || (Mathf.Abs(ratio - bestRatio) <= 0.001f && curTotal < bestStock)));
+                if (better)
+                {
+                    found = true;
+                    bestCategory = cat;
+                    bestDeficit = deficitTotal;
+                    bestRatio = ratio;
+                    bestStock = curTotal;
+                }
+            }
+
+            return true;
+        }
+
+        public bool TryGetNearestSpillPosition(Vector3 fromPosition, out Vector3 spillPosition, out int spillId)
+        {
+            EnsureCleanlinessController();
+            if (cleanlinessController != null)
+            {
+                return cleanlinessController.TryGetNearestSpillPosition(fromPosition, out spillPosition, out spillId);
+            }
+
+            spillPosition = Vector3.zero;
+            spillId = -1;
+            return false;
+        }
+
+        public bool TryCleanSpillByEmployee(int spillId, Vector3 employeePosition, out int remainingSpills)
+        {
+            EnsureCleanlinessController();
+            if (cleanlinessController != null)
+            {
+                return cleanlinessController.TryCleanSpillByEmployee(spillId, employeePosition, out remainingSpills);
+            }
+
+            remainingSpills = 0;
+            return false;
+        }
+
+        private void EnsureCleanlinessController()
+        {
+            if (cleanlinessController == null)
+            {
+                cleanlinessController = GetComponent<StoreCleanlinessEventController>();
+                if (cleanlinessController == null)
+                {
+                    cleanlinessController = gameObject.AddComponent<StoreCleanlinessEventController>();
+                }
+            }
+
+            cleanlinessController.Initialize(this, uiController, npcPopulation);
         }
 
         public bool RecordSale(string itemId, int quantity = 1)
@@ -1255,15 +1449,18 @@ namespace OpenSourceTeam6.UI.Unity
             FieldInfo shelfLookField = optionType.GetField("shelfLookTarget", BindingFlags.Instance | BindingFlags.Public);
             if (catField == null || nameField == null || pickupField == null) return;
 
-            (ProductCategory cat, StoreItemCategory storeCat, string repName)[] defaults =
+            (ProductCategory cat, StoreItemCategory storeCat, string optionName, string templateItemId)[] defaults =
             {
-                (ProductCategory.Drink, StoreItemCategory.Drink, "P_RSG_WaterBottle"),
-                (ProductCategory.Snack, StoreItemCategory.Snack, "Chocolate_Bar_1"),
-                (ProductCategory.Ramen, StoreItemCategory.Ramen, "SM_Cook_PhoBowl_Full_01"),
-                (ProductCategory.Daily, StoreItemCategory.Daily, "SM_Cook_NapkinBox_01"),
-                (ProductCategory.IceCream, StoreItemCategory.IceCream, "Vanilla_Ice_Cream_1"),
-                (ProductCategory.FreshFood, StoreItemCategory.FreshFood, "Hambuger"),
-                (ProductCategory.Cigarette, StoreItemCategory.Cigarette, "CigPack")
+                (ProductCategory.Drink, StoreItemCategory.Drink, "P_RSG_WaterBottle", "P_RSG_WaterBottle"),
+                (ProductCategory.Snack, StoreItemCategory.Snack, "Chocolate_Bar_1", "Chocolate_Bar_1"),
+                (ProductCategory.Ramen, StoreItemCategory.Ramen, "SM_Cook_PhoBowl_Full_01", "SM_Cook_PhoBowl_Full_01"),
+                (ProductCategory.Daily, StoreItemCategory.Daily, "SM_Cook_NapkinBox_01", "SM_Cook_NapkinBox_01"),
+                (ProductCategory.IceCream, StoreItemCategory.IceCream, "Vanilla_Ice_Cream_1", "Vanilla_Ice_Cream_1"),
+                (ProductCategory.FreshFood, StoreItemCategory.FreshFood, "Hambuger", "Hambuger"),
+                (ProductCategory.Cigarette, StoreItemCategory.Cigarette, "CigPack", "CigPack"),
+                (ProductCategory.Drink, StoreItemCategory.Drink, "P_RSG_WaterBottle#2", "P_RSG_WaterBottle"),
+                (ProductCategory.Snack, StoreItemCategory.Snack, "Chocolate_Bar_1#2", "Chocolate_Bar_1"),
+                (ProductCategory.Ramen, StoreItemCategory.Ramen, "SM_Cook_PhoBowl_Full_01#2", "SM_Cook_PhoBowl_Full_01")
             };
 
             Array existing = productsField.GetValue(npcPopulation) as Array;
@@ -1276,7 +1473,7 @@ namespace OpenSourceTeam6.UI.Unity
                     : Activator.CreateInstance(optionType);
 
                 catField.SetValue(option, defaults[i].cat);
-                nameField.SetValue(option, defaults[i].repName);
+                nameField.SetValue(option, defaults[i].optionName);
                 Transform pickupTr = ResolveOrCreateCategoryPickupTransform(defaults[i].storeCat);
                 if (pickupTr != null)
                 {
@@ -1292,7 +1489,7 @@ namespace OpenSourceTeam6.UI.Unity
                 // 임시 큐브(ProductBox) 대신 실제 매대 3D 물건 복제 템플릿을 손님 휴대용 프리팹으로 연결
                 if (visualPrefabField != null)
                 {
-                    GameObject carriedTemplate = GetOrCreateCarriedTemplate(defaults[i].storeCat, defaults[i].repName);
+                    GameObject carriedTemplate = GetOrCreateCarriedTemplate(defaults[i].storeCat, defaults[i].templateItemId);
                     if (carriedTemplate != null)
                     {
                         visualPrefabField.SetValue(option, carriedTemplate);
@@ -1335,6 +1532,7 @@ namespace OpenSourceTeam6.UI.Unity
             Vector3 sumNear = Vector3.zero;
             int countNear = 0;
             Vector2 pickupXZ = pickupTr != null ? new Vector2(pickupTr.position.x, pickupTr.position.z) : Vector2.zero;
+            float nearRadius = category == StoreItemCategory.Cigarette ? 4.2f : 3.2f;
 
             for (int i = 0; i < items.Count; i++)
             {
@@ -1346,7 +1544,7 @@ namespace OpenSourceTeam6.UI.Unity
                 if (pickupTr != null)
                 {
                     Vector2 itemXZ = new Vector2(pos.x, pos.z);
-                    if (Vector2.Distance(itemXZ, pickupXZ) <= 3.2f)
+                    if (Vector2.Distance(itemXZ, pickupXZ) <= nearRadius)
                     {
                         sumNear += pos;
                         countNear++;
@@ -1357,7 +1555,9 @@ namespace OpenSourceTeam6.UI.Unity
             if (countAll == 0) return null;
 
             Vector3 avg = countNear > 0 ? (sumNear / countNear) : (sumAll / countAll);
-            avg.y = Mathf.Clamp(avg.y, 0.85f, 1.45f);
+            avg.y = category == StoreItemCategory.Cigarette
+                ? Mathf.Clamp(avg.y, 1.15f, 1.65f)
+                : Mathf.Clamp(avg.y, 0.85f, 1.45f);
 
             GameObject lookObj = new GameObject($"ShelfLookTarget_{category}");
             lookObj.transform.SetParent(transform, false);
@@ -1459,6 +1659,39 @@ namespace OpenSourceTeam6.UI.Unity
                 return cached;
             }
 
+            // 담배는 계산대 뒤편 벽면에 진열되어 있으므로, 손님이 카운터 뒤로 넘어오지 않고
+            // 공용 계산대 앞(손님 측)에 서서 카운터 너머 담배 진열대를 가리키며 주문하도록 고정한다.
+            if (category == StoreItemCategory.Cigarette)
+            {
+                Vector3 desiredPos = new Vector3(SharedCheckoutX + 0.55f, 0f, SharedCheckoutZ + 0.15f);
+                Vector3 finalPos = desiredPos;
+
+                if (NavMesh.SamplePosition(desiredPos, out NavMeshHit hit, 1.0f, NavMesh.AllAreas) &&
+                    hit.position.z >= SharedCheckoutZ - 0.25f)
+                {
+                    finalPos = hit.position;
+                }
+                else
+                {
+                    Vector3 fallbackFront = new Vector3(SharedCheckoutX, 0f, SharedCheckoutZ);
+                    if (NavMesh.SamplePosition(fallbackFront, out NavMeshHit fallbackHit, 1.0f, NavMesh.AllAreas) &&
+                        fallbackHit.position.z >= SharedCheckoutZ - 0.25f)
+                    {
+                        finalPos = fallbackHit.position;
+                    }
+                    else
+                    {
+                        finalPos = fallbackFront;
+                    }
+                }
+
+                GameObject cigWpObj = new GameObject("CustomerPickup_Cigarette");
+                cigWpObj.transform.SetParent(transform, false);
+                cigWpObj.transform.position = finalPos;
+                runtimeShelfPickupPoints[category] = cigWpObj.transform;
+                return cigWpObj.transform;
+            }
+
             // 1. OpenAI Voice Integration의 실제 진열 구역 목적지가 있으면 우선 활용
             Transform voiceTarget = TryFindVoiceRestockDestination(category);
             if (voiceTarget != null)
@@ -1511,7 +1744,7 @@ namespace OpenSourceTeam6.UI.Unity
                 case StoreItemCategory.Daily: fieldName = "restockDailyGoodsDestination"; break;
                 case StoreItemCategory.IceCream: fieldName = "restockIceCreamDestination"; break;
                 case StoreItemCategory.FreshFood: fieldName = "restockHotFoodDestination"; break;
-                case StoreItemCategory.Cigarette: fieldName = "cashierDestination"; break;
+                case StoreItemCategory.Cigarette:
                 default: return null;
             }
 
@@ -1592,6 +1825,545 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 liveItemsSnapshot.Add(all[i]);
             }
+        }
+    }
+
+    public sealed class FloorSpillMarker : MonoBehaviour
+    {
+        public int SpillId { get; internal set; }
+    }
+
+    /// <summary>
+    /// 2일차부터 손님이 매장에 입장할 때 일정 확률로 바닥 오염을 생성하고,
+    /// 유예 시간 내 청소([E] 직접 청소 또는 직원 '청소해' 명령)하지 않으면 매출 패널티를 부과한다.
+    /// 추후 매장 별점·평판 시스템과 연동할 수 있도록 이벤트를 제공한다.
+    /// </summary>
+    public sealed class StoreCleanlinessEventController : MonoBehaviour
+    {
+        private sealed class ActiveSpill
+        {
+            public int Id;
+            public Vector3 Position;
+            public GameObject Root;
+            public float AgeSeconds;
+            public float NextPenaltyAt;
+        }
+
+        private sealed class PendingSpillDrop
+        {
+            public Transform Customer;
+            public float RemainingSeconds;
+        }
+
+        [Header("Day 2+ Floor Spill / Cleaning Event")]
+        [SerializeField, Min(1)] private int minEventDay = 2;
+        [SerializeField, Range(0f, 1f)] private float spillChancePerCustomerEntry = 0.40f;
+        [SerializeField, Min(1)] private int maxActiveSpills = 4;
+        [SerializeField, Min(3f)] private float graceSecondsBeforePenalty = 15f;
+        [SerializeField, Min(3f)] private float penaltyIntervalSeconds = 10f;
+        [SerializeField, Min(100)] private int revenuePenaltyPerTickWon = 500;
+        [SerializeField] private float playerCleanInteractDistance = 2.6f;
+        [Tooltip("Optional custom 3D spill/decal prefab. Leave empty to use built-in cube spill placeholder.")]
+        [SerializeField] private GameObject customSpillPrefab;
+
+        private StoreInventoryManager inventoryManager;
+        private StoreUiSessionController uiController;
+        private NpcPopulationController npcPopulation;
+        private Transform spillsContainer;
+        private Transform entranceAnchor;
+        private Material sharedSpillMaterial;
+        private Material sharedAccentMaterial;
+
+        private readonly List<ActiveSpill> activeSpills = new List<ActiveSpill>();
+        private readonly List<PendingSpillDrop> pendingDrops = new List<PendingSpillDrop>();
+        private readonly HashSet<Transform> evaluatedCustomers = new HashSet<Transform>();
+        private int nextSpillId = 1;
+        private float nextCustomerScanTime;
+        private float pressureTimeScale = 1.0f;
+        private float pressurePenaltyMultiplier = 1.0f;
+
+        public event Action<int, int> CleanlinessPenaltyTriggered;
+        public event Action<int> SpillCountChanged;
+
+        public int ActiveSpillCount => activeSpills.Count;
+
+        public void SetPressureModifier(float timeScale, float penaltyMultiplier)
+        {
+            pressureTimeScale = Mathf.Clamp(timeScale, 0.35f, 1.5f);
+            pressurePenaltyMultiplier = Mathf.Clamp(penaltyMultiplier, 0.5f, 3.0f);
+        }
+
+        public void DebugSpawnSpillNow()
+        {
+            Vector3 pos = ResolveSpillSpawnPosition(null);
+            SpawnSpillAt(pos);
+        }
+
+        public void Initialize(
+            StoreInventoryManager manager,
+            StoreUiSessionController ui,
+            NpcPopulationController population)
+        {
+            if (manager != null) inventoryManager = manager;
+            if (ui != null) uiController = ui;
+            if (population != null && npcPopulation != population)
+            {
+                npcPopulation = population;
+                entranceAnchor = npcPopulation.transform.Find("Customer_Entrance");
+            }
+        }
+
+        public void ResetForDay(int dayNumber)
+        {
+            for (int i = 0; i < activeSpills.Count; i++)
+            {
+                if (activeSpills[i].Root != null)
+                {
+                    Destroy(activeSpills[i].Root);
+                }
+            }
+
+            activeSpills.Clear();
+            pendingDrops.Clear();
+            evaluatedCustomers.Clear();
+            nextCustomerScanTime = 0f;
+            SpillCountChanged?.Invoke(0);
+        }
+
+        private void OnDestroy()
+        {
+            if (sharedSpillMaterial != null)
+            {
+                Destroy(sharedSpillMaterial);
+                sharedSpillMaterial = null;
+            }
+
+            if (sharedAccentMaterial != null)
+            {
+                Destroy(sharedAccentMaterial);
+                sharedAccentMaterial = null;
+            }
+        }
+
+        private void Update()
+        {
+            if (uiController == null) uiController = FindAnyObjectByType<StoreUiSessionController>();
+            if (inventoryManager == null) inventoryManager = GetComponent<StoreInventoryManager>();
+            if (npcPopulation == null)
+            {
+                npcPopulation = FindAnyObjectByType<NpcPopulationController>();
+                if (npcPopulation != null) entranceAnchor = npcPopulation.transform.Find("Customer_Entrance");
+            }
+
+            if (uiController == null || inventoryManager == null) return;
+            if (uiController.CurrentMode != UiScreenMode.InGame ||
+                uiController.IsPauseMenuOpen ||
+                uiController.IsSettingsOpen ||
+                uiController.IsTransitionFading)
+            {
+                return;
+            }
+
+            int dayNumber = Mathf.Max(1, uiController.CurrentDayNumber);
+            if (dayNumber < minEventDay) return;
+
+            float dt = Time.deltaTime;
+            if (Time.unscaledTime >= nextCustomerScanTime)
+            {
+                nextCustomerScanTime = Time.unscaledTime + 0.35f;
+                ScanEnteringCustomersForSpills();
+            }
+
+            TickPendingSpillDrops(dt);
+            TickActiveSpillPenalties(dt);
+        }
+
+        private void ScanEnteringCustomersForSpills()
+        {
+            if (npcPopulation == null) return;
+
+            Transform npcRoot = npcPopulation.transform;
+            if (entranceAnchor == null)
+            {
+                entranceAnchor = npcRoot.Find("Customer_Entrance");
+            }
+
+            int childCount = npcRoot.childCount;
+            for (int i = 0; i < childCount; i++)
+            {
+                Transform child = npcRoot.GetChild(i);
+                if (child == null || !child.gameObject.activeInHierarchy) continue;
+                if (!child.name.StartsWith("손님 ", StringComparison.Ordinal)) continue;
+                if (evaluatedCustomers.Contains(child)) continue;
+
+                Vector3 pos = child.position;
+                bool enteredStore = entranceAnchor == null
+                    ? (pos.x > -6.8f && pos.x < 6.4f && pos.z < 3.8f)
+                    : (Vector3.Distance(pos, entranceAnchor.position) <= 1.8f ||
+                       (pos.z < entranceAnchor.position.z - 0.1f && pos.x > -6.8f && pos.x < 6.4f));
+                if (!enteredStore) continue;
+
+                evaluatedCustomers.Add(child);
+                if (activeSpills.Count + pendingDrops.Count >= maxActiveSpills) continue;
+                if (UnityEngine.Random.value <= spillChancePerCustomerEntry)
+                {
+                    pendingDrops.Add(new PendingSpillDrop
+                    {
+                        Customer = child,
+                        RemainingSeconds = UnityEngine.Random.Range(0.9f, 2.3f)
+                    });
+                }
+            }
+        }
+
+        private void TickPendingSpillDrops(float dt)
+        {
+            for (int i = pendingDrops.Count - 1; i >= 0; i--)
+            {
+                PendingSpillDrop drop = pendingDrops[i];
+                drop.RemainingSeconds -= dt;
+                if (drop.RemainingSeconds > 0f) continue;
+
+                pendingDrops.RemoveAt(i);
+                if (activeSpills.Count >= maxActiveSpills) continue;
+
+                Vector3 candidatePos = ResolveSpillSpawnPosition(drop.Customer);
+                SpawnSpillAt(candidatePos);
+            }
+        }
+
+        private Vector3 ResolveSpillSpawnPosition(Transform customer)
+        {
+            Vector3 desired = customer != null && customer.gameObject.activeInHierarchy
+                ? customer.position
+                : new Vector3(
+                    UnityEngine.Random.Range(-2.6f, 3.8f),
+                    0f,
+                    UnityEngine.Random.Range(-0.2f, 2.8f));
+
+            desired.y = 0f;
+
+            // 매장 내부 통로 영역으로 살짝 보정해 문 밖 보도에 생성되지 않게 한다.
+            if (desired.z > 3.6f || desired.x > 6.0f || desired.x < -6.5f)
+            {
+                desired = new Vector3(
+                    Mathf.Clamp(desired.x, -4.5f, 4.5f),
+                    0f,
+                    UnityEngine.Random.Range(0.2f, 2.8f));
+            }
+
+            if (IsTooCloseToExistingSpill(desired))
+            {
+                Vector3 offset = new Vector3(
+                    UnityEngine.Random.Range(-1.4f, 1.4f),
+                    0f,
+                    UnityEngine.Random.Range(-1.4f, 1.4f));
+                Vector3 shifted = desired + offset;
+                if (!IsTooCloseToExistingSpill(shifted))
+                {
+                    desired = shifted;
+                }
+            }
+
+            return NavMesh.SamplePosition(desired, out NavMeshHit hit, 2.0f, NavMesh.AllAreas)
+                ? hit.position
+                : desired;
+        }
+
+        private bool IsTooCloseToExistingSpill(Vector3 point)
+        {
+            for (int i = 0; i < activeSpills.Count; i++)
+            {
+                if ((activeSpills[i].Position - point).sqrMagnitude < 1.44f)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void SpawnSpillAt(Vector3 position)
+        {
+            EnsureSpillContainerAndMaterials();
+
+            int id = nextSpillId++;
+            GameObject root;
+            if (customSpillPrefab != null)
+            {
+                root = Instantiate(customSpillPrefab, position, Quaternion.Euler(0f, UnityEngine.Random.Range(0f, 360f), 0f), spillsContainer);
+                root.name = $"FloorSpill_{id}";
+                BoxCollider col = root.GetComponent<BoxCollider>();
+                if (col == null)
+                {
+                    col = root.AddComponent<BoxCollider>();
+                    col.size = new Vector3(1.05f, 0.35f, 1.05f);
+                    col.center = new Vector3(0f, 0.16f, 0f);
+                }
+                col.isTrigger = true;
+            }
+            else
+            {
+                root = BuildCubeSpillVisual(id, position);
+            }
+
+            FloorSpillMarker marker = root.GetComponent<FloorSpillMarker>();
+            if (marker == null)
+            {
+                marker = root.AddComponent<FloorSpillMarker>();
+            }
+            marker.SpillId = id;
+
+            float effectiveGrace = Mathf.Max(4f, graceSecondsBeforePenalty * pressureTimeScale);
+            activeSpills.Add(new ActiveSpill
+            {
+                Id = id,
+                Position = position,
+                Root = root,
+                AgeSeconds = 0f,
+                NextPenaltyAt = effectiveGrace
+            });
+
+            SpillCountChanged?.Invoke(activeSpills.Count);
+            uiController?.PushCommandFeedback(new VoiceCommandFeedback(
+                CommandFeedbackKind.Info,
+                string.Empty,
+                "CLEAN_EVENT",
+                $"[청소 이벤트] 손님이 바닥에 오염을 남겼습니다! (현재 오염 {activeSpills.Count}곳 · 직접 [E] 청소하거나 알바에게 '청소해' 지시)"));
+        }
+
+        private GameObject BuildCubeSpillVisual(int id, Vector3 position)
+        {
+            GameObject root = new GameObject($"FloorSpill_{id}");
+            root.transform.SetParent(spillsContainer, false);
+            root.transform.position = position;
+            root.transform.rotation = Quaternion.Euler(0f, UnityEngine.Random.Range(0f, 360f), 0f);
+
+            BoxCollider triggerCollider = root.AddComponent<BoxCollider>();
+            triggerCollider.isTrigger = true;
+            triggerCollider.size = new Vector3(1.05f, 0.35f, 1.05f);
+            triggerCollider.center = new Vector3(0f, 0.16f, 0f);
+
+            CreateSpillCubePart("MainPuddle", root.transform, Vector3.zero + Vector3.up * 0.018f, new Vector3(0.72f, 0.035f, 0.62f), sharedSpillMaterial);
+            CreateSpillCubePart("SplatterA", root.transform, new Vector3(0.32f, 0.014f, 0.22f), new Vector3(0.26f, 0.028f, 0.24f), sharedSpillMaterial);
+            CreateSpillCubePart("SplatterB", root.transform, new Vector3(-0.30f, 0.013f, -0.20f), new Vector3(0.20f, 0.025f, 0.18f), sharedSpillMaterial);
+            CreateSpillCubePart("WarningRim", root.transform, new Vector3(0f, 0.008f, 0f), new Vector3(0.78f, 0.014f, 0.68f), sharedAccentMaterial);
+
+            return root;
+        }
+
+        private static void CreateSpillCubePart(string name, Transform parent, Vector3 localPos, Vector3 localScale, Material mat)
+        {
+            GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            cube.name = name;
+            cube.transform.SetParent(parent, false);
+            cube.transform.localPosition = localPos;
+            cube.transform.localScale = localScale;
+            Collider col = cube.GetComponent<Collider>();
+            if (col != null) Destroy(col);
+            Renderer rend = cube.GetComponent<Renderer>();
+            if (rend != null && mat != null)
+            {
+                rend.sharedMaterial = mat;
+                rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+        }
+
+        private void EnsureSpillContainerAndMaterials()
+        {
+            if (spillsContainer == null)
+            {
+                GameObject containerObj = new GameObject("Store_FloorSpills");
+                spillsContainer = containerObj.transform;
+            }
+
+            Shader litShader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            if (sharedSpillMaterial == null && litShader != null)
+            {
+                sharedSpillMaterial = new Material(litShader)
+                {
+                    color = new Color(0.24f, 0.18f, 0.09f, 1f)
+                };
+                if (sharedSpillMaterial.HasProperty("_Smoothness"))
+                {
+                    sharedSpillMaterial.SetFloat("_Smoothness", 0.72f);
+                }
+            }
+
+            if (sharedAccentMaterial == null && litShader != null)
+            {
+                sharedAccentMaterial = new Material(litShader)
+                {
+                    color = new Color(0.72f, 0.45f, 0.10f, 1f)
+                };
+            }
+        }
+
+        private void TickActiveSpillPenalties(float dt)
+        {
+            for (int i = 0; i < activeSpills.Count; i++)
+            {
+                ActiveSpill spill = activeSpills[i];
+                spill.AgeSeconds += dt;
+                if (spill.AgeSeconds < spill.NextPenaltyAt) continue;
+
+                float effectiveInterval = Mathf.Max(4f, penaltyIntervalSeconds * pressureTimeScale);
+                int effectivePenalty = Mathf.Max(100, Mathf.RoundToInt(revenuePenaltyPerTickWon * pressurePenaltyMultiplier));
+                spill.NextPenaltyAt += effectiveInterval;
+                int deducted = inventoryManager.ApplyCleanlinessPenaltyWon(effectivePenalty);
+                CleanlinessPenaltyTriggered?.Invoke(activeSpills.Count, effectivePenalty);
+                uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionComplain);
+
+                string msg = deducted > 0
+                    ? $"[청결 패널티] 바닥 오염 미처리로 매출 -{deducted:N0}원 차감! (남은 오염 {activeSpills.Count}곳)"
+                    : $"[청결 경고] 바닥 오염을 치워주세요! 미처리 시 매출이 차감됩니다. (남은 오염 {activeSpills.Count}곳)";
+                uiController?.PushCommandFeedback(new VoiceCommandFeedback(
+                    CommandFeedbackKind.SystemOrMoveError,
+                    string.Empty,
+                    $"CLEAN_PENALTY (-{deducted:N0}원)",
+                    msg));
+            }
+        }
+
+        public bool TryGetLookedAtSpillPrompt(Camera cam, out string prompt, out int spillId)
+        {
+            prompt = string.Empty;
+            spillId = -1;
+            if (cam == null || activeSpills.Count == 0) return false;
+
+            float maxDist = Mathf.Clamp(playerCleanInteractDistance, 1.2f, 4.0f);
+            Ray ray = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
+            RaycastHit[] hits = Physics.RaycastAll(ray, maxDist, ~0, QueryTriggerInteraction.Collide);
+            Transform playerRoot = cam.transform.root;
+            float bestDist = float.MaxValue;
+            ActiveSpill matched = null;
+
+            for (int i = 0; i < hits.Length; i++)
+            {
+                Transform tr = hits[i].transform;
+                if (tr == null) continue;
+                if (playerRoot != null && (tr == playerRoot || tr.IsChildOf(playerRoot))) continue;
+
+                FloorSpillMarker marker = tr.GetComponentInParent<FloorSpillMarker>();
+                if (marker != null && hits[i].distance < bestDist)
+                {
+                    ActiveSpill candidate = FindSpillById(marker.SpillId);
+                    if (candidate != null)
+                    {
+                        bestDist = hits[i].distance;
+                        matched = candidate;
+                    }
+                }
+            }
+
+            if (matched == null)
+            {
+                Vector3 origin = cam.transform.position;
+                Vector3 forward = cam.transform.forward;
+                float bestConeDist = 2.3f;
+                for (int i = 0; i < activeSpills.Count; i++)
+                {
+                    ActiveSpill spill = activeSpills[i];
+                    Vector3 toSpill = spill.Position - origin;
+                    float dist = toSpill.magnitude;
+                    if (dist <= 0.1f || dist > bestConeDist) continue;
+                    if (Vector3.Dot(forward, toSpill / dist) >= 0.86f)
+                    {
+                        bestConeDist = dist;
+                        matched = spill;
+                    }
+                }
+            }
+
+            if (matched == null) return false;
+
+            spillId = matched.Id;
+            float remain = Mathf.Max(0f, matched.NextPenaltyAt - matched.AgeSeconds);
+            prompt = matched.AgeSeconds >= graceSecondsBeforePenalty
+                ? "[E]  바닥 오염 직접 청소하기 (매출 차감 중!)"
+                : $"[E]  바닥 오염 직접 청소하기 (패널티까지 {Mathf.CeilToInt(remain)}초)";
+            return true;
+        }
+
+        public bool CleanSpillByPlayer(int spillId)
+        {
+            if (!RemoveSpill(spillId)) return false;
+
+            uiController?.AudioPlayer?.PlaySfx(StoreSfxId.WorkTaskComplete);
+            uiController?.PushCommandFeedback(new VoiceCommandFeedback(
+                CommandFeedbackKind.Accepted,
+                string.Empty,
+                "CLEAN_PLAYER",
+                activeSpills.Count > 0
+                    ? $"[점장 직접 청소] 바닥 오염을 치웠습니다! (남은 오염 {activeSpills.Count}곳)"
+                    : "[점장 직접 청소] 바닥 오염을 깨끗이 치웠습니다!"));
+            return true;
+        }
+
+        public bool TryGetNearestSpillPosition(Vector3 fromPosition, out Vector3 spillPosition, out int spillId)
+        {
+            spillPosition = Vector3.zero;
+            spillId = -1;
+            if (activeSpills.Count == 0) return false;
+
+            ActiveSpill best = null;
+            float bestSqr = float.MaxValue;
+            for (int i = 0; i < activeSpills.Count; i++)
+            {
+                float sqr = (activeSpills[i].Position - fromPosition).sqrMagnitude;
+                if (sqr < bestSqr)
+                {
+                    bestSqr = sqr;
+                    best = activeSpills[i];
+                }
+            }
+
+            if (best == null) return false;
+            spillPosition = best.Position;
+            spillId = best.Id;
+            return true;
+        }
+
+        public bool TryCleanSpillByEmployee(int spillId, Vector3 employeePosition, out int remainingSpills)
+        {
+            bool removed = RemoveSpill(spillId);
+            if (!removed && TryGetNearestSpillPosition(employeePosition, out Vector3 nearPos, out int nearId) &&
+                (nearPos - employeePosition).sqrMagnitude <= 4.0f)
+            {
+                removed = RemoveSpill(nearId);
+            }
+
+            if (removed)
+            {
+                uiController?.AudioPlayer?.PlaySfx(StoreSfxId.WorkTaskComplete);
+            }
+
+            remainingSpills = activeSpills.Count;
+            return removed;
+        }
+
+        private ActiveSpill FindSpillById(int spillId)
+        {
+            for (int i = 0; i < activeSpills.Count; i++)
+            {
+                if (activeSpills[i].Id == spillId) return activeSpills[i];
+            }
+            return null;
+        }
+
+        private bool RemoveSpill(int spillId)
+        {
+            for (int i = 0; i < activeSpills.Count; i++)
+            {
+                if (activeSpills[i].Id != spillId) continue;
+                if (activeSpills[i].Root != null)
+                {
+                    Destroy(activeSpills[i].Root);
+                }
+                activeSpills.RemoveAt(i);
+                SpillCountChanged?.Invoke(activeSpills.Count);
+                return true;
+            }
+            return false;
         }
     }
 }

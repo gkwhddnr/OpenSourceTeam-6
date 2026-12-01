@@ -71,6 +71,8 @@ namespace OpenSourceTeam6.UI.Unity
                 promptArrowBasePos = posPromptArrowRect.anchoredPosition;
                 hasCapturedArrowPos = true;
             }
+
+            UiCrispTypographyUtility.ApplyToHierarchy(panelRoot != null ? panelRoot : gameObject);
         }
 
         private void OnDisable()
@@ -116,6 +118,11 @@ namespace OpenSourceTeam6.UI.Unity
             if (target.activeSelf != visible)
             {
                 target.SetActive(visible);
+            }
+
+            if (visible)
+            {
+                UiCrispTypographyUtility.ApplyToHierarchy(target);
             }
         }
 
@@ -166,7 +173,16 @@ namespace OpenSourceTeam6.UI.Unity
             if (extraInfoDetailBodyText != null)
             {
                 int totalCosts = result.CostOfGoodsWon + result.FixedOperatingCostWon;
+                bool isItemSalesOnly = result.CheckoutRevenueWon == 0 &&
+                                       result.RestockRevenueWon == 0 &&
+                                       !result.RestockShortagePenaltyApplied;
                 string penaltyLine = result.RestockShortagePenaltyApplied ? "적용 (-20%)" : "없음";
+                string revenueBreakdownLine = isItemSalesOnly
+                    ? $"• 당일 총매출 +{result.FinalSalesRevenueWon:N0}원 (판매 물품 {todayUnitsSold}개 합계)"
+                    : $"• 당일 총매출 +{result.FinalSalesRevenueWon:N0}원 (업무 +{(result.CheckoutRevenueWon + result.RestockRevenueWon):N0}원 / 물품 +{itemSalesRevenueWon:N0}원)";
+                string costBreakdownLine = isItemSalesOnly
+                    ? $"• 차감 비용 -{totalCosts:N0}원 (영업원가 -{result.CostOfGoodsWon:N0}원 / 알바 일일급여 -{result.FixedOperatingCostWon:N0}원)"
+                    : $"• 차감 비용 -{totalCosts:N0}원 (영업원가 -{result.CostOfGoodsWon:N0}원 / 알바 일일급여 -{result.FixedOperatingCostWon:N0}원 / 진열패널티 {penaltyLine})";
                 string invBlock = string.IsNullOrWhiteSpace(inventoryDetailReport)
                     ? $"[ 당일 판매 {todayUnitsSold}개 · 물품 매출 {itemSalesRevenueWon:N0}원 · 누적 매출 {cumulativeRevenueWon:N0}원 ]"
                     : inventoryDetailReport;
@@ -174,8 +190,8 @@ namespace OpenSourceTeam6.UI.Unity
 
                 extraInfoDetailBodyText.text =
                     $"[ 자산 정산 공식 :  당일 매출 - 영업원가 - 알바급여 = 당일 순수익 ]\n" +
-                    $"• 당일 총매출 +{result.FinalSalesRevenueWon:N0}원 (업무 +{(result.CheckoutRevenueWon + result.RestockRevenueWon):N0}원 / 물품 +{itemSalesRevenueWon:N0}원)\n" +
-                    $"• 차감 비용 -{totalCosts:N0}원 (영업원가 -{result.CostOfGoodsWon:N0}원 / 알바 일일급여 -{result.FixedOperatingCostWon:N0}원 / 진열패널티 {penaltyLine})\n" +
+                    $"{revenueBreakdownLine}\n" +
+                    $"{costBreakdownLine}\n" +
                     $"• 기초 자산 {result.StartingBalanceWon:N0}원  +  순수익 {profitSign}{result.NetProfitWon:N0}원  =  최종 보유 자산 {result.FinalBalanceWon:N0}원\n" +
                     $"• 알바 종료 스트레스: {Mathf.RoundToInt(result.EndingStress)} / 100  ·  분노 거부: {result.AngerRefusalCount}회\n" +
                     "─────────────────────────────────────────\n" +
@@ -232,7 +248,11 @@ namespace OpenSourceTeam6.UI.Unity
             if (posClickButton != null) posClickButton.gameObject.SetActive(false);
             if (posPromptRoot != null) posPromptRoot.SetActive(false);
             if (dashedArrowRoot != null) dashedArrowRoot.SetActive(true);
-            if (receiptSheetRoot != null) receiptSheetRoot.SetActive(true);
+            if (receiptSheetRoot != null)
+            {
+                receiptSheetRoot.SetActive(true);
+                UiCrispTypographyUtility.ApplyToHierarchy(receiptSheetRoot);
+            }
 
             PosPrintRequested?.Invoke();
         }

@@ -26,6 +26,7 @@ namespace OpenSourceTeam6.UI.Unity
             if (resumeButton != null) resumeButton.onClick.AddListener(HandleResumeClicked);
             if (openSettingsButton != null) openSettingsButton.onClick.AddListener(HandleSettingsClicked);
             if (returnLobbyButton != null) returnLobbyButton.onClick.AddListener(HandleReturnLobbyClicked);
+            UiCrispTypographyUtility.ApplyToHierarchy(panelRoot != null ? panelRoot : gameObject);
         }
 
         private void OnDisable()
@@ -41,6 +42,11 @@ namespace OpenSourceTeam6.UI.Unity
             if (target.activeSelf != open)
             {
                 target.SetActive(open);
+            }
+
+            if (open)
+            {
+                UiCrispTypographyUtility.ApplyToHierarchy(target);
             }
         }
 

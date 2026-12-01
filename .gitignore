@@ -122,3 +122,7 @@ InitTestScene*.unity*
 
 # LlamaLib
 /Assets/StreamingAssets/LlamaLib-v2.0.5/
+
+# Local Whisper GGML models (>100MB, excluded from Git)
+Assets/_Project/LeeSeungJae/Assets/ggml-*.bin
+Assets/_Project/LeeSeungJae/Assets/ggml-*.bin.meta

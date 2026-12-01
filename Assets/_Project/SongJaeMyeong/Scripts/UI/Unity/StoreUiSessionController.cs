@@ -43,10 +43,11 @@ namespace OpenSourceTeam6.UI.Unity
 
         [Header("Inventory & POS Sales Ledger (물품 재고·판매·총매출)")]
         [SerializeField] private StoreInventoryManager inventoryManager;
-        [SerializeField, Min(1)] private int maxPlayableDays = 3;
+        [SerializeField, Min(1)] private int maxPlayableDays = DailyEventRules.MaxCampaignDays;
 
         [Header("Settlement & Day Settings (1차 데모 120초 규격 기본값)")]
         [SerializeField] private DaySettlementSettings settlementSettings = DaySettlementSettings.CreateDemoPreset();
+        [SerializeField] private bool useActualItemSalesOnly = true;
         [SerializeField, Min(0)] private int day1SalesGoalWon = 10000;
         [SerializeField, Min(0)] private int dailySalesGoalStepWon = 10000;
 
@@ -137,6 +138,7 @@ namespace OpenSourceTeam6.UI.Unity
         private void Awake()
         {
             settlementSession = new DaySettlementSession(settlementSettings);
+            settlementSession.SetUseActualItemSalesOnly(useActualItemSalesOnly);
             settlementSession.SetTargetSalesRevenueWon(ComputeTargetSalesForDay(1));
             ResolveCursorLockGate();
             ResolveAudioPlayer();
@@ -239,11 +241,16 @@ namespace OpenSourceTeam6.UI.Unity
                 ResolveTransitionTitleFont(),
                 SyncBgmForCurrentState);
             ShowLobby();
+            UiCrispTypographyUtility.ApplyToHierarchy(gameObject);
         }
 
         private void Start()
         {
             FlushPendingScreenLock();
+            if (Application.isPlaying && FindAnyObjectByType<StoreDayEventDebugController>() == null)
+            {
+                gameObject.AddComponent<StoreDayEventDebugController>();
+            }
         }
 
         private void OnDisable()
@@ -331,6 +338,10 @@ namespace OpenSourceTeam6.UI.Unity
         private void Update()
         {
             FlushPendingScreenLock();
+            if (!IsPersonaSetupOpen && !IsCommandOverlayOpen)
+            {
+                KoreanImeInputFieldHelper.SetImeCompositionMode(IMECompositionMode.Off);
+            }
             if (isTransitionFading || IsOnboardingBlocking || StoreStartupLoadingWarmup.IsWarmingUp) return;
 
             bool externalModalBlocking = IsExternalModalOpen || externalModalClosedFrame == Time.frameCount;
@@ -590,6 +601,7 @@ namespace OpenSourceTeam6.UI.Unity
             if (settlementPanel != null) settlementPanel.SetVisible(false);
             if (employeeSettlementPanel != null) employeeSettlementPanel.SetVisible(false);
             if (endingPanel != null) endingPanel.SetVisible(false);
+            KoreanImeInputFieldHelper.ClearAndDisableIme();
             personaSetupPanel.SetVisible(true);
             EnsureOnboardingController().TryShowFirstPlayResumeGuide(ResolveTransitionTitleFont(), activeAudioPlayer);
 
@@ -608,6 +620,7 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 settlementSession = new DaySettlementSession(settlementSettings);
             }
+            settlementSession.SetUseActualItemSalesOnly(useActualItemSalesOnly);
 
             if (inventoryManager == null)
             {
@@ -623,6 +636,7 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 settlementSession.SetTargetBalanceWon(settlementSettings.TargetBalanceWon);
                 settlementSession.SetTargetSalesRevenueWon(ComputeTargetSalesForDay(1));
+                settlementSession.Reset(1, startingBalanceWon);
                 inventoryManager?.ResetForNewGame();
                 inGameHud?.ClearChatLog();
                 inGameHud?.SetChatHistoryExpanded(false);
@@ -632,10 +646,10 @@ namespace OpenSourceTeam6.UI.Unity
                 int dailyGoalDelta = Mathf.Max(20000, settlementSettings.TargetBalanceWon - settlementSettings.StartingBalanceWon);
                 settlementSession.SetTargetBalanceWon(startingBalanceWon + dailyGoalDelta);
                 settlementSession.SetTargetSalesRevenueWon(ComputeTargetSalesForDay(dayNumber));
-                inventoryManager?.BeginNextDay();
+                settlementSession.Reset(dayNumber, startingBalanceWon);
+                inventoryManager?.BeginNextDay(dayNumber);
             }
 
-            settlementSession.Reset(dayNumber, startingBalanceWon);
             remainingDaySeconds = durationSeconds > 0f ? durationSeconds : settlementSettings.DayDurationSeconds;
             totalDaySeconds = remainingDaySeconds;
 
@@ -741,7 +755,7 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (stage == VoiceProcessStage.Processing && !string.IsNullOrWhiteSpace(recognizedTranscript))
             {
-                inGameHud?.AppendChatLog("사장", recognizedTranscript, isEmployee: false);
+                inGameHud?.AppendChatLog("사장", recognizedTranscript, ChatLogSenderKind.Player);
             }
         }
 
@@ -764,13 +778,13 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (!string.IsNullOrWhiteSpace(feedback.EmployeeDialogue))
             {
-                inGameHud?.AppendChatLog(CurrentPersona.EmployeeName, feedback.EmployeeDialogue, isEmployee: true);
+                inGameHud?.AppendChatLog(CurrentPersona.EmployeeName, feedback.EmployeeDialogue, ChatLogSenderKind.Employee);
             }
             else if (!string.IsNullOrWhiteSpace(feedback.DetailMessage) &&
                      !feedback.DetailMessage.StartsWith("[점장 직접 계산", StringComparison.Ordinal) &&
                      !feedback.DetailMessage.StartsWith("[알바 계산 완료", StringComparison.Ordinal))
             {
-                inGameHud?.AppendChatLog("안내", feedback.DetailMessage, isEmployee: true);
+                inGameHud?.AppendChatLog("시스템", feedback.DetailMessage, ChatLogSenderKind.System);
             }
 
             if (worldStatusPresenter != null && !string.IsNullOrWhiteSpace(feedback.EmployeeDialogue))
@@ -809,6 +823,7 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 settlementSession = new DaySettlementSession(settlementSettings);
             }
+            settlementSession.SetUseActualItemSalesOnly(useActualItemSalesOnly);
 
             if (inventoryManager == null)
             {
@@ -904,11 +919,96 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 bool isBadEnding = endingPanel != null &&
                                    (endingPanel.CurrentEndingType == StoreEndingType.BadEnding1_TargetShortfall ||
-                                    endingPanel.CurrentEndingType == StoreEndingType.BadEnding2_StressOverflow);
+                                    endingPanel.CurrentEndingType == StoreEndingType.BadEnding2_StressOverflow ||
+                                    endingPanel.CurrentEndingType == StoreEndingType.BadEnding3_Arsonist);
                 activeAudioPlayer?.PlaySfx(isBadEnding ? StoreSfxId.ReactionRefuseOrCrisis : StoreSfxId.PaperFlip);
             }
             SyncBgmForCurrentState();
             AcquireScreenLock("EndingScreen");
+        }
+
+        public void TriggerSpecialEnding(StoreEndingType endingType)
+        {
+            if (settlementSession == null)
+            {
+                settlementSession = new DaySettlementSession(settlementSettings);
+            }
+
+            CancelActiveFadeTransition();
+            CloseSettingsPanel();
+            ClosePauseMenu();
+            CloseCommandOverlay();
+            RestoreTimeScale();
+
+            CurrentMode = UiScreenMode.Settlement;
+            isWaitingSettlementReceiptPrint = false;
+            SyncTimeSystemPauseState();
+
+            if (lobbyPanel != null) lobbyPanel.SetVisible(false);
+            if (personaSetupPanel != null) personaSetupPanel.SetVisible(false);
+            if (inGameHud != null) inGameHud.SetVisible(false);
+            if (settlementPanel != null) settlementPanel.SetVisible(false);
+            if (employeeSettlementPanel != null) employeeSettlementPanel.SetVisible(false);
+
+            int actualWon = useActualItemSalesOnly
+                ? (inventoryManager != null ? inventoryManager.TodayRevenueWon : 0)
+                : settlementSession.StartingBalanceWon + (inventoryManager != null ? inventoryManager.TodayRevenueWon : 0);
+            int targetWon = useActualItemSalesOnly
+                ? settlementSession.TargetSalesRevenueWon
+                : settlementSession.TargetBalanceWon;
+
+            if (endingPanel != null)
+            {
+                endingPanel.SetVisible(true);
+                endingPanel.RenderSpecialEnding(
+                    endingType,
+                    CurrentPersona,
+                    lastEmployeeSnapshot.Stress,
+                    actualWon,
+                    targetWon,
+                    useActualItemSalesOnly);
+            }
+
+            activeAudioPlayer?.PlaySfx(StoreSfxId.ReactionRefuseOrCrisis);
+            SyncBgmForCurrentState();
+            AcquireScreenLock("EndingScreen");
+        }
+
+        public void JumpToDayForDebug(int dayNumber)
+        {
+            int targetDay = DailyEventRules.ClampDay(dayNumber);
+            if (maxPlayableDays < DailyEventRules.MaxCampaignDays)
+            {
+                maxPlayableDays = DailyEventRules.MaxCampaignDays;
+            }
+
+            CancelActiveFadeTransition();
+            if (settlementSession == null)
+            {
+                settlementSession = new DaySettlementSession(settlementSettings);
+            }
+            settlementSession.SetUseActualItemSalesOnly(useActualItemSalesOnly);
+
+            bool wasLobbyOrEnding = CurrentMode != UiScreenMode.InGame;
+            if (wasLobbyOrEnding)
+            {
+                PersonaConfirmed?.Invoke(CurrentPersona);
+            }
+
+            int startBalance = settlementSettings.StartingBalanceWon;
+            StartDayInternal(targetDay, startBalance, settlementSettings.DayDurationSeconds, playDoorChime: false);
+            PushCommandFeedback(new VoiceCommandFeedback(
+                CommandFeedbackKind.Info,
+                string.Empty,
+                $"DEBUG_DAY_{targetDay}",
+                $"[디버그 일차 점프] {DailyEventRules.BuildDayFeatureSummary(targetDay)}"), playFeedbackSfx: false);
+        }
+
+        public void SetWeatherRainOverride(bool? isRain)
+        {
+            ResolveTimeSystem();
+            if (timeEnvironmentController == null) return;
+            timeEnvironmentController.IsRain = isRain ?? StoreDayTimeRules.ShouldRainForDay(CurrentDayNumber, enableDay2Or3RainEvent);
         }
 
         private void HandleSettlementPosPrintRequested()
@@ -1464,6 +1564,7 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     settlementSession = new DaySettlementSession(settlementSettings);
                 }
+                settlementSession.SetUseActualItemSalesOnly(useActualItemSalesOnly);
 
                 settlementSession.SetFixedOperatingCostWon(
                     EmployeePersonaPresets.ComputeDailyOperatingCostWon(
@@ -1919,6 +2020,7 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     settlementSession = new DaySettlementSession(settlementSettings);
                 }
+                settlementSession.SetUseActualItemSalesOnly(useActualItemSalesOnly);
 
                 settlementSession.SetFixedOperatingCostWon(
                     EmployeePersonaPresets.ComputeDailyOperatingCostWon(
@@ -1962,7 +2064,7 @@ namespace OpenSourceTeam6.UI.Unity
 
         private void HandleOverlayCommandSubmitted(string commandText)
         {
-            inGameHud?.AppendChatLog("사장", commandText, isEmployee: false);
+            inGameHud?.AppendChatLog("사장", commandText, ChatLogSenderKind.Player);
             CloseCommandOverlay();
             TextCommandSubmitted?.Invoke(commandText);
         }
@@ -1971,6 +2073,135 @@ namespace OpenSourceTeam6.UI.Unity
         {
             CloseCommandOverlay();
             CancelWorkRequested?.Invoke();
+        }
+    }
+
+    /// <summary>
+    /// 단일 웨이트 한국어 TTF(BusanDandiMyeongjo, KyoboHandwriting)에 Unity 합성 Bold와 Drop Shadow가
+    /// 중복 적용되거나 1x 낮은 폰트 아틀라스 크기로 래스터화되어 획이 뭉개지는 현상을 전역으로 보정한다.
+    /// </summary>
+    internal static class UiCrispTypographyUtility
+    {
+        private static readonly System.Collections.Generic.HashSet<Text> ProcessedTexts =
+            new System.Collections.Generic.HashSet<Text>();
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetCache()
+        {
+            ProcessedTexts.Clear();
+        }
+
+        public static void ApplyToHierarchy(GameObject root)
+        {
+            if (root == null || !root.activeInHierarchy)
+            {
+                return;
+            }
+
+            Canvas.ForceUpdateCanvases();
+
+            Canvas rootCanvas = root.GetComponentInParent<Canvas>();
+            float canvasScaleX = rootCanvas != null && Mathf.Abs(rootCanvas.transform.lossyScale.x) > 0.0001f
+                ? Mathf.Abs(rootCanvas.transform.lossyScale.x)
+                : 1f;
+
+            Text[] texts = root.GetComponentsInChildren<Text>(includeInactive: false);
+            for (int i = 0; i < texts.Length; i++)
+            {
+                Text txt = texts[i];
+                if (txt == null)
+                {
+                    continue;
+                }
+
+                if (txt.fontStyle == FontStyle.Bold)
+                {
+                    txt.fontStyle = FontStyle.Normal;
+                }
+                else if (txt.fontStyle == FontStyle.BoldAndItalic)
+                {
+                    txt.fontStyle = FontStyle.Italic;
+                }
+
+                Shadow[] shadows = txt.GetComponents<Shadow>();
+                for (int s = 0; s < shadows.Length; s++)
+                {
+                    Shadow shadow = shadows[s];
+                    if (shadow != null && !(shadow is Outline))
+                    {
+                        shadow.enabled = false;
+                    }
+                }
+
+                if (!ProcessedTexts.Add(txt))
+                {
+                    continue;
+                }
+
+                if (txt.GetComponentInParent<InputField>() != null ||
+                    txt.GetComponent<ContentSizeFitter>() != null ||
+                    (txt.transform.parent != null && txt.transform.parent.GetComponent<LayoutGroup>() != null) ||
+                    txt.resizeTextForBestFit)
+                {
+                    continue;
+                }
+
+                RectTransform rt = txt.rectTransform;
+                if (rt == null ||
+                    rt.localScale.x < 0.75f ||
+                    (Mathf.Abs(rt.lossyScale.x) / canvasScaleX) < 0.75f)
+                {
+                    continue;
+                }
+
+                Rect currentRect = rt.rect;
+                if (currentRect.width < 4f || currentRect.height < 4f)
+                {
+                    continue;
+                }
+
+                float factor = txt.fontSize >= 56 ? 1.5f : 2.0f;
+                int targetFontSize = Mathf.Clamp(Mathf.RoundToInt(txt.fontSize * factor), 24, 140);
+                float actualFactor = txt.fontSize > 0 ? (float)targetFontSize / txt.fontSize : factor;
+                if (actualFactor <= 1.01f)
+                {
+                    continue;
+                }
+
+                if (Vector2.Distance(rt.anchorMin, rt.anchorMax) <= 0.001f)
+                {
+                    rt.sizeDelta = new Vector2(rt.sizeDelta.x * actualFactor, rt.sizeDelta.y * actualFactor);
+                    rt.localScale = new Vector3(
+                        rt.localScale.x / actualFactor,
+                        rt.localScale.y / actualFactor,
+                        rt.localScale.z);
+                }
+                else
+                {
+                    Vector3 worldCenter = rt.TransformPoint(currentRect.center);
+                    rt.anchorMin = new Vector2(0.5f, 0.5f);
+                    rt.anchorMax = new Vector2(0.5f, 0.5f);
+                    rt.pivot = new Vector2(0.5f, 0.5f);
+                    rt.sizeDelta = new Vector2(currentRect.width * actualFactor, currentRect.height * actualFactor);
+                    rt.localScale = new Vector3(
+                        rt.localScale.x / actualFactor,
+                        rt.localScale.y / actualFactor,
+                        rt.localScale.z);
+                    rt.position = worldCenter;
+                }
+
+                txt.fontSize = targetFontSize;
+
+                Outline[] outlines = txt.GetComponents<Outline>();
+                for (int o = 0; o < outlines.Length; o++)
+                {
+                    Outline outline = outlines[o];
+                    if (outline != null && outline.enabled)
+                    {
+                        outline.effectDistance *= actualFactor * 0.70f;
+                    }
+                }
+            }
         }
     }
 }
