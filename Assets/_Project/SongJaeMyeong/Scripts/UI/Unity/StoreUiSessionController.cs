@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Text;
 using OpenSourceTeam6.Time.Core;
 using OpenSourceTeam6.Time.Unity;
 using OpenSourceTeam6.UI.Core;
@@ -131,6 +132,7 @@ namespace OpenSourceTeam6.UI.Unity
         public event Action CancelWorkRequested;
         public event Action VoiceRecordToggleRequested;
         public event Action DayStarted;
+        public event Action<StringBuilder> AppendDaySettlementDetails;
         public event Action<float> MouseSensitivityChanged;
         public event Action<StaffWorkRole> EmployeeTaskCompleted;
 
@@ -831,6 +833,13 @@ namespace OpenSourceTeam6.UI.Unity
             string inventoryDetailReport = inventoryManager != null
                 ? inventoryManager.BuildSettlementDetailText(int.MaxValue)
                 : null;
+            if (AppendDaySettlementDetails != null)
+            {
+                var additionalDetails = new StringBuilder();
+                AppendDaySettlementDetails.Invoke(additionalDetails);
+                if (additionalDetails.Length > 0)
+                    inventoryDetailReport = additionalDetails.AppendLine().Append(inventoryDetailReport).ToString();
+            }
 
             DaySettlementResult result = settlementSession.SettleOnce(endingStress, itemSalesWon);
             lastSettlementResult = result;

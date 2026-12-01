@@ -533,6 +533,15 @@ namespace OpenSourceTeam6.UI.Core
             return true;
         }
 
+        public bool TryDamageOne(string itemId, out StoreItemRecord damaged)
+        {
+            damaged = null;
+            if (!TryGetItem(itemId, out StoreItemRecord record) || record.CurrentStock <= 0) return false;
+            record.CurrentStock--;
+            damaged = record;
+            return true;
+        }
+
         public bool RestockItem(string itemId, int quantity)
         {
             if (quantity <= 0 || !TryGetItem(itemId, out StoreItemRecord record)) return false;

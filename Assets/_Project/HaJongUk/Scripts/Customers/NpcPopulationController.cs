@@ -8,6 +8,8 @@ namespace OpenSourceTeam6.Customers.Unity
 {
     public enum ProductCategory { Drink, Snack, Ramen, Daily, IceCream, FreshFood, Cigarette }
 
+    public enum CustomerQuestionResult { None, Directions, Unavailable, TimedOut }
+
     public readonly struct CheckoutWaitSnapshot
     {
         public readonly int CustomerId;
@@ -90,6 +92,10 @@ namespace OpenSourceTeam6.Customers.Unity
             public bool QuestionAsked;
             public bool QuestionAnsweredUnavailable;
             public bool DemoQuestion;
+            public string WantedProductTag;
+            public bool ConfirmedStockout;
+            public bool QuestionTimedOut;
+            public bool ConfirmedUnavailableAnswer;
             public float QuestionSeconds;
             public float FollowDirectionsAt;
             public Transform AnswerLocation;
@@ -180,6 +186,7 @@ namespace OpenSourceTeam6.Customers.Unity
         private string pendingCheckoutTag;
         private bool pendingCheckoutApproved;
         private float nextCustomerSpawn;
+        private float customerArrivalIntervalFactor = 1f;
         private NpcSearchOrder shoppingStyles;
         private float nextPedestrianSpawn;
         private int nextId;
@@ -213,6 +220,9 @@ namespace OpenSourceTeam6.Customers.Unity
         public float CustomerSpeed => customerSpeed;
         public float PedestrianSpeed => pedestrianSpeed;
         public event Action<int, string, Transform> CustomerAskedForProduct;
+        public event Action<int> CustomerEntered;
+        public event Action<int, string, bool, CustomerQuestionResult> CustomerExited;
+        public event Action<int> CustomerRemoved;
 
         public bool TryAnswerProductQuestion(int customerId, Transform productLocation)
         {
@@ -241,6 +251,7 @@ namespace OpenSourceTeam6.Customers.Unity
             }
             customer.AnswerLocation = pickupLocation;
             customer.QuestionAnsweredUnavailable = pickupLocation == null;
+            customer.ConfirmedUnavailableAnswer = pickupLocation == null && IsWantedStockout(customer);
             if (pickupLocation != null && respondent == employeeQuestionTarget)
                 customer.FollowDirectionsAt = customer.QuestionSeconds + 0.9f;
             CompletedProductQuestions++;
@@ -333,6 +344,13 @@ namespace OpenSourceTeam6.Customers.Unity
         }
 
         public void SetCustomerTarget(int count) => CustomerTarget = Mathf.Clamp(count, 0, MaxCustomers);
+
+        public void SetCustomerArrivalIntervalFactor(float factor)
+        {
+            if (float.IsNaN(factor) || float.IsInfinity(factor)) return;
+            customerArrivalIntervalFactor = Mathf.Clamp(factor, 0.8f, 1.25f);
+            nextCustomerSpawn = Time.time + Mathf.Max(0.25f, spawnInterval) * customerArrivalIntervalFactor;
+        }
         public void SetPedestrianTarget(int count) => PedestrianTarget = Mathf.Clamp(count, 0, MaxPopulation);
         public void AdjustCustomerTarget(int delta) => SetCustomerTarget(CustomerTarget + delta);
         public void AdjustPedestrianTarget(int delta) => SetPedestrianTarget(PedestrianTarget + delta);
@@ -395,7 +413,8 @@ namespace OpenSourceTeam6.Customers.Unity
             if (group.Count >= target || Time.time < nextAttempt)
                 return;
 
-            nextAttempt = Time.time + Mathf.Max(0.25f, spawnInterval);
+            float intervalFactor = role == Role.Customer ? customerArrivalIntervalFactor : 1f;
+            nextAttempt = Time.time + Mathf.Max(0.25f, spawnInterval) * intervalFactor;
             NavMeshAgent template = prefab.GetComponent<NavMeshAgent>();
             var filter = NpcNavigation.FilterFor(template);
             bool fromLeft = UnityEngine.Random.value < 0.5f;
@@ -499,7 +518,7 @@ namespace OpenSourceTeam6.Customers.Unity
         private void ScheduleNextCustomerSpawn()
         {
             nextCustomerSpawn = Time.time + UnityEngine.Random.Range(
-                MinimumCustomerRespawnDelay, MaximumCustomerRespawnDelay);
+                MinimumCustomerRespawnDelay, MaximumCustomerRespawnDelay) * customerArrivalIntervalFactor;
         }
 
         private bool SpawnOccupied(Vector3 point) =>
@@ -551,6 +570,19 @@ namespace OpenSourceTeam6.Customers.Unity
                 UpdateAnimation(run, step, result);
             if (result != Result.Success)
                 return result;
+
+            if (step == Step.Enter) CustomerEntered?.Invoke(run.Id);
+            if (step == Step.Exit)
+            {
+                CustomerQuestionResult reply = CustomerQuestionResult.None;
+                if (!run.DemoQuestion && run.QuestionAsked)
+                {
+                    if (run.ConfirmedUnavailableAnswer) reply = CustomerQuestionResult.Unavailable;
+                    else if (run.AnswerLocation != null) reply = CustomerQuestionResult.Directions;
+                    else if (run.QuestionTimedOut) reply = CustomerQuestionResult.TimedOut;
+                }
+                CustomerExited?.Invoke(run.Id, run.WantedProductTag, run.ConfirmedStockout, reply);
+            }
 
             run.Navigation.ClearTarget();
             run.BrowseSeconds = 0f;
@@ -713,6 +745,7 @@ namespace OpenSourceTeam6.Customers.Unity
                     }
                     if (customer.DesiredProductIndex < 0)
                         customer.DesiredProductIndex = ChooseSearchTarget();
+                    RememberDesiredProduct(customer);
                     customer.SeekingHelp = true;
                     return AskForProduct(customer, elapsed);
                 case ShoppingStyle.AskWhenMissing:
@@ -809,6 +842,7 @@ namespace OpenSourceTeam6.Customers.Unity
             {
                 customer.SearchOrder = CreateSearchOrder(products.Length);
                 customer.DesiredProductIndex = customer.DemoQuestion ? -1 : ChooseSearchTarget();
+                RememberDesiredProduct(customer);
             }
 
             if ((customer.DemoQuestion && customer.SearchOrder.VisitedCount >= 2) ||
@@ -868,17 +902,29 @@ namespace OpenSourceTeam6.Customers.Unity
         private Result HandleMissingProduct(AgentRun customer)
         {
             if (customer.ShoppingStyle != ShoppingStyle.AskWhenMissing || customer.QuestionAsked)
-                return LeaveWithoutPurchase(customer);
+                return LeaveWithoutPurchase(customer, checkStock: true);
 
             customer.SeekingHelp = true;
             return Result.Running;
         }
 
-        private static Result LeaveWithoutPurchase(AgentRun customer)
+        private void RememberDesiredProduct(AgentRun customer)
         {
+            int index = customer.DesiredProductIndex;
+            if (!customer.DemoQuestion && index >= 0 && index < products.Length)
+                customer.WantedProductTag = GetProductTag(products[index].category);
+        }
+
+        private Result LeaveWithoutPurchase(AgentRun customer, bool checkStock = false)
+        {
+            if (checkStock) customer.ConfirmedStockout = IsWantedStockout(customer);
             customer.StepIndex = Array.IndexOf(customer.Sequence, Step.Exit) - 1;
             return Result.Success;
         }
+
+        private bool IsWantedStockout(AgentRun customer) =>
+            !string.IsNullOrEmpty(customer.WantedProductTag) && CanTakeFromShelf != null &&
+            !CanTakeFromShelf(customer.WantedProductTag);
 
         private Result AskForProduct(AgentRun customer, float elapsed)
         {
@@ -908,10 +954,11 @@ namespace OpenSourceTeam6.Customers.Unity
                 return Result.Success;
             }
             if (customer.QuestionAnsweredUnavailable && customer.QuestionSeconds >= minimumQuestionTime)
-                return LeaveWithoutPurchase(customer);
+                return LeaveWithoutPurchase(customer, checkStock: true);
             customer.QuestionSeconds += elapsed;
             if (customer.QuestionSeconds < questionTimeout) return Result.Running;
-            return LeaveWithoutPurchase(customer);
+            customer.QuestionTimedOut = customer.AnswerLocation == null && !customer.QuestionAnsweredUnavailable;
+            return LeaveWithoutPurchase(customer, checkStock: true);
         }
 
         private bool TryFindQuestionApproach(AgentRun customer)
@@ -954,6 +1001,7 @@ namespace OpenSourceTeam6.Customers.Unity
             }
             customer.ProductIndex = index;
             customer.Product = option;
+            customer.WantedProductTag ??= GetProductTag(option.category);
             return true;
         }
 
@@ -998,7 +1046,7 @@ namespace OpenSourceTeam6.Customers.Unity
                     customer.StepIndex = Array.IndexOf(customer.Sequence, Step.Consider) - 1;
                     return Result.Success;
                 }
-                return LeaveWithoutPurchase(customer);
+                return LeaveWithoutPurchase(customer, checkStock: true);
             }
 
             GameObject visual = customer.Product.visualPrefab != null ? customer.Product.visualPrefab : productPrefab;
@@ -1064,6 +1112,7 @@ namespace OpenSourceTeam6.Customers.Unity
                 checkoutQueue.Release(run.Id);
             group.RemoveAt(index);
             Dispose(run.Agent);
+            if (run.Role == Role.Customer) CustomerRemoved?.Invoke(run.Id);
         }
 
         private void ClearCheckoutApproval(int customerId)

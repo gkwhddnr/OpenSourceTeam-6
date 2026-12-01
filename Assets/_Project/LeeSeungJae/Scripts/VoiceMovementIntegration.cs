@@ -1545,6 +1545,14 @@ namespace EmployeeVoice
             if (outcome.Status == MoveState.Arrived)
             {
                 badge = StaffMoveBadge.Arrived;
+                var integratedStore = GetComponent<IntegratedNpcSession>();
+                bool canDamageRestock = finishedRestock && integratedStore != null &&
+                    integratedStore.VisitReviewsEnabled && ui.CurrentMode == UiScreenMode.InGame;
+                if (canDamageRestock &&
+                    (finishedAction == EmployeeAction.ACCEPT_NORMAL || finishedAction == EmployeeAction.ACCEPT_COMPLAIN) &&
+                    StoreVisitReviews.IsStockingMistake(personality.stress, personality.fatigue, random.NextDouble()))
+                    finishedAction = EmployeeAction.MISTAKE;
+
                 if (finishedRestock && finishedAction != EmployeeAction.MISTAKE)
                     employeeAnimation?.PlayStockOnce();
                 if (finishedWork != null)
@@ -1555,7 +1563,12 @@ namespace EmployeeVoice
                         currentAction = "MISTAKE";
                         stressFloat = StressRules.ClampStat(stressFloat + 5f);
                         personality.stress = Mathf.Clamp(Mathf.RoundToInt(stressFloat), 0, 100);
-                        Feedback(CommandFeedbackKind.SystemOrMoveError, finishedWork + " 목적지에 도착했으나 업무 실수(MISTAKE)가 발생했습니다.");
+                        string message = finishedWork + " 목적지에 도착했으나 업무 실수가 발생했습니다.";
+                        if (canDamageRestock)
+                            message = integratedStore.TryDamageRestock(finishedTarget, out string damaged)
+                                ? finishedWork + " 실패: " + damaged + " 1개가 파손되어 재고에서 제외됐습니다."
+                                : finishedWork + " 실패: 판매 가능한 재고가 없어 파손 없이 보충을 중단했습니다.";
+                        Feedback(CommandFeedbackKind.SystemOrMoveError, message);
                         UpdateHud();
                         if (stressFloat >= StoreEndingRules.StressOverflowThreshold)
                         {
@@ -1565,7 +1578,6 @@ namespace EmployeeVoice
                     }
 
                     currentAction = finishedAction.ToString();
-                    var integratedStore = GetComponent<IntegratedNpcSession>();
                     if (activeWorkRole == StaffWorkRole.Checkout)
                     {
                         Feedback(CommandFeedbackKind.Accepted, "계산대에 도착했습니다. 손님이 오면 결제를 진행합니다.");

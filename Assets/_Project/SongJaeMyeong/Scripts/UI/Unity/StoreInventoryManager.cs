@@ -112,6 +112,8 @@ namespace OpenSourceTeam6.UI.Unity
         public string SalesLogFilePath => Path.Combine(Application.persistentDataPath, DefaultSalesLogFileName);
 
         public event Action<StoreItemRecord, int> ItemSold;
+        public event Action<int, string> CustomerItemReserved;
+        public event Action<int, string> CustomerSaleCommitted;
 
         private void Awake()
         {
@@ -257,6 +259,7 @@ namespace OpenSourceTeam6.UI.Unity
                     customerHiddenShelfVisuals[customerId] = hiddenVisual;
                 }
                 SyncInspectorMirror();
+                CustomerItemReserved?.Invoke(customerId, picked.ProductTag);
                 uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ItemPickupOrPlace);
             }
         }
@@ -431,6 +434,7 @@ namespace OpenSourceTeam6.UI.Unity
                 HideOneShelfVisual(soldItem.ItemId, soldItem.Category);
 
             SyncInspectorMirror();
+            CustomerSaleCommitted?.Invoke(customerId, soldItem.ProductTag);
             SaveSalesLogToDisk();
 
             ItemSold?.Invoke(soldItem, revenueWon);
@@ -968,6 +972,16 @@ namespace OpenSourceTeam6.UI.Unity
             return true;
         }
 
+        public bool TryDamageStock(string itemId, out StoreItemRecord damaged)
+        {
+            EnsureInitialized();
+            if (!isShelfVisualsIndexed) IndexSceneShelfVisuals(syncLedgerCounts: false);
+            if (!ledger.TryDamageOne(itemId, out damaged)) return false;
+            HideOneShelfVisual(damaged.ItemId, damaged.Category, allowCategoryFallback: false);
+            SyncInspectorMirror();
+            return true;
+        }
+
         public bool RecordRestock(string itemId, int quantity = 3)
         {
             EnsureInitialized();
@@ -1072,7 +1086,7 @@ namespace OpenSourceTeam6.UI.Unity
             isShelfVisualsIndexed = true;
         }
 
-        private GameObject HideOneShelfVisual(string itemId, StoreItemCategory category)
+        private GameObject HideOneShelfVisual(string itemId, StoreItemCategory category, bool allowCategoryFallback = true)
         {
             if (!string.IsNullOrEmpty(itemId) &&
                 shelfVisualsByItemId.TryGetValue(itemId, out List<GameObject> itemList))
@@ -1088,7 +1102,7 @@ namespace OpenSourceTeam6.UI.Unity
                 }
             }
 
-            if (shelfVisualsByCategory.TryGetValue(category, out List<GameObject> catList))
+            if (allowCategoryFallback && shelfVisualsByCategory.TryGetValue(category, out List<GameObject> catList))
             {
                 for (int i = catList.Count - 1; i >= 0; i--)
                 {

@@ -32,8 +32,84 @@ internal static class Checks
         throw new InvalidOperationException("Expected rejection: " + label);
     }
 
+    private static void CheckVisitReviews()
+    {
+        const string ramen = "Item_Ramen";
+        const string snack = "Item_Snack";
+        var reviews = new StoreVisitReviews();
+        reviews.BeginDay(1);
+        reviews.Enter(1);
+        reviews.Acquired(1, ramen);
+        reviews.Purchase(1, ramen, 6f);
+        Check(reviews.Exit(1, ramen, false, VisitReply.None) && reviews.Average == 100d,
+            "fast purchase and wanted stock score; unanswered category omitted");
+        Check(!reviews.Exit(1, ramen, false, VisitReply.TimedOut), "duplicate exit is ignored");
+        reviews.Enter(2);
+        Check(reviews.Exit(2, ramen, true, VisitReply.Unavailable) && reviews.Average == 70d,
+            "verified shortage plus truthful assistance scores 40");
+        reviews.Enter(3);
+        Check(reviews.Exit(3, null, false, VisitReply.TimedOut), "unanswered request scores zero");
+        reviews.Enter(4);
+        Check(!reviews.Exit(4, null, false, VisitReply.None), "unrated visit is omitted");
+        reviews.Enter(5);
+        reviews.Discard(5);
+        Check(!reviews.Exit(5, ramen, true, VisitReply.TimedOut), "removed visitor is omitted");
+        reviews.CloseDay();
+        Check(reviews.ReviewCount == 3 && Math.Abs(reviews.Reputation - 63d) < 0.001d,
+            "three valid visits update reputation");
+        reviews.CloseDay();
+        Check(Math.Abs(reviews.Reputation - 63d) < 0.001d, "closing is idempotent");
+        reviews.BeginDay(2);
+        reviews.Enter(6);
+        reviews.Purchase(6, snack, null);
+        Check(reviews.Exit(6, ramen, false, VisitReply.None) && reviews.Average == 60d,
+            "confirmed purchase of a substitute");
+        reviews.CloseDay();
+        Check(Math.Abs(reviews.Reputation - 63d) < 0.001d, "fewer than three visits preserves reputation");
+        Check(StoreVisitReviews.CheckoutScore(6f) == 100d && StoreVisitReviews.CheckoutScore(13f) == 60d &&
+            StoreVisitReviews.CheckoutScore(20f) == 20d, "checkout time boundaries");
+
+        reviews.BeginDay(1);
+        for (int id = 1; id <= 3; id++)
+        {
+            reviews.Enter(id);
+            reviews.Exit(id, null, false, VisitReply.TimedOut);
+        }
+        reviews.CloseDay();
+        reviews.BeginDay(2);
+        Check(reviews.ArrivalIntervalFactor == 1.25f && reviews.ReviewCount == 0, "low rating slows the next day");
+        reviews.BeginDay(1);
+        Check(reviews.Reputation == 70d && reviews.ArrivalIntervalFactor == 1f, "retry resets reputation");
+        for (int day = 1; day <= 2; day++)
+        {
+            if (day > 1) reviews.BeginDay(day);
+            for (int id = 1; id <= 3; id++)
+            {
+                reviews.Enter(id);
+                reviews.Purchase(id, ramen, 5f);
+                reviews.Exit(id, ramen, false, VisitReply.None);
+            }
+            reviews.CloseDay();
+        }
+        Check(reviews.ArrivalIntervalFactor == 0.8f, "high reputation speeds the next day");
+        Check(StoreVisitReviews.IsStockingMistake(0, 0, .029) &&
+            !StoreVisitReviews.IsStockingMistake(0, 0, .03) &&
+            StoreVisitReviews.IsStockingMistake(100, 100, .119) &&
+            !StoreVisitReviews.IsStockingMistake(100, 100, .12), "stocking mistake probability bounds");
+
+        var ledger = new StoreInventoryLedger(new[] { new StoreItemRecord("test-ramen", "라면", StoreItemCategory.Ramen, 1000, 2) });
+        Check(ledger.TryPickupFromShelfByTag(ramen, 0, out _), "existing reservation for damage test");
+        Check(ledger.TryDamageOne("test-ramen", out var damaged) &&
+            damaged.CurrentStock == 0 && damaged.ReservedOnFloorCount == 1 &&
+            ledger.TodayRevenueWon == 0 && ledger.TodayUnitsSold == 0, "damage changes shelf stock only");
+        Check(!ledger.TryDamageOne("test-ramen", out _), "zero shelf stock is never damaged");
+        Check(ledger.CommitPickedItemCheckout("test-ramen", 1, 1, "STAFF", "09:00", out _, out var revenue) &&
+            revenue == 1000 && ledger.TodayUnitsSold == 1, "reserved unit can still be checked out after damage");
+    }
+
     public static async Task Main(string[] args)
     {
+        CheckVisitReviews();
         var service = new GatewayEmployeeAiService(args[0]);
         var token = CancellationToken.None;
         var proposal = await service.ClassifyAsync(Request("병신아 라면 채워"), token);
