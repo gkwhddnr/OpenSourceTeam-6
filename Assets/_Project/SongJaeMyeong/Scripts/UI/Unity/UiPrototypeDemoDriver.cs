@@ -154,7 +154,7 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (shortcutGuideObject == null || uiController == null) return;
 
-            bool shouldShow = uiController.CurrentMode != UiScreenMode.Settlement &&
+            bool shouldShow = uiController.CurrentMode == UiScreenMode.InGame &&
                               !uiController.IsSettlementVisible &&
                               !uiController.IsEndingVisible;
             if (shortcutGuideObject.activeSelf != shouldShow)

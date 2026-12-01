@@ -8,6 +8,7 @@ using OpenSourceTeam6.UI.Core;
 using OpenSourceTeam6.UI.Unity;
 using Unity.AI.Navigation;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.AI;
@@ -63,8 +64,18 @@ namespace OpenSourceTeam6.UI.Editor
         private const string AnimatedCustomerPrefabPath = "Assets/_Project/HaJongUk/Prefabs/AnimatedNpc/HJU_AnimatedCustomer.prefab";
         private const string AnimatedPedestrianPrefabPath = "Assets/_Project/HaJongUk/Prefabs/AnimatedNpc/HJU_AnimatedPedestrian.prefab";
         private const string StoreCharacterRosterPath = "Assets/_Project/HaJongUk/Assets/CharacterAnimation/HJU_StoreCharacterRoster.asset";
-        private const string EmployeeSkeletonPrefabPath = "Assets/ThirdParty/polyperfect/Low Poly Animated People/- Prefabs/man_skeleton.prefab";
+        private const string EmployeeSkeletonPrefabPath = "Assets/ThirdParty/polyperfect/Low Poly Animated People/- Prefabs/man_paramedic.prefab";
         private const string StoreCharacterControllerPath = "Assets/_Project/HaJongUk/Assets/CharacterAnimation/HJU_StoreCharacter.controller";
+        private const string LobbyAssetDir = "Assets/_Project/SongJaeMyeong/Assets/Lobby";
+        private const string LobbyCrouchControllerPath = LobbyAssetDir + "/SJM_LobbyCrouchSmoking.controller";
+        private const string LobbySittingAnimFbxPath = "Assets/ThirdParty/polyperfect/Low Poly Animated People/- Animations/Common_Animations/Common_Animation_Set.fbx";
+        private const string LobbySittingClipName = "Sitting_Bench_Idle";
+        private const string LobbyCrouchAnimFbxPath = "Assets/ThirdParty/polyperfect/Low Poly Animated People/- Animations/In Place/Idles/Idle_Crouching.fbx";
+        private const string LobbyHeroPrefabPath = "Assets/ThirdParty/polyperfect/Low Poly Animated People/- Prefabs/man_casual.prefab";
+        private const string LobbyHeroFallbackPrefabPath = "Assets/ThirdParty/polyperfect/Low Poly Animated People/- Prefabs/woman_casual.prefab";
+        private const string LobbyExteriorStageName = "Lobby_ExteriorStage";
+        private const string LobbyHeroRootName = "Lobby_HeroCharacter";
+        private const string LobbyChairRootName = "Lobby_OutdoorChair";
         private const string CustomerProductPrefabPath = "Assets/_Project/HaJongUk/Scenes/HJU_CustomerNpc_Test/ProductBox.prefab";
         private const string CounterMonitorPrefabPath = "Assets/ThirdParty/Shared/JustPlay/\u0421omputer devices/Prefabs/Monitor.prefab";
         private const string CounterMonitorPrefabGuid = "eb070747f0511a24aad45f57de2b6f51";
@@ -172,6 +183,7 @@ namespace OpenSourceTeam6.UI.Editor
                 SyncAnimatedCustomerNpcSystemOnActiveScene();
                 SyncUnifiedSharedCounterOnActiveScene();
                 SyncAnimatedEmployeeSkeletonOnActiveScene();
+                SyncExteriorLobbyStageOnActiveScene();
             };
         }
 
@@ -331,6 +343,7 @@ namespace OpenSourceTeam6.UI.Editor
                 SyncAnimatedCustomerNpcSystemOnActiveScene();
                 SyncUnifiedSharedCounterOnActiveScene();
                 SyncAnimatedEmployeeSkeletonOnActiveScene();
+                SyncExteriorLobbyStageOnActiveScene();
             }
         }
 
@@ -3047,19 +3060,15 @@ namespace OpenSourceTeam6.UI.Editor
             }
             uiCtrlSo.ApplyModifiedPropertiesWithoutUndo();
 
-            // 5. 게임 시작(로비·채용) 제3자 조망 카메라 + 설정 마우스 감도 + 일차 정산 3D 포스기 스튜디오
+            // 5. 게임 시작(로비·채용) 제3자 야외 조망 카메라(편의점 외관 + 도로 + 쭈그려 담배 피우는 캐릭터) + 설정 마우스 감도 + 일차 정산 3D 포스기 스튜디오
             if (hasStoreMap)
             {
                 GameObject lobbyCamObj = new GameObject("LobbyOverviewCamera");
-                Vector3 lobbyCamPos = new Vector3(3.95f, 2.35f, -1.95f);
-                Vector3 lobbyLookTarget = new Vector3(-1.85f, 1.05f, 0.75f);
-                lobbyCamObj.transform.position = lobbyCamPos;
-                lobbyCamObj.transform.rotation = Quaternion.LookRotation(lobbyLookTarget - lobbyCamPos, Vector3.up);
-
                 Camera lobbyCam = lobbyCamObj.AddComponent<Camera>();
                 lobbyCam.clearFlags = CameraClearFlags.Skybox;
                 lobbyCam.backgroundColor = new Color(0.14f, 0.18f, 0.24f, 1f);
-                lobbyCam.fieldOfView = 58f;
+                lobbyCam.fieldOfView = 46f;
+                lobbyCam.nearClipPlane = 0.08f;
                 lobbyCam.farClipPlane = 1000f;
                 lobbyCam.depth = 1f;
 
@@ -3073,6 +3082,8 @@ namespace OpenSourceTeam6.UI.Editor
                 camSensSo.FindProperty("timeEnvironment").objectReferenceValue = timeEnvironment;
                 camSensSo.FindProperty("sunLight").objectReferenceValue = dirLight;
                 camSensSo.ApplyModifiedPropertiesWithoutUndo();
+
+                BuildOrRefreshExteriorLobbyStage(storeMapRoot, stageRoot.transform, lobbyCam, camSensCtrl, uiFont);
 
                 BuildCounterManualInteractable(stageRoot.transform, uiController, cam, uiFont, paperFont, whiteSprite);
                 BuildCounterPosAndMonitor(storeMapRoot, stageRoot.transform, uiController, uiFont, whiteSprite);
@@ -4148,7 +4159,7 @@ namespace OpenSourceTeam6.UI.Editor
             EditorSceneManager.MarkSceneDirty(activeScene);
             EditorSceneManager.SaveScene(activeScene);
             AssetDatabase.SaveAssets();
-            Debug.Log("[OpenSourceTeam6.UI] 직원(Demo_Employee_NPC) 해골 모델 및 이동·휴식·체크아웃·분노 4종 애니메이션 동기화 완료!");
+            Debug.Log("[OpenSourceTeam6.UI] 직원(Demo_Employee_NPC) 지정 모델(man_paramedic) 및 이동·휴식·체크아웃·분노 4종 애니메이션 동기화 완료!");
         }
 
         private static bool HasActiveImportedSkeletonBehaviours(GameObject visualRoot)
@@ -4158,7 +4169,8 @@ namespace OpenSourceTeam6.UI.Editor
             {
                 if (behaviour != null && behaviour.enabled &&
                     (behaviour is NavMeshAgent ||
-                     behaviour.GetType().Name.EndsWith("_WanderScript", StringComparison.Ordinal)))
+                     behaviour.GetType().Name.EndsWith("_WanderScript", StringComparison.Ordinal) ||
+                     behaviour.GetType().Name == "PolyMorpher"))
                 {
                     return true;
                 }
@@ -4183,7 +4195,7 @@ namespace OpenSourceTeam6.UI.Editor
             RuntimeAnimatorController storeController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(StoreCharacterControllerPath);
             if (skeletonPrefab == null || storeController == null)
             {
-                Debug.LogWarning("[OpenSourceTeam6.UI] man_skeleton.prefab 또는 HJU_StoreCharacter.controller를 찾지 못해 직원 해골 모델 연결을 건너뜁니다.");
+                Debug.LogWarning("[OpenSourceTeam6.UI] 지정 직원 모델(man_paramedic.prefab) 또는 HJU_StoreCharacter.controller를 찾지 못해 연결을 건너뜁니다.");
                 return;
             }
 
@@ -4299,7 +4311,8 @@ namespace OpenSourceTeam6.UI.Editor
             {
                 if (behaviour != null &&
                     (behaviour is NavMeshAgent ||
-                     behaviour.GetType().Name.EndsWith("_WanderScript", StringComparison.Ordinal)))
+                     behaviour.GetType().Name.EndsWith("_WanderScript", StringComparison.Ordinal) ||
+                     behaviour.GetType().Name == "PolyMorpher"))
                 {
                     behaviour.enabled = false;
                 }
@@ -4352,6 +4365,499 @@ namespace OpenSourceTeam6.UI.Editor
             }
 
             return null;
+        }
+
+        [MenuItem("OpenSourceTeam6/UI/Sync Exterior Lobby Stage & Smoking Character")]
+        private static void ForceSyncExteriorLobbyStageMenu()
+        {
+            SyncExteriorLobbyStageOnActiveScene(true);
+        }
+
+        private static void SyncExteriorLobbyStageOnActiveScene(bool force = false)
+        {
+            Scene activeScene = SceneManager.GetActiveScene();
+            if (!activeScene.IsValid() || activeScene.path != WorkScenePath) return;
+
+            GameObject storeMapRoot = GameObject.Find("ConvenienceStore_Map");
+            GameObject stageRootObj = GameObject.Find("Demo_StoreStage");
+            GameObject lobbyCamObj = GameObject.Find("LobbyOverviewCamera");
+            if (storeMapRoot == null || stageRootObj == null || lobbyCamObj == null) return;
+
+            Camera lobbyCam = lobbyCamObj.GetComponent<Camera>();
+            WorkSceneCameraAndSensitivityController camSensCtrl = lobbyCamObj.GetComponent<WorkSceneCameraAndSensitivityController>();
+            if (lobbyCam == null || camSensCtrl == null) return;
+
+            RuntimeAnimatorController crouchCtrl = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(LobbyCrouchControllerPath);
+            AnimatorController ac = crouchCtrl as AnimatorController;
+            bool hasValidIk = ac != null && ac.layers != null && ac.layers.Length > 0 && ac.layers[0].iKPass;
+            bool hasSeatedClip = ac != null && ac.layers != null && ac.layers.Length > 0 &&
+                                 ac.layers[0].stateMachine != null &&
+                                 ac.layers[0].stateMachine.defaultState != null &&
+                                 ac.layers[0].stateMachine.defaultState.motion != null &&
+                                 ac.layers[0].stateMachine.defaultState.motion.name == LobbySittingClipName;
+
+            Transform exteriorTr = stageRootObj.transform.Find(LobbyExteriorStageName);
+            Transform heroTr = stageRootObj.transform.Find(LobbyHeroRootName);
+            Transform chairTr = heroTr != null ? heroTr.Find(LobbyChairRootName) : null;
+            LobbySmokingCharacterController smokingCtrl = heroTr != null
+                ? heroTr.GetComponentInChildren<LobbySmokingCharacterController>(true)
+                : null;
+            GameObject expectedHeroPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(LobbyHeroPrefabPath);
+            bool hasExpectedHeroVisual = heroTr != null && expectedHeroPrefab != null &&
+                                         heroTr.Find(expectedHeroPrefab.name + "_LobbyVisual") != null;
+
+            SerializedObject camSo = new SerializedObject(camSensCtrl);
+            GameObject wiredHero = camSo.FindProperty("lobbyHeroCharacterRoot")?.objectReferenceValue as GameObject;
+
+            ComputeExteriorLobbyLayout(storeMapRoot, out Bounds floorBounds, out _, out _, out _, out _, out _);
+
+            bool needsSync =
+                force ||
+                exteriorTr == null ||
+                heroTr == null ||
+                chairTr == null ||
+                smokingCtrl == null ||
+                !hasValidIk ||
+                !hasSeatedClip ||
+                !hasExpectedHeroVisual ||
+                (heroTr != null && heroTr.position.z > floorBounds.max.z + 3.0f) ||
+                lobbyCamObj.transform.position.z < storeMapRoot.transform.position.z + 2.0f ||
+                Mathf.Abs(lobbyCam.fieldOfView - 46f) > 0.5f ||
+                wiredHero != (heroTr != null ? heroTr.gameObject : null);
+
+            if (!needsSync) return;
+
+            Font uiFont = ResolvePrimaryUiFont();
+            BuildOrRefreshExteriorLobbyStage(storeMapRoot, stageRootObj.transform, lobbyCam, camSensCtrl, uiFont);
+
+            EditorUtility.SetDirty(stageRootObj);
+            EditorUtility.SetDirty(lobbyCamObj);
+            EditorUtility.SetDirty(camSensCtrl);
+            EditorSceneManager.MarkSceneDirty(activeScene);
+            EditorSceneManager.SaveScene(activeScene);
+            AssetDatabase.SaveAssets();
+            Debug.Log("[OpenSourceTeam6.UI] 로비 야외 도로·편의점 간판·야외 의자 착석 흡연 캐릭터 및 카메라 구도 동기화 완료!");
+        }
+
+        private static AnimatorController EnsureLobbyCrouchAnimatorController()
+        {
+            EnsureLobbyFolder();
+
+            AnimatorController controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(LobbyCrouchControllerPath);
+            if (controller == null)
+            {
+                controller = AnimatorController.CreateAnimatorControllerAtPath(LobbyCrouchControllerPath);
+            }
+
+            AnimationClip poseClip = LoadLobbyCrouchClip();
+            AnimatorControllerLayer[] layers = controller.layers;
+            if (layers != null && layers.Length > 0)
+            {
+                layers[0].iKPass = true;
+                AnimatorStateMachine sm = layers[0].stateMachine;
+                if (sm != null)
+                {
+                    AnimatorState targetState = sm.defaultState;
+                    if (targetState == null)
+                    {
+                        ChildAnimatorState[] states = sm.states;
+                        for (int i = 0; i < states.Length; i++)
+                        {
+                            if (states[i].state != null)
+                            {
+                                targetState = states[i].state;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (targetState == null)
+                    {
+                        targetState = sm.AddState("Lobby_Sitting_Smoking");
+                    }
+                    else
+                    {
+                        targetState.name = "Lobby_Sitting_Smoking";
+                    }
+
+                    if (poseClip != null)
+                    {
+                        targetState.motion = poseClip;
+                    }
+                    sm.defaultState = targetState;
+                }
+
+                controller.layers = layers;
+            }
+
+            EditorUtility.SetDirty(controller);
+            AssetDatabase.SaveAssets();
+            return controller;
+        }
+
+        private static AnimationClip LoadLobbyCrouchClip()
+        {
+            Object[] sitAssets = AssetDatabase.LoadAllAssetsAtPath(LobbySittingAnimFbxPath);
+            AnimationClip sitFallback = null;
+            for (int i = 0; i < sitAssets.Length; i++)
+            {
+                AnimationClip clip = sitAssets[i] as AnimationClip;
+                if (clip == null || clip.name.StartsWith("__preview__", StringComparison.OrdinalIgnoreCase)) continue;
+                if (clip.name == LobbySittingClipName) return clip;
+                if (clip.name == "Sitting_Floor_Idle") sitFallback = clip;
+            }
+            if (sitFallback != null) return sitFallback;
+
+            Object[] assets = AssetDatabase.LoadAllAssetsAtPath(LobbyCrouchAnimFbxPath);
+            AnimationClip fallback = null;
+            for (int i = 0; i < assets.Length; i++)
+            {
+                AnimationClip clip = assets[i] as AnimationClip;
+                if (clip == null || clip.name.StartsWith("__preview__", StringComparison.OrdinalIgnoreCase)) continue;
+                if (clip.name == "Idle_Crouching") return clip;
+                if (fallback == null) fallback = clip;
+            }
+            return fallback;
+        }
+
+        private static void EnsureLobbyFolder()
+        {
+            if (!AssetDatabase.IsValidFolder("Assets/_Project/SongJaeMyeong/Assets"))
+                AssetDatabase.CreateFolder("Assets/_Project/SongJaeMyeong", "Assets");
+            if (!AssetDatabase.IsValidFolder(LobbyAssetDir))
+                AssetDatabase.CreateFolder("Assets/_Project/SongJaeMyeong/Assets", "Lobby");
+        }
+
+        private static Material EnsureLobbyUrpMaterial(string fileName, Color baseColor, Color emissionColor = default)
+        {
+            EnsureLobbyFolder();
+            string matPath = $"{LobbyAssetDir}/{fileName}.mat";
+            Material mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+            if (mat == null)
+            {
+                Shader litShader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                mat = new Material(litShader);
+                AssetDatabase.CreateAsset(mat, matPath);
+            }
+
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", baseColor);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", baseColor);
+            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.25f);
+            if (emissionColor.maxColorComponent > 0.01f && mat.HasProperty("_EmissionColor"))
+            {
+                mat.EnableKeyword("_EMISSION");
+                mat.SetColor("_EmissionColor", emissionColor);
+            }
+            EditorUtility.SetDirty(mat);
+            return mat;
+        }
+
+        private static void ComputeExteriorLobbyLayout(
+            GameObject storeMapRoot,
+            out Bounds floorBounds,
+            out float doorX,
+            out Vector3 camPos,
+            out Vector3 camLookTarget,
+            out Vector3 charPos,
+            out Quaternion charRot)
+        {
+            floorBounds = new Bounds(new Vector3(0f, -0.12f, 0f), new Vector3(17.0f, 0.24f, 11.0f));
+            doorX = 5.45f;
+            float sidewalkTopY = 0f;
+
+            if (storeMapRoot != null)
+            {
+                Transform floorTr = storeMapRoot.transform.Find("Architecture/Floor");
+                Renderer floorRend = floorTr != null ? floorTr.GetComponent<Renderer>() : null;
+                if (floorRend != null)
+                {
+                    floorBounds = floorRend.bounds;
+                }
+
+                Transform doorTr = storeMapRoot.transform.Find("Storefront/Door_Threshold");
+                if (doorTr != null)
+                {
+                    doorX = doorTr.position.x;
+                }
+
+                Transform sidewalkTr = storeMapRoot.transform.Find("Outdoor_View/Sidewalk");
+                Renderer sidewalkRend = sidewalkTr != null ? sidewalkTr.GetComponent<Renderer>() : null;
+                if (sidewalkRend != null)
+                {
+                    sidewalkTopY = Mathf.Clamp(sidewalkRend.bounds.max.y, -0.08f, 0.12f);
+                }
+            }
+
+            float rightX = floorBounds.max.x;
+            float frontZ = floorBounds.max.z;
+
+            camPos = new Vector3(rightX + 4.1f, 1.22f, frontZ + 7.3f);
+            camLookTarget = new Vector3(rightX - 2.1f, 1.50f, frontZ - 0.2f);
+
+            // 편의점 출입문(doorX) 바로 옆 매장 인도에 의자를 놓고 바깥쪽을 바라보며 앉아 쉬는 구도
+            float charX = Mathf.Min(doorX + 1.75f, rightX - 0.55f);
+            charPos = new Vector3(charX, sidewalkTopY, frontZ + 0.78f);
+            charRot = Quaternion.LookRotation(new Vector3(0.24f, 0f, 1f).normalized, Vector3.up);
+        }
+
+        private static void BuildOrRefreshExteriorLobbyStage(
+            GameObject storeMapRoot,
+            Transform stageRoot,
+            Camera lobbyCam,
+            WorkSceneCameraAndSensitivityController camSensCtrl,
+            Font uiFont)
+        {
+            if (stageRoot == null || lobbyCam == null) return;
+
+            ComputeExteriorLobbyLayout(
+                storeMapRoot,
+                out Bounds floorBounds,
+                out _,
+                out Vector3 camPos,
+                out Vector3 camLookTarget,
+                out Vector3 charPos,
+                out Quaternion charRot);
+
+            lobbyCam.transform.position = camPos;
+            lobbyCam.transform.rotation = Quaternion.LookRotation(camLookTarget - camPos, Vector3.up);
+            lobbyCam.fieldOfView = 46f;
+            lobbyCam.nearClipPlane = 0.08f;
+
+            // 1. 야외 도로·인도 확장 + 편의점 정면 간판 구축 (충돌체 없이 순수 시각 오브젝트)
+            Transform oldExterior = stageRoot.Find(LobbyExteriorStageName);
+            if (oldExterior != null) Object.DestroyImmediate(oldExterior.gameObject);
+
+            GameObject exteriorRoot = new GameObject(LobbyExteriorStageName);
+            exteriorRoot.transform.SetParent(stageRoot, false);
+
+            Material signNavyMat = EnsureLobbyUrpMaterial("Mat_LobbySignNavy", new Color(0.08f, 0.14f, 0.24f, 1f));
+            Material signMintMat = EnsureLobbyUrpMaterial("Mat_LobbySignMint", new Color(0.14f, 0.86f, 0.72f, 1f), new Color(0.04f, 0.24f, 0.20f, 1f));
+            Material signAmberMat = EnsureLobbyUrpMaterial("Mat_LobbySignAmber", new Color(0.96f, 0.68f, 0.18f, 1f), new Color(0.24f, 0.15f, 0.02f, 1f));
+            Material asphaltMat = EnsureLobbyUrpMaterial("Mat_LobbyAsphalt", new Color(0.14f, 0.15f, 0.17f, 1f));
+            Material roadStripeMat = EnsureLobbyUrpMaterial("Mat_LobbyRoadStripe", new Color(0.90f, 0.91f, 0.92f, 1f));
+            Material sidewalkMat = AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/LeeSeungJae/Assets/ConvenienceStoreMaterials/Pavement.mat")
+                                   ?? EnsureLobbyUrpMaterial("Mat_LobbySidewalk", new Color(0.46f, 0.48f, 0.51f, 1f));
+            Material curbMat = EnsureLobbyUrpMaterial("Mat_LobbyCurb", new Color(0.56f, 0.58f, 0.61f, 1f));
+            Material horizonMat = EnsureLobbyUrpMaterial("Mat_LobbyGroundFill", new Color(0.22f, 0.24f, 0.27f, 1f));
+
+            float storeCenterX = floorBounds.center.x;
+            float storeWidth = floorBounds.size.x;
+            float frontZ = floorBounds.max.z;
+
+            // 1-A. 편의점 상단 정면 간판 ("24H 편의점" + 민트/앰버 브랜드 띠)
+            GameObject signRoot = new GameObject("Storefront_RoofSign");
+            signRoot.transform.SetParent(exteriorRoot.transform, false);
+            CreateExteriorBox("SignFascia_Body", signRoot.transform, new Vector3(storeCenterX, 3.39f, frontZ + 0.16f), new Vector3(storeWidth + 0.36f, 0.78f, 0.36f), signNavyMat);
+            CreateExteriorBox("SignStripe_Mint", signRoot.transform, new Vector3(storeCenterX, 3.68f, frontZ + 0.345f), new Vector3(storeWidth + 0.36f, 0.11f, 0.03f), signMintMat);
+            CreateExteriorBox("SignStripe_Amber", signRoot.transform, new Vector3(storeCenterX, 3.09f, frontZ + 0.345f), new Vector3(storeWidth + 0.36f, 0.09f, 0.03f), signAmberMat);
+
+            GameObject signCanvasObj = new GameObject("StorefrontSignCanvas", typeof(RectTransform));
+            signCanvasObj.transform.SetParent(signRoot.transform, false);
+            Canvas signCanvas = signCanvasObj.AddComponent<Canvas>();
+            signCanvas.renderMode = RenderMode.WorldSpace;
+            signCanvas.sortingOrder = 5;
+            RectTransform signRt = signCanvasObj.GetComponent<RectTransform>();
+            signRt.position = new Vector3(storeCenterX + 1.2f, 3.39f, frontZ + 0.365f);
+            signRt.rotation = Quaternion.Euler(0f, 180f, 0f);
+            signRt.sizeDelta = new Vector2(1200f, 220f);
+            signRt.localScale = new Vector3(0.0038f, 0.0038f, 0.0038f);
+
+            Text signTxt = CreateText(
+                "SignTitleText",
+                signCanvasObj.transform,
+                uiFont,
+                "24H  블랙 기업 편의점",
+                116,
+                FontStyle.Bold,
+                Color.white,
+                TextAnchor.MiddleCenter);
+            signTxt.horizontalOverflow = HorizontalWrapMode.Overflow;
+            signTxt.raycastTarget = false;
+            StretchFull(signTxt.rectTransform);
+            Outline signOutline = signTxt.gameObject.AddComponent<Outline>();
+            signOutline.effectColor = new Color(0.03f, 0.08f, 0.12f, 0.9f);
+            signOutline.effectDistance = new Vector2(3f, -3f);
+
+            // 1-B. 야외 인도 확장 + 2차선 도로 + 중앙선 점선 + 카메라 쪽 인도
+            GameObject streetRoot = new GameObject("Exterior_Street");
+            streetRoot.transform.SetParent(exteriorRoot.transform, false);
+
+            // 기존 Outdoor_View/Sidewalk(floorBounds 범위) 좌우 바깥쪽만 메워서 Z-fighting 방지
+            CreateExteriorBox("Sidewalk_StoreRightExt", streetRoot.transform, new Vector3(floorBounds.max.x + 12f, -0.08f, frontZ + 0.95f), new Vector3(24f, 0.14f, 2.2f), sidewalkMat);
+            CreateExteriorBox("Sidewalk_StoreLeftExt", streetRoot.transform, new Vector3(floorBounds.min.x - 12f, -0.08f, frontZ + 0.95f), new Vector3(24f, 0.14f, 2.2f), sidewalkMat);
+            CreateExteriorBox("Curb_StoreSide", streetRoot.transform, new Vector3(storeCenterX, -0.01f, frontZ + 2.08f), new Vector3(72f, 0.08f, 0.14f), curbMat);
+
+            // 2차선 아스팔트 도로 (z = frontZ + 2.15 .. frontZ + 7.15)
+            CreateExteriorBox("Road_Asphalt", streetRoot.transform, new Vector3(storeCenterX, -0.11f, frontZ + 4.65f), new Vector3(72f, 0.10f, 5.0f), asphaltMat);
+            for (int i = -10; i <= 10; i++)
+            {
+                CreateExteriorBox(
+                    $"Road_CenterDash_{i + 10}",
+                    streetRoot.transform,
+                    new Vector3(storeCenterX + i * 3.2f, -0.056f, frontZ + 4.65f),
+                    new Vector3(1.55f, 0.01f, 0.16f),
+                    roadStripeMat);
+            }
+
+            // 카메라·주인공 쪽 연석 + 넓은 인도 (topY = 0.0)
+            CreateExteriorBox("Curb_NearSide", streetRoot.transform, new Vector3(storeCenterX, -0.02f, frontZ + 7.12f), new Vector3(72f, 0.08f, 0.14f), curbMat);
+            CreateExteriorBox("Sidewalk_NearForeground", streetRoot.transform, new Vector3(storeCenterX, -0.05f, frontZ + 14.2f), new Vector3(72f, 0.10f, 14.0f), sidewalkMat);
+            CreateExteriorBox("Ground_HorizonFill", streetRoot.transform, new Vector3(storeCenterX, -0.22f, frontZ + 4.0f), new Vector3(160f, 0.10f, 140f), horizonMat);
+
+            // 2. 로비 전용 야외 의자 + 앉아서 담배 피우는 캐릭터 배치 (게임 시작 시 WorkSceneCameraAndSensitivityController가 SetActive(false))
+            Transform oldHero = stageRoot.Find(LobbyHeroRootName);
+            if (oldHero != null) Object.DestroyImmediate(oldHero.gameObject);
+
+            GameObject heroPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(LobbyHeroPrefabPath)
+                                    ?? AssetDatabase.LoadAssetAtPath<GameObject>(LobbyHeroFallbackPrefabPath);
+            AnimatorController crouchController = EnsureLobbyCrouchAnimatorController();
+
+            GameObject heroRoot = new GameObject(LobbyHeroRootName);
+            heroRoot.transform.SetParent(stageRoot, false);
+            heroRoot.transform.SetPositionAndRotation(charPos, charRot);
+
+            BuildLobbyOutdoorChair(
+                heroRoot.transform,
+                out Transform chairRootTr,
+                out Transform chairSeatAssemblyTr,
+                out Transform chairLegsAssemblyTr);
+
+            if (heroPrefab != null)
+            {
+                GameObject heroVisual = (GameObject)PrefabUtility.InstantiatePrefab(heroPrefab, heroRoot.transform);
+                if (heroVisual == null)
+                {
+                    heroVisual = Object.Instantiate(heroPrefab, heroRoot.transform, false);
+                }
+                heroVisual.name = heroPrefab.name + "_LobbyVisual";
+                heroVisual.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+                heroVisual.transform.localScale = Vector3.one;
+                DisableImportedSkeletonMovement(heroVisual);
+
+                Animator heroAnim = heroVisual.GetComponentInChildren<Animator>(true);
+                if (heroAnim != null)
+                {
+                    if (crouchController != null)
+                    {
+                        heroAnim.runtimeAnimatorController = crouchController;
+                    }
+                    heroAnim.applyRootMotion = false;
+                    heroAnim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                    heroAnim.enabled = true;
+                    LobbySmokingCharacterController smokeCtrl = heroAnim.GetComponent<LobbySmokingCharacterController>()
+                        ?? heroAnim.gameObject.AddComponent<LobbySmokingCharacterController>();
+                    SerializedObject smokeSo = new SerializedObject(smokeCtrl);
+                    SetObjProp(smokeSo, "chairRoot", chairRootTr);
+                    SetObjProp(smokeSo, "chairSeatAssembly", chairSeatAssemblyTr);
+                    SetObjProp(smokeSo, "chairLegsAssembly", chairLegsAssemblyTr);
+                    smokeSo.ApplyModifiedPropertiesWithoutUndo();
+                }
+            }
+
+            if (camSensCtrl != null)
+            {
+                SerializedObject camSo = new SerializedObject(camSensCtrl);
+                SetObjProp(camSo, "lobbyHeroCharacterRoot", heroRoot);
+                SerializedProperty swayProp = camSo.FindProperty("lobbyGentleYawSwayDegrees");
+                if (swayProp != null)
+                {
+                    swayProp.floatValue = 0.6f;
+                }
+                camSo.ApplyModifiedPropertiesWithoutUndo();
+            }
+        }
+
+        private static void BuildLobbyOutdoorChair(
+            Transform heroRoot,
+            out Transform chairRoot,
+            out Transform seatAssembly,
+            out Transform legsAssembly)
+        {
+            GameObject chairObj = new GameObject(LobbyChairRootName);
+            chairObj.transform.SetParent(heroRoot, false);
+            chairObj.transform.SetLocalPositionAndRotation(new Vector3(0f, 0f, 0.04f), Quaternion.identity);
+            chairRoot = chairObj.transform;
+
+            Material seatMat = EnsureLobbyUrpMaterial("Mat_LobbyChairSeat", new Color(0.14f, 0.15f, 0.18f, 1f));
+            Material metalMat = EnsureLobbyUrpMaterial("Mat_LobbyChairMetal", new Color(0.25f, 0.27f, 0.31f, 1f));
+            if (metalMat != null)
+            {
+                if (metalMat.HasProperty("_Metallic")) metalMat.SetFloat("_Metallic", 0.55f);
+                if (metalMat.HasProperty("_Smoothness")) metalMat.SetFloat("_Smoothness", 0.55f);
+                EditorUtility.SetDirty(metalMat);
+            }
+
+            GameObject seatAsmObj = new GameObject("ChairSeatAssembly");
+            seatAsmObj.transform.SetParent(chairRoot, false);
+            seatAsmObj.transform.localPosition = new Vector3(0f, 0.44f, 0f);
+            seatAssembly = seatAsmObj.transform;
+
+            // 좌판 쿠션 + 등받이 프레임/슬랫 (상단 y=0 기준 아래로 -0.05m 두께)
+            CreateLocalChairPart("Seat_Cushion", seatAssembly, new Vector3(0f, -0.025f, 0.02f), Quaternion.identity, new Vector3(0.48f, 0.05f, 0.44f), seatMat);
+            Quaternion backTilt = Quaternion.Euler(-8f, 0f, 0f);
+            CreateLocalChairPart("Back_PostLeft", seatAssembly, new Vector3(-0.20f, 0.20f, -0.18f), backTilt, new Vector3(0.032f, 0.44f, 0.032f), metalMat);
+            CreateLocalChairPart("Back_PostRight", seatAssembly, new Vector3(0.20f, 0.20f, -0.18f), backTilt, new Vector3(0.032f, 0.44f, 0.032f), metalMat);
+            CreateLocalChairPart("Back_SlatUpper", seatAssembly, new Vector3(0f, 0.33f, -0.20f), backTilt, new Vector3(0.44f, 0.13f, 0.032f), seatMat);
+            CreateLocalChairPart("Back_SlatMid", seatAssembly, new Vector3(0f, 0.16f, -0.175f), backTilt, new Vector3(0.44f, 0.10f, 0.032f), seatMat);
+
+            GameObject legsAsmObj = new GameObject("ChairLegsAssembly");
+            legsAsmObj.transform.SetParent(chairRoot, false);
+            legsAsmObj.transform.localPosition = Vector3.zero;
+            legsAssembly = legsAsmObj.transform;
+
+            // 4개 스틸 다리 + 좌우 가로 보강대 (높이 0.44m 기준 스케일링)
+            CreateLocalChairPart("Leg_FL", legsAssembly, new Vector3(-0.20f, 0.20f, 0.19f), Quaternion.identity, new Vector3(0.032f, 0.40f, 0.032f), metalMat);
+            CreateLocalChairPart("Leg_FR", legsAssembly, new Vector3(0.20f, 0.20f, 0.19f), Quaternion.identity, new Vector3(0.032f, 0.40f, 0.032f), metalMat);
+            CreateLocalChairPart("Leg_BL", legsAssembly, new Vector3(-0.20f, 0.20f, -0.17f), Quaternion.identity, new Vector3(0.032f, 0.40f, 0.032f), metalMat);
+            CreateLocalChairPart("Leg_BR", legsAssembly, new Vector3(0.20f, 0.20f, -0.17f), Quaternion.identity, new Vector3(0.032f, 0.40f, 0.032f), metalMat);
+            CreateLocalChairPart("Brace_Left", legsAssembly, new Vector3(-0.20f, 0.13f, 0.01f), Quaternion.identity, new Vector3(0.022f, 0.022f, 0.36f), metalMat);
+            CreateLocalChairPart("Brace_Right", legsAssembly, new Vector3(0.20f, 0.13f, 0.01f), Quaternion.identity, new Vector3(0.022f, 0.022f, 0.36f), metalMat);
+        }
+
+        private static GameObject CreateLocalChairPart(
+            string partName,
+            Transform parent,
+            Vector3 localPos,
+            Quaternion localRot,
+            Vector3 localScale,
+            Material mat)
+        {
+            GameObject part = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            part.name = partName;
+            Collider col = part.GetComponent<Collider>();
+            if (col != null) Object.DestroyImmediate(col);
+            part.transform.SetParent(parent, false);
+            part.transform.localPosition = localPos;
+            part.transform.localRotation = localRot;
+            part.transform.localScale = localScale;
+            Renderer rend = part.GetComponent<Renderer>();
+            if (rend != null && mat != null)
+            {
+                rend.sharedMaterial = mat;
+            }
+            return part;
+        }
+
+        private static GameObject CreateExteriorBox(
+            string objName,
+            Transform parent,
+            Vector3 worldPos,
+            Vector3 worldScale,
+            Material mat)
+        {
+            GameObject box = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            box.name = objName;
+            Collider col = box.GetComponent<Collider>();
+            if (col != null) Object.DestroyImmediate(col);
+            box.transform.SetParent(parent, false);
+            box.transform.position = worldPos;
+            box.transform.localScale = worldScale;
+            Renderer rend = box.GetComponent<Renderer>();
+            if (rend != null && mat != null)
+            {
+                rend.sharedMaterial = mat;
+            }
+            return box;
         }
 
         private static NpcPopulationController BuildConvenienceStoreCustomerNpcSystem(Transform parent, GameObject storeMapRoot)

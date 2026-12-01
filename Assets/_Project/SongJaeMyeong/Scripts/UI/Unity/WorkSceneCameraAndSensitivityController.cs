@@ -25,9 +25,10 @@ namespace OpenSourceTeam6.UI.Unity
         [SerializeField] private Camera playerFirstPersonCamera;
         [SerializeField] private Camera lobbyOverviewCamera;
         [SerializeField] private Renderer playerVisualRenderer;
+        [SerializeField] private GameObject lobbyHeroCharacterRoot;
         [SerializeField] private TimeEnvironmentController timeEnvironment;
         [SerializeField] private Light sunLight;
-        [SerializeField] private float lobbyGentleYawSwayDegrees = 1.6f;
+        [SerializeField] private float lobbyGentleYawSwayDegrees = 0.6f;
         [SerializeField] private float lobbySwaySpeed = 0.22f;
 
         private MovementProfile runtimeProfile;
@@ -42,6 +43,15 @@ namespace OpenSourceTeam6.UI.Unity
             if (lobbyOverviewCamera != null)
             {
                 lobbyBaseRotation = lobbyOverviewCamera.transform.rotation;
+            }
+
+            if (lobbyHeroCharacterRoot == null)
+            {
+                GameObject heroObj = GameObject.Find("Lobby_HeroCharacter");
+                if (heroObj != null)
+                {
+                    lobbyHeroCharacterRoot = heroObj;
+                }
             }
 
             PrepareRuntimeMovementProfile();
@@ -212,6 +222,11 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 // 제3자 로비 카메라에서는 주황색 플레이어 캡슐을 보여주고, 1인칭 플레이 시에는 시야를 가리지 않도록 숨긴다.
                 playerVisualRenderer.enabled = !useFirstPerson;
+            }
+
+            if (lobbyHeroCharacterRoot != null && lobbyHeroCharacterRoot.activeSelf != !useFirstPerson)
+            {
+                lobbyHeroCharacterRoot.SetActive(!useFirstPerson);
             }
 
             Camera activeCam = useFirstPerson ? playerFirstPersonCamera : lobbyOverviewCamera;
