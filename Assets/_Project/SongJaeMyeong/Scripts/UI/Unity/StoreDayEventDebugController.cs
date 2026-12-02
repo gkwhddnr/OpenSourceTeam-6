@@ -62,6 +62,16 @@ namespace OpenSourceTeam6.UI.Unity
                 hintBadgeObj.SetActive(showCornerHintBadge);
             }
 
+            bool isTransitionLocked = uiController != null &&
+                                      (uiController.IsTransitionFading ||
+                                       uiController.IsOnboardingBlocking ||
+                                       StoreStartupLoadingWarmup.IsWarmingUp);
+            if (isTransitionLocked)
+            {
+                if (isPanelOpen) ClosePanel();
+                return;
+            }
+
             Keyboard kb = Keyboard.current;
             if (kb != null)
             {
@@ -91,6 +101,13 @@ namespace OpenSourceTeam6.UI.Unity
         public void OpenPanel()
         {
             ResolveDependencies();
+            if (uiController != null &&
+                (uiController.IsTransitionFading ||
+                 uiController.IsOnboardingBlocking ||
+                 StoreStartupLoadingWarmup.IsWarmingUp))
+            {
+                return;
+            }
             EnsureDebugUi();
             if (panelRootObj == null || isPanelOpen) return;
 
@@ -388,18 +405,18 @@ namespace OpenSourceTeam6.UI.Unity
             CreatePanelButton(panelRootObj.transform, uiFont, "현재 일차 즉시 마감", new Vector2(24f + (utilW + utilGap) * 3f, -184f), new Vector2(utilW, 40f), new Color(0.56f, 0.36f, 0.14f, 1f), FinishDayImmediately);
 
             // Section 3: Force Trigger Each Event (Day 2 ~ Day 7)
-            Text sec2 = CreateLabel("Sec2", panelRootObj.transform, uiFont, "2) 일차별 이벤트 즉시 강제 발동 (도둑·방화범 클릭 시 바로 대응할 수 있게 패널 자동 닫힘)", 16, new Color(0.76f, 0.84f, 0.96f, 1f), TextAnchor.MiddleLeft);
+            Text sec2 = CreateLabel("Sec2", panelRootObj.transform, uiFont, "2) 일차별 이벤트 즉시 강제 발동 (모든 NPC 이벤트는 매장 밖 입장 → 이벤트 → 퇴장 흐름으로 진행)", 16, new Color(0.76f, 0.84f, 0.96f, 1f), TextAnchor.MiddleLeft);
             SetAnchoredRect(sec2.rectTransform, new Vector2(24f, -240f), new Vector2(832f, 24f));
 
             float evW = 268f;
             float evGap = 14f;
             // Row A (Day 2, 3, 4-A)
-            CreatePanelButton(panelRootObj.transform, uiFont, "[2일] 바닥 오염 생성", new Vector2(24f, -272f), new Vector2(evW, 48f), new Color(0.42f, 0.30f, 0.16f, 1f), () => TriggerEventSafe(DailyEventType.FloorSpill, autoClose: false));
-            CreatePanelButton(panelRootObj.transform, uiFont, "[3일] 담배 손님 호출", new Vector2(24f + (evW + evGap) * 1f, -272f), new Vector2(evW, 48f), new Color(0.18f, 0.38f, 0.58f, 1f), () => TriggerEventSafe(DailyEventType.CigaretteOrder, autoClose: true));
-            CreatePanelButton(panelRootObj.transform, uiFont, "[4일] 취식 쓰레기 생성", new Vector2(24f + (evW + evGap) * 2f, -272f), new Vector2(evW, 48f), new Color(0.22f, 0.46f, 0.28f, 1f), () => TriggerEventSafe(DailyEventType.DiningTrash, autoClose: false));
+            CreatePanelButton(panelRootObj.transform, uiFont, "[2일] 바닥 오염 손님 입장", new Vector2(24f, -272f), new Vector2(evW, 48f), new Color(0.42f, 0.30f, 0.16f, 1f), () => TriggerEventSafe(DailyEventType.FloorSpill, autoClose: false));
+            CreatePanelButton(panelRootObj.transform, uiFont, "[3일] 담배 손님 입장", new Vector2(24f + (evW + evGap) * 1f, -272f), new Vector2(evW, 48f), new Color(0.18f, 0.38f, 0.58f, 1f), () => TriggerEventSafe(DailyEventType.CigaretteOrder, autoClose: true));
+            CreatePanelButton(panelRootObj.transform, uiFont, "[4일] 취식 손님 입장", new Vector2(24f + (evW + evGap) * 2f, -272f), new Vector2(evW, 48f), new Color(0.22f, 0.46f, 0.28f, 1f), () => TriggerEventSafe(DailyEventType.DiningTrash, autoClose: false));
 
             // Row B (Day 4-B, 5-A, 5-B)
-            CreatePanelButton(panelRootObj.transform, uiFont, "[4일] 진상(매대 난장판)", new Vector2(24f, -330f), new Vector2(evW, 48f), new Color(0.46f, 0.20f, 0.56f, 1f), () => TriggerEventSafe(DailyEventType.MessyShelf, autoClose: false));
+            CreatePanelButton(panelRootObj.transform, uiFont, "[4일] 진상 손님 입장", new Vector2(24f, -330f), new Vector2(evW, 48f), new Color(0.46f, 0.20f, 0.56f, 1f), () => TriggerEventSafe(DailyEventType.MessyShelf, autoClose: false));
             CreatePanelButton(panelRootObj.transform, uiFont, "[5일] 폭우 · 침수 시작", new Vector2(24f + (evW + evGap) * 1f, -330f), new Vector2(evW, 48f), new Color(0.14f, 0.40f, 0.66f, 1f), () => TriggerEventSafe(DailyEventType.RainFlooding, autoClose: false));
             CreatePanelButton(panelRootObj.transform, uiFont, "[5일] 침수 수위 +35%", new Vector2(24f + (evW + evGap) * 2f, -330f), new Vector2(evW, 48f), new Color(0.10f, 0.30f, 0.52f, 1f), AddDebugFlood);
 

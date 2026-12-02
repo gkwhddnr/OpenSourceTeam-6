@@ -362,7 +362,8 @@ namespace EmployeeVoice
 
         private void OnVoiceRecordToggleRequested()
         {
-            if (ui == null || ui.CurrentMode != UiScreenMode.InGame || ui.IsCommandOverlayOpen) return;
+            if (ui == null || ui.CurrentMode != UiScreenMode.InGame || ui.IsCommandOverlayOpen ||
+                ui.IsTransitionFading || ui.IsOnboardingBlocking || StoreStartupLoadingWarmup.IsWarmingUp) return;
             if (recording)
             {
                 recordingHoldR = false;
@@ -444,6 +445,18 @@ namespace EmployeeVoice
             {
                 if (processing || recording || activeMove != 0 || dialogueCancellation != null) CancelWork();
                 if (angerTimeRemaining > 0f) EndAngerReaction();
+                return;
+            }
+            if (ui.IsTransitionFading || ui.IsOnboardingBlocking || StoreStartupLoadingWarmup.IsWarmingUp)
+            {
+                if (recording)
+                {
+                    recording = false;
+                    recordingHoldR = false;
+                    microphone?.StopRecord();
+                    ui.PushVoiceStage(VoiceProcessStage.Idle, "");
+                }
+                UpdateEmployeeAnimation();
                 return;
             }
             UpdateEmployeeAnimation();

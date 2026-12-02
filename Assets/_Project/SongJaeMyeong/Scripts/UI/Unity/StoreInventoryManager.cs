@@ -185,7 +185,8 @@ namespace OpenSourceTeam6.UI.Unity
             bool isPlayableInGame = uiController.CurrentMode == UiScreenMode.InGame &&
                                     !uiController.IsPauseMenuOpen &&
                                     !uiController.IsSettingsOpen &&
-                                    !uiController.IsTransitionFading;
+                                    !uiController.IsTransitionFading &&
+                                    !StoreStartupLoadingWarmup.IsWarmingUp;
 
             if (npcPopulation != null)
             {
@@ -1900,6 +1901,17 @@ namespace OpenSourceTeam6.UI.Unity
             SpawnSpillAt(pos);
         }
 
+        public void SpawnSpillAtWorldPosition(Vector3 worldPos)
+        {
+            Vector3 desired = worldPos;
+            desired.y = 0f;
+            if (NavMesh.SamplePosition(desired, out NavMeshHit hit, 2.0f, NavMesh.AllAreas))
+            {
+                desired = hit.position;
+            }
+            SpawnSpillAt(desired);
+        }
+
         public void Initialize(
             StoreInventoryManager manager,
             StoreUiSessionController ui,
@@ -1960,7 +1972,8 @@ namespace OpenSourceTeam6.UI.Unity
             if (uiController.CurrentMode != UiScreenMode.InGame ||
                 uiController.IsPauseMenuOpen ||
                 uiController.IsSettingsOpen ||
-                uiController.IsTransitionFading)
+                uiController.IsTransitionFading ||
+                StoreStartupLoadingWarmup.IsWarmingUp)
             {
                 return;
             }

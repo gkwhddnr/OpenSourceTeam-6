@@ -61,7 +61,7 @@ namespace OpenSourceTeam6.UI.Unity
         private bool wasCursorLockedInGame;
         private Quaternion lobbyBaseRotation;
         private bool isSubscribedToUi;
-        private bool pendingPostFadeSpawnReset;
+        private IDisposable transitionInputLock;
         private Transform employeeTransform;
         private Vector3 initialEmployeePosition;
         private Quaternion initialEmployeeRotation = Quaternion.identity;
@@ -124,6 +124,7 @@ namespace OpenSourceTeam6.UI.Unity
         private void OnDisable()
         {
             UnbindUiEvents();
+            ReleaseTransitionInputLock();
         }
 
         private void BindUiEvents()
@@ -154,7 +155,6 @@ namespace OpenSourceTeam6.UI.Unity
         {
             ResetPlayerSpawnFacingManual();
             ResetEmployeeSpawn();
-            pendingPostFadeSpawnReset = true;
         }
 
         private void ResetPlayerSpawnFacingManual()
@@ -294,6 +294,7 @@ namespace OpenSourceTeam6.UI.Unity
 
         private void OnDestroy()
         {
+            ReleaseTransitionInputLock();
             if (runtimeProfile != null)
             {
                 Destroy(runtimeProfile);
@@ -305,24 +306,24 @@ namespace OpenSourceTeam6.UI.Unity
         {
             if (uiController != null)
             {
+                bool shouldLockTransitionInput = uiController.IsTransitionFading ||
+                                                 uiController.IsOnboardingBlocking ||
+                                                 StoreStartupLoadingWarmup.IsWarmingUp;
+                SyncTransitionInputLock(shouldLockTransitionInput);
+
                 bool shouldUseFirstPerson = uiController.CurrentMode == UiScreenMode.InGame;
                 if (!hasInitializedCameraMode || shouldUseFirstPerson != isUsingFirstPersonCamera)
                 {
                     ApplyCameraMode(shouldUseFirstPerson, force: false);
                 }
 
-                if (pendingPostFadeSpawnReset &&
-                    shouldUseFirstPerson &&
-                    !uiController.IsTransitionFading &&
-                    !StoreStartupLoadingWarmup.IsWarmingUp)
-                {
-                    pendingPostFadeSpawnReset = false;
-                    ResetPlayerSpawnFacingManual();
-                }
-
 #if UNITY_EDITOR
                 DetectEditorEscapeUnlockForPause();
 #endif
+            }
+            else
+            {
+                ReleaseTransitionInputLock();
             }
 
             if (!isUsingFirstPersonCamera && lobbyOverviewCamera != null && lobbyGentleYawSwayDegrees > 0.01f)
@@ -330,6 +331,39 @@ namespace OpenSourceTeam6.UI.Unity
                 float yawOffset = Mathf.Sin(UnityEngine.Time.unscaledTime * lobbySwaySpeed) * lobbyGentleYawSwayDegrees;
                 lobbyOverviewCamera.transform.rotation = lobbyBaseRotation * Quaternion.Euler(0f, yawOffset, 0f);
             }
+        }
+
+        private void SyncTransitionInputLock(bool shouldLock)
+        {
+            if (shouldLock)
+            {
+                if (transitionInputLock == null && playerRig != null)
+                {
+                    ICursorLockGate gate = playerRig.GetComponent<ICursorLockGate>();
+                    if (gate != null)
+                    {
+                        try
+                        {
+                            transitionInputLock = gate.AcquireLock("WorkSceneTransitionHold");
+                        }
+                        catch (InvalidOperationException)
+                        {
+                            transitionInputLock = null;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                ReleaseTransitionInputLock();
+            }
+        }
+
+        private void ReleaseTransitionInputLock()
+        {
+            if (transitionInputLock == null) return;
+            transitionInputLock.Dispose();
+            transitionInputLock = null;
         }
 
 #if UNITY_EDITOR
@@ -342,6 +376,9 @@ namespace OpenSourceTeam6.UI.Unity
         {
             if (uiController == null ||
                 uiController.CurrentMode != UiScreenMode.InGame ||
+                uiController.IsTransitionFading ||
+                uiController.IsOnboardingBlocking ||
+                StoreStartupLoadingWarmup.IsWarmingUp ||
                 uiController.IsPauseMenuOpen ||
                 uiController.IsSettingsOpen ||
                 uiController.IsCommandOverlayOpen ||

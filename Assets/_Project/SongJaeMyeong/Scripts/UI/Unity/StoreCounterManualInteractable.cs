@@ -209,8 +209,11 @@ namespace OpenSourceTeam6.UI.Unity
                 }
             }
 
-            // 영업 중 화면이 아니거나 화면 전환(N일차 페이드) 중에는 상호작용 프롬프트·입력을 숨긴다.
-            if (uiController.CurrentMode != UiScreenMode.InGame || uiController.IsTransitionFading)
+            // 영업 중 화면이 아니거나 화면 전환(N일차 페이드·워밍업) 중에는 상호작용 프롬프트·입력을 숨긴다.
+            if (uiController.CurrentMode != UiScreenMode.InGame ||
+                uiController.IsTransitionFading ||
+                uiController.IsOnboardingBlocking ||
+                StoreStartupLoadingWarmup.IsWarmingUp)
             {
                 if (isManualOpen)
                 {

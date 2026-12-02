@@ -57,6 +57,100 @@ namespace OpenSourceTeam6.UI.Unity
             new Color(0.14f, 0.80f, 0.62f, 1f)
         };
 
+        private static readonly string[] TroublemakerPreferredPrefabs =
+        {
+            "man_punk", "woman_punk", "man_pirate", "man_casual"
+        };
+
+        private static readonly string[] ShoplifterPreferredPrefabs =
+        {
+            "man_punk", "woman_punk", "man_ninja", "man_pirate"
+        };
+
+        private static readonly string[] ArsonistPreferredPrefabs =
+        {
+            "man_punk", "man_pirate", "woman_punk", "man_wizard"
+        };
+
+        private static readonly string[] AuditorPreferredPrefabs =
+        {
+            "man_business", "woman_business"
+        };
+
+        private enum SpillCustomerPhase
+        {
+            WalkingToDrop = 0,
+            Leaving = 1
+        }
+
+        private sealed class ActiveSpillCustomer
+        {
+            public int Id;
+            public SpillCustomerPhase Phase;
+            public float PhaseTimer;
+            public Vector3 DropPos;
+            public GameObject NpcRoot;
+            public NpcCharacterAnimation Animation;
+            public Vector3[] PathCorners;
+            public int PathCornerIndex;
+        }
+
+        private enum CigaretteCustomerPhase
+        {
+            None = 0,
+            WalkingToCounter = 1,
+            WaitingAtCounter = 2,
+            AngryBeforeLeave = 3,
+            Leaving = 4
+        }
+
+        private enum TroublemakerPhase
+        {
+            WalkingToShelf = 0,
+            MessingShelf = 1,
+            Fleeing = 2
+        }
+
+        private sealed class ActiveTroublemaker
+        {
+            public int Id;
+            public TroublemakerPhase Phase;
+            public float PhaseTimer;
+            public string ShelfLabel;
+            public Vector3 ShelfPos;
+            public Vector3 ShelfLookTarget;
+            public bool MessSpawned;
+            public GameObject NpcRoot;
+            public NpcCharacterAnimation Animation;
+            public Vector3[] PathCorners;
+            public int PathCornerIndex;
+        }
+
+        private enum ShoplifterPhase
+        {
+            None = 0,
+            EnteringToShelf = 1,
+            Stealing = 2,
+            Fleeing = 3
+        }
+
+        private enum ArsonistPhase
+        {
+            None = 0,
+            EnteringStore = 1,
+            Threatening = 2,
+            EscortedOut = 3
+        }
+
+        private enum AuditorPhase
+        {
+            None = 0,
+            Entering = 1,
+            Patrolling = 2,
+            Inspecting = 3,
+            Leaving = 4
+        }
+
         private sealed class ActiveTrashSpot
         {
             public int Id;
@@ -153,20 +247,28 @@ namespace OpenSourceTeam6.UI.Unity
         private float nextAutoEventCountdown = 12f;
         private bool hasTriggeredRainThisDay;
 
+        // Day 2: Debug/Triggered entering spill customer
+        private readonly List<ActiveSpillCustomer> activeSpillCustomers = new List<ActiveSpillCustomer>();
+
         // Day 3: Cigarette rack + active order
         private readonly GameObject[] cigarettePackObjects = new GameObject[3];
         private bool hasCigaretteOrder;
         private int requestedCigaretteIndex = -1;
         private int playerHeldCigaretteIndex = -1;
         private float cigaretteRemainingSeconds;
+        private CigaretteCustomerPhase cigarettePhase;
+        private float cigarettePhaseTimer;
         private GameObject cigaretteCustomerObj;
+        private NpcCharacterAnimation cigaretteCustomerAnim;
+        private GameObject cigaretteOverheadMarker;
+        private Vector3[] cigarettePathCorners;
+        private int cigarettePathCornerIndex;
 
-        // Day 4: Dining customer -> Dining trash + Messy shelf
+        // Day 4: Dining customer -> Dining trash + Messy shelf troublemaker
         private readonly List<ActiveDiningCustomer> activeDiningCustomers = new List<ActiveDiningCustomer>();
         private readonly List<ActiveTrashSpot> activeTrashes = new List<ActiveTrashSpot>();
         private readonly List<ActiveMessyShelf> activeMessyShelves = new List<ActiveMessyShelf>();
-        private GameObject troublemakerNpcObj;
-        private float troublemakerDespawnTimer;
+        private readonly List<ActiveTroublemaker> activeTroublemakers = new List<ActiveTroublemaker>();
         private NpcCharacterRoster cachedRoster;
 
         // Day 5: Rain & Flooding + Floor drain
@@ -183,17 +285,35 @@ namespace OpenSourceTeam6.UI.Unity
         private GameObject emergencyPhoneObj;
         private Renderer emergencyPhoneBeaconRenderer;
         private bool hasShoplifter;
+        private ShoplifterPhase shoplifterPhase;
+        private float shoplifterPhaseTimer;
         private GameObject shoplifterObj;
-        private Vector3 shoplifterEscapeTarget;
+        private NpcCharacterAnimation shoplifterAnim;
+        private GameObject shoplifterOverheadMarker;
+        private Vector3 shoplifterShelfPos;
+        private Vector3 shoplifterShelfLookPos;
+        private Vector3[] shoplifterPathCorners;
+        private int shoplifterPathCornerIndex;
         private float shoplifterRemainingSeconds;
 
         private bool hasArsonist;
+        private ArsonistPhase arsonistPhase;
+        private float arsonistPhaseTimer;
         private GameObject arsonistObj;
+        private NpcCharacterAnimation arsonistAnim;
+        private GameObject arsonistFlameRoot;
+        private Vector3[] arsonistPathCorners;
+        private int arsonistPathCornerIndex;
         private float arsonistRemainingSeconds;
 
         // Day 7: HQ Auditor
         private bool isAuditorActive;
+        private AuditorPhase auditorPhase;
+        private float auditorPhaseTimer;
         private GameObject auditorObj;
+        private NpcCharacterAnimation auditorAnim;
+        private Vector3[] auditorPathCorners;
+        private int auditorPathCornerIndex;
         private int auditorWaypointIndex;
         private readonly Vector3[] auditorPatrolPoints =
         {
@@ -229,13 +349,15 @@ namespace OpenSourceTeam6.UI.Unity
 
         public int ActiveTotalEventCount =>
             (cleanlinessController != null ? cleanlinessController.ActiveSpillCount : 0) +
-            (hasCigaretteOrder ? 1 : 0) +
+            activeSpillCustomers.Count +
+            (cigaretteCustomerObj != null && cigarettePhase != CigaretteCustomerPhase.Leaving ? 1 : 0) +
             activeDiningCustomers.Count +
             activeTrashes.Count +
             activeMessyShelves.Count +
+            activeTroublemakers.Count +
             (isRainStormActive || floodLevel01 > 0.05f ? 1 : 0) +
-            (hasShoplifter ? 1 : 0) +
-            (hasArsonist ? 1 : 0);
+            (shoplifterObj != null ? 1 : 0) +
+            (arsonistObj != null && arsonistPhase != ArsonistPhase.EscortedOut ? 1 : 0);
 
         public void Initialize(
             StoreInventoryManager manager,
@@ -253,6 +375,7 @@ namespace OpenSourceTeam6.UI.Unity
         {
             currentDay = DailyEventRules.ClampDay(dayNumber);
             ClearAllActiveEvents(restoreRainAndCustomers: true);
+            DestroyAuditorImmediately();
             EnsureStaticPropsCreated();
             hasTriggeredRainThisDay = false;
             nextAutoEventCountdown = Random.Range(8f, 14f);
@@ -265,6 +388,12 @@ namespace OpenSourceTeam6.UI.Unity
 
         public void ClearAllActiveEvents(bool restoreRainAndCustomers = true)
         {
+            for (int i = 0; i < activeSpillCustomers.Count; i++)
+            {
+                if (activeSpillCustomers[i].NpcRoot != null) Destroy(activeSpillCustomers[i].NpcRoot);
+            }
+            activeSpillCustomers.Clear();
+
             ClearCigaretteOrder();
 
             for (int i = 0; i < activeDiningCustomers.Count; i++)
@@ -286,12 +415,11 @@ namespace OpenSourceTeam6.UI.Unity
             }
             activeMessyShelves.Clear();
 
-            if (troublemakerNpcObj != null)
+            for (int i = 0; i < activeTroublemakers.Count; i++)
             {
-                Destroy(troublemakerNpcObj);
-                troublemakerNpcObj = null;
+                if (activeTroublemakers[i].NpcRoot != null) Destroy(activeTroublemakers[i].NpcRoot);
             }
-            troublemakerDespawnTimer = 0f;
+            activeTroublemakers.Clear();
 
             isRainStormActive = false;
             rainStormRemainingSeconds = 0f;
@@ -344,7 +472,10 @@ namespace OpenSourceTeam6.UI.Unity
             bool isPlayableInGame = uiController.CurrentMode == UiScreenMode.InGame &&
                                     !uiController.IsPauseMenuOpen &&
                                     !uiController.IsSettingsOpen &&
-                                    !uiController.IsTransitionFading;
+                                    !uiController.IsTransitionFading &&
+                                    !StoreStartupLoadingWarmup.IsWarmingUp;
+
+            SetAllEventAnimationsPaused(!isPlayableInGame);
 
             if (!isPlayableInGame)
             {
@@ -366,6 +497,7 @@ namespace OpenSourceTeam6.UI.Unity
                 TickAutoEventScheduler(dt);
             }
 
+            TickSpillCustomers(dt);
             TickCigaretteOrder(dt);
             TickDiningCustomers(dt);
             TickDiningTrash(dt);
@@ -375,6 +507,17 @@ namespace OpenSourceTeam6.UI.Unity
             TickArsonist(dt);
             TickHqAuditor(dt);
             UpdateAlertBanner();
+        }
+
+        private void SetAllEventAnimationsPaused(bool paused)
+        {
+            for (int i = 0; i < activeSpillCustomers.Count; i++) activeSpillCustomers[i].Animation?.SetPaused(paused);
+            cigaretteCustomerAnim?.SetPaused(paused);
+            for (int i = 0; i < activeDiningCustomers.Count; i++) activeDiningCustomers[i].Animation?.SetPaused(paused);
+            for (int i = 0; i < activeTroublemakers.Count; i++) activeTroublemakers[i].Animation?.SetPaused(paused);
+            shoplifterAnim?.SetPaused(paused);
+            arsonistAnim?.SetPaused(paused);
+            auditorAnim?.SetPaused(paused);
         }
 
         // =========================================================================
@@ -388,12 +531,7 @@ namespace OpenSourceTeam6.UI.Unity
             switch (eventType)
             {
                 case DailyEventType.FloorSpill:
-                    if (cleanlinessController != null)
-                    {
-                        cleanlinessController.DebugSpawnSpillNow();
-                        return true;
-                    }
-                    return false;
+                    return SpawnSpillCustomerEvent();
 
                 case DailyEventType.CigaretteOrder:
                     return StartCigaretteOrder();
@@ -441,26 +579,29 @@ namespace OpenSourceTeam6.UI.Unity
                 EnsureStaticPropsCreated();
                 if (auditorObj == null)
                 {
-                    Vector3 spawnPos = SampleNavMeshOrFallback(auditorPatrolPoints[0]);
-                    auditorObj = BuildDemoNpcVisual(
+                    Vector3 spawnOutside = ResolveDoorOutsideSpawnPosition();
+                    auditorObj = SpawnAnimatedEventCustomer(
                         "Demo_HqAuditor_NPC",
-                        spawnPos,
-                        new Color(0.12f, 0.18f, 0.34f, 1f),
-                        new Color(0.95f, 0.96f, 0.98f, 1f),
+                        spawnOutside,
+                        out auditorAnim,
+                        AuditorPreferredPrefabs,
+                        overheadBadgeColor: new Color(0.95f, 0.85f, 0.25f, 1f),
                         addClipboard: true);
-                    auditorWaypointIndex = 1;
                 }
-                else
-                {
-                    auditorObj.SetActive(true);
-                }
+
+                auditorWaypointIndex = 0;
+                auditorPhase = AuditorPhase.Entering;
+                auditorPhaseTimer = 0f;
+                auditorPathCorners = ComputeEntrancePath(auditorObj.transform.position, auditorPatrolPoints[0]);
+                auditorPathCornerIndex = 0;
+                auditorAnim?.Show(NpcAnimationState.Walk);
 
                 if (announce)
                 {
                     NotifyFeedback(
                         CommandFeedbackKind.SystemOrMoveError,
                         "AUDITOR_ON",
-                        "[7일차 본사 감사관] 본사 감사관이 매장을 점검 중입니다! 모든 이벤트 제한시간 40% 단축 · 패널티 1.5배!");
+                        "[7일차 본사 감사관] 본사 감사관이 매장으로 들어와 점검을 시작합니다! 모든 이벤트 제한시간 40% 단축 · 패널티 1.5배!");
                     uiController?.AudioPlayer?.PlaySfx(StoreSfxId.StoreDoorChime);
                 }
             }
@@ -468,8 +609,11 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 if (auditorObj != null)
                 {
-                    Destroy(auditorObj);
-                    auditorObj = null;
+                    auditorPhase = AuditorPhase.Leaving;
+                    auditorPhaseTimer = 0f;
+                    auditorPathCorners = ComputeExitPath(auditorObj.transform.position);
+                    auditorPathCornerIndex = 0;
+                    auditorAnim?.Show(NpcAnimationState.Walk);
                 }
 
                 if (announce)
@@ -477,11 +621,26 @@ namespace OpenSourceTeam6.UI.Unity
                     NotifyFeedback(
                         CommandFeedbackKind.Info,
                         "AUDITOR_OFF",
-                        "[본사 감사관] 감사관이 매장을 떠났습니다. 이벤트 제한시간이 정상으로 돌아옵니다.");
+                        "[본사 감사관] 감사관이 점검을 마치고 퇴장합니다. 이벤트 제한시간이 정상으로 돌아옵니다.");
                 }
             }
 
             UpdateAlertBanner();
+        }
+
+        private void DestroyAuditorImmediately()
+        {
+            isAuditorActive = false;
+            auditorPhase = AuditorPhase.None;
+            auditorPhaseTimer = 0f;
+            auditorPathCorners = null;
+            auditorPathCornerIndex = 0;
+            auditorAnim = null;
+            if (auditorObj != null)
+            {
+                Destroy(auditorObj);
+                auditorObj = null;
+            }
         }
 
         // =========================================================================
@@ -498,7 +657,7 @@ namespace OpenSourceTeam6.UI.Unity
             nextAutoEventCountdown = Random.Range(Mathf.Max(6f, minGap), Mathf.Max(10f, maxGap));
 
             List<DailyEventType> candidates = new List<DailyEventType>(6);
-            if (DailyEventRules.IsUnlockedOnDay(DailyEventType.CigaretteOrder, currentDay) && !hasCigaretteOrder)
+            if (DailyEventRules.IsUnlockedOnDay(DailyEventType.CigaretteOrder, currentDay) && cigaretteCustomerObj == null)
             {
                 candidates.Add(DailyEventType.CigaretteOrder);
             }
@@ -507,7 +666,8 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 candidates.Add(DailyEventType.DiningTrash);
             }
-            if (DailyEventRules.IsUnlockedOnDay(DailyEventType.MessyShelf, currentDay) && activeMessyShelves.Count < 2)
+            if (DailyEventRules.IsUnlockedOnDay(DailyEventType.MessyShelf, currentDay) &&
+                activeMessyShelves.Count + activeTroublemakers.Count < 2)
             {
                 candidates.Add(DailyEventType.MessyShelf);
             }
@@ -515,11 +675,11 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 candidates.Add(DailyEventType.RainFlooding);
             }
-            if (DailyEventRules.IsUnlockedOnDay(DailyEventType.Shoplifter, currentDay) && !hasShoplifter)
+            if (DailyEventRules.IsUnlockedOnDay(DailyEventType.Shoplifter, currentDay) && shoplifterObj == null)
             {
                 candidates.Add(DailyEventType.Shoplifter);
             }
-            if (DailyEventRules.IsUnlockedOnDay(DailyEventType.Arsonist, currentDay) && !hasArsonist)
+            if (DailyEventRules.IsUnlockedOnDay(DailyEventType.Arsonist, currentDay) && arsonistObj == null)
             {
                 candidates.Add(DailyEventType.Arsonist);
             }
@@ -531,54 +691,242 @@ namespace OpenSourceTeam6.UI.Unity
         }
 
         // =========================================================================
-        // Day 3: Cigarette Order Event
+        // Day 2: Spill Customer (Entrance -> Drop Floor Spill -> Exit)
+        // =========================================================================
+
+        private bool SpawnSpillCustomerEvent()
+        {
+            if (cleanlinessController == null) return false;
+            if (activeSpillCustomers.Count >= 2) return false;
+
+            int id = nextEntityId++;
+            Vector3 spawnOutside = ResolveDoorOutsideSpawnPosition();
+            Vector3 dropPos = SampleNavMeshOrFallback(new Vector3(
+                Random.Range(-3.2f, 3.6f),
+                0f,
+                Random.Range(0.2f, 2.8f)));
+
+            GameObject npcRoot = SpawnAnimatedEventCustomer($"Demo_SpillCustomer_{id}", spawnOutside, out NpcCharacterAnimation anim);
+            Vector3[] pathCorners = ComputeEntrancePath(spawnOutside, dropPos);
+
+            activeSpillCustomers.Add(new ActiveSpillCustomer
+            {
+                Id = id,
+                Phase = SpillCustomerPhase.WalkingToDrop,
+                PhaseTimer = 0f,
+                DropPos = dropPos,
+                NpcRoot = npcRoot,
+                Animation = anim,
+                PathCorners = pathCorners,
+                PathCornerIndex = 0
+            });
+
+            anim?.Show(NpcAnimationState.Walk);
+            uiController?.AudioPlayer?.PlaySfx(StoreSfxId.StoreDoorChime);
+            NotifyFeedback(
+                CommandFeedbackKind.Info,
+                "SPILL_CUSTOMER_ENTER",
+                "[2일차 청소 이벤트] 손님이 매장으로 들어오고 있습니다...",
+                playSfx: false);
+            return true;
+        }
+
+        private void TickSpillCustomers(float dt)
+        {
+            const float WalkSpeed = 2.4f;
+            for (int i = activeSpillCustomers.Count - 1; i >= 0; i--)
+            {
+                ActiveSpillCustomer sc = activeSpillCustomers[i];
+                if (sc.NpcRoot == null)
+                {
+                    activeSpillCustomers.RemoveAt(i);
+                    continue;
+                }
+
+                sc.PhaseTimer += dt;
+                if (sc.Phase == SpillCustomerPhase.WalkingToDrop)
+                {
+                    sc.Animation?.Show(NpcAnimationState.Walk);
+                    bool arrived = AdvanceAlongCorners(sc.NpcRoot.transform, sc.PathCorners, ref sc.PathCornerIndex, WalkSpeed, dt);
+                    if (arrived || sc.PhaseTimer >= 14f)
+                    {
+                        cleanlinessController?.SpawnSpillAtWorldPosition(sc.NpcRoot.transform.position);
+                        sc.Phase = SpillCustomerPhase.Leaving;
+                        sc.PhaseTimer = 0f;
+                        sc.PathCorners = ComputeExitPath(sc.NpcRoot.transform.position);
+                        sc.PathCornerIndex = 0;
+                    }
+                }
+                else
+                {
+                    sc.Animation?.Show(NpcAnimationState.Walk);
+                    bool exited = AdvanceAlongCorners(sc.NpcRoot.transform, sc.PathCorners, ref sc.PathCornerIndex, WalkSpeed, dt);
+                    if (exited || sc.PhaseTimer >= 14f)
+                    {
+                        Destroy(sc.NpcRoot);
+                        activeSpillCustomers.RemoveAt(i);
+                    }
+                }
+            }
+        }
+
+        // =========================================================================
+        // Day 3: Cigarette Order Event (Entrance -> Counter -> Request -> Exit)
         // =========================================================================
 
         private bool StartCigaretteOrder()
         {
-            if (hasCigaretteOrder) return false;
+            if (cigaretteCustomerObj != null) return false;
 
             requestedCigaretteIndex = Random.Range(0, CigaretteBrandNames.Length);
             playerHeldCigaretteIndex = -1;
-            hasCigaretteOrder = true;
+            hasCigaretteOrder = false;
+            cigarettePhase = CigaretteCustomerPhase.WalkingToCounter;
+            cigarettePhaseTimer = 0f;
             cigaretteRemainingSeconds = DailyEventRules.ComputeEffectiveTimeLimitSeconds(cigaretteOrderLimitSeconds, isAuditorActive);
 
-            Vector3 customerPos = SampleNavMeshOrFallback(new Vector3(-5.25f, 0f, -1.55f));
-            cigaretteCustomerObj = BuildDemoNpcVisual(
+            Vector3 spawnOutside = ResolveDoorOutsideSpawnPosition();
+            Vector3 counterFrontPos = SampleNavMeshOrFallback(new Vector3(-5.25f, 0f, -1.55f));
+            cigaretteCustomerObj = SpawnAnimatedEventCustomer(
                 "Demo_CigaretteCustomer",
-                customerPos,
-                CigaretteBrandColors[requestedCigaretteIndex],
-                new Color(0.95f, 0.85f, 0.65f, 1f));
-            cigaretteCustomerObj.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
-            AttachInteractCollider(cigaretteCustomerObj, DailyEventInteractKind.CigaretteCustomer, 0, new Vector3(0.95f, 1.85f, 0.95f), new Vector3(0f, 0.9f, 0f));
+                spawnOutside,
+                out cigaretteCustomerAnim,
+                overheadBadgeColor: CigaretteBrandColors[requestedCigaretteIndex]);
 
-            string brand = CigaretteBrandNames[requestedCigaretteIndex];
+            Transform badgeTr = cigaretteCustomerObj.transform.Find("OverheadMarker");
+            if (badgeTr != null)
+            {
+                cigaretteOverheadMarker = badgeTr.gameObject;
+                cigaretteOverheadMarker.SetActive(false);
+            }
+
+            cigarettePathCorners = ComputeEntrancePath(spawnOutside, counterFrontPos);
+            cigarettePathCornerIndex = 0;
+            cigaretteCustomerAnim?.Show(NpcAnimationState.Walk);
+
             uiController?.AudioPlayer?.PlaySfx(StoreSfxId.StoreDoorChime);
             NotifyFeedback(
                 CommandFeedbackKind.Info,
-                "CIGARETTE_ORDER",
-                $"[3일차 담배 이벤트] 손님이 '{brand}' 담배를 요청했습니다! 카운터 옆 [{brand}] 큐브 [E] 집기 → 손님 [E] 전달 ({Mathf.CeilToInt(cigaretteRemainingSeconds)}초)");
+                "CIGARETTE_ENTER",
+                "[3일차 담배 손님] 담배를 사려는 손님이 매장으로 들어와 계산대로 오고 있습니다...",
+                playSfx: false);
             return true;
         }
 
         private void TickCigaretteOrder(float dt)
         {
-            if (!hasCigaretteOrder) return;
+            if (cigaretteCustomerObj == null) return;
 
-            cigaretteRemainingSeconds -= dt;
-            if (cigaretteRemainingSeconds > 0f) return;
+            cigarettePhaseTimer += dt;
+            if (cigaretteOverheadMarker != null && cigaretteOverheadMarker.activeSelf)
+            {
+                cigaretteOverheadMarker.transform.Rotate(0f, 90f * dt, 0f);
+            }
 
-            string brand = requestedCigaretteIndex >= 0 && requestedCigaretteIndex < CigaretteBrandNames.Length
-                ? CigaretteBrandNames[requestedCigaretteIndex]
-                : "담배";
-            int penalty = ApplyEventPenalty(cigaretteFailPenaltyWon);
-            ClearCigaretteOrder();
+            switch (cigarettePhase)
+            {
+                case CigaretteCustomerPhase.WalkingToCounter:
+                {
+                    cigaretteCustomerAnim?.Show(NpcAnimationState.Walk);
+                    bool arrived = AdvanceAlongCorners(cigaretteCustomerObj.transform, cigarettePathCorners, ref cigarettePathCornerIndex, 2.35f, dt);
+                    if (arrived || cigarettePhaseTimer >= 16f)
+                    {
+                        cigarettePhase = CigaretteCustomerPhase.WaitingAtCounter;
+                        cigarettePhaseTimer = 0f;
+                        hasCigaretteOrder = true;
+                        cigaretteRemainingSeconds = DailyEventRules.ComputeEffectiveTimeLimitSeconds(cigaretteOrderLimitSeconds, isAuditorActive);
 
-            uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionComplain);
-            NotifyFeedback(
-                CommandFeedbackKind.SystemOrMoveError,
-                "CIGARETTE_TIMEOUT",
-                $"[담배 판매 실패] '{brand}' 응대 시간 초과! 손님이 그냥 나갔습니다. (매출 -{penalty:N0}원)");
+                        Vector3 counterLookPos = new Vector3(-5.25f, 1.35f, -2.40f);
+                        RotateYawToward(cigaretteCustomerObj.transform, counterLookPos, 999f);
+                        if (cigaretteCustomerAnim != null)
+                        {
+                            NpcAnimationState waitState = cigaretteCustomerAnim.CanShow(NpcAnimationState.RequestCheckout)
+                                ? NpcAnimationState.RequestCheckout
+                                : NpcAnimationState.Wait;
+                            cigaretteCustomerAnim.Show(waitState, counterLookPos);
+                        }
+
+                        if (cigaretteOverheadMarker != null) cigaretteOverheadMarker.SetActive(true);
+                        AttachInteractCollider(cigaretteCustomerObj, DailyEventInteractKind.CigaretteCustomer, 0, new Vector3(0.95f, 1.85f, 0.95f), new Vector3(0f, 0.9f, 0f));
+
+                        string brand = CigaretteBrandNames[requestedCigaretteIndex];
+                        NotifyFeedback(
+                            CommandFeedbackKind.Info,
+                            "CIGARETTE_ORDER",
+                            $"[3일차 담배 이벤트] 손님이 '{brand}' 담배를 요청했습니다! 카운터 옆 [{brand}] 큐브 [E] 집기 → 손님 [E] 전달 ({Mathf.CeilToInt(cigaretteRemainingSeconds)}초)");
+                    }
+                    break;
+                }
+
+                case CigaretteCustomerPhase.WaitingAtCounter:
+                {
+                    cigaretteRemainingSeconds -= dt;
+                    Vector3 counterLookPos = new Vector3(-5.25f, 1.35f, -2.40f);
+                    RotateYawToward(cigaretteCustomerObj.transform, counterLookPos, 360f * dt);
+
+                    if (cigaretteRemainingSeconds > 0f) return;
+
+                    string brand = requestedCigaretteIndex >= 0 && requestedCigaretteIndex < CigaretteBrandNames.Length
+                        ? CigaretteBrandNames[requestedCigaretteIndex]
+                        : "담배";
+                    int penalty = ApplyEventPenalty(cigaretteFailPenaltyWon);
+                    hasCigaretteOrder = false;
+                    playerHeldCigaretteIndex = -1;
+                    DisableEventInteractCollider(cigaretteCustomerObj);
+                    if (cigaretteOverheadMarker != null) cigaretteOverheadMarker.SetActive(false);
+
+                    cigarettePhase = CigaretteCustomerPhase.AngryBeforeLeave;
+                    cigarettePhaseTimer = 0f;
+                    cigaretteCustomerAnim?.Show(NpcAnimationState.Anger, counterLookPos);
+
+                    uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionComplain);
+                    NotifyFeedback(
+                        CommandFeedbackKind.SystemOrMoveError,
+                        "CIGARETTE_TIMEOUT",
+                        $"[담배 판매 실패] '{brand}' 응대 시간 초과! 손님이 화를 내며 나갑니다. (매출 -{penalty:N0}원)");
+                    break;
+                }
+
+                case CigaretteCustomerPhase.AngryBeforeLeave:
+                {
+                    if (cigarettePhaseTimer >= 1.15f)
+                    {
+                        BeginCigaretteCustomerExit();
+                    }
+                    break;
+                }
+
+                case CigaretteCustomerPhase.Leaving:
+                {
+                    cigaretteCustomerAnim?.Show(NpcAnimationState.Walk);
+                    bool exited = AdvanceAlongCorners(cigaretteCustomerObj.transform, cigarettePathCorners, ref cigarettePathCornerIndex, 2.35f, dt);
+                    if (exited || cigarettePhaseTimer >= 16f)
+                    {
+                        ClearCigaretteOrder();
+                    }
+                    break;
+                }
+            }
+        }
+
+        private void BeginCigaretteCustomerExit()
+        {
+            if (cigaretteCustomerObj == null)
+            {
+                ClearCigaretteOrder();
+                return;
+            }
+
+            hasCigaretteOrder = false;
+            playerHeldCigaretteIndex = -1;
+            DisableEventInteractCollider(cigaretteCustomerObj);
+            if (cigaretteOverheadMarker != null) cigaretteOverheadMarker.SetActive(false);
+
+            cigarettePhase = CigaretteCustomerPhase.Leaving;
+            cigarettePhaseTimer = 0f;
+            cigarettePathCorners = ComputeExitPath(cigaretteCustomerObj.transform.position);
+            cigarettePathCornerIndex = 0;
+            cigaretteCustomerAnim?.Show(NpcAnimationState.Walk);
         }
 
         private void ClearCigaretteOrder()
@@ -587,6 +935,12 @@ namespace OpenSourceTeam6.UI.Unity
             requestedCigaretteIndex = -1;
             playerHeldCigaretteIndex = -1;
             cigaretteRemainingSeconds = 0f;
+            cigarettePhase = CigaretteCustomerPhase.None;
+            cigarettePhaseTimer = 0f;
+            cigarettePathCorners = null;
+            cigarettePathCornerIndex = 0;
+            cigaretteCustomerAnim = null;
+            cigaretteOverheadMarker = null;
             if (cigaretteCustomerObj != null)
             {
                 Destroy(cigaretteCustomerObj);
@@ -606,7 +960,7 @@ namespace OpenSourceTeam6.UI.Unity
             string brand = requestedCigaretteIndex >= 0 && requestedCigaretteIndex < CigaretteBrandNames.Length
                 ? CigaretteBrandNames[requestedCigaretteIndex]
                 : "담배";
-            ClearCigaretteOrder();
+            BeginCigaretteCustomerExit();
 
             inventoryManager?.RecordBonusSaleWon("item_cig_demo", brand, cigaretteRewardWon);
             uiController?.AudioPlayer?.PlaySfx(StoreSfxId.CheckoutCoin);
@@ -645,10 +999,10 @@ namespace OpenSourceTeam6.UI.Unity
             if (!foundSeat) return false;
 
             int id = nextEntityId++;
-            Vector3 spawnPos = SampleNavMeshOrFallback(ResolveDoorInsidePosition());
+            Vector3 spawnPos = ResolveDoorOutsideSpawnPosition();
             GameObject npcRoot = SpawnAnimatedEventCustomer($"Demo_DiningCustomer_{id}", spawnPos, out NpcCharacterAnimation anim);
 
-            Vector3[] pathCorners = ComputeNavPathCorners(spawnPos, chosen.ApproachPos);
+            Vector3[] pathCorners = ComputeEntrancePath(spawnPos, chosen.ApproachPos);
             float eatSeconds = Mathf.Max(2.5f, diningEatDurationSeconds);
 
             activeDiningCustomers.Add(new ActiveDiningCustomer
@@ -667,11 +1021,12 @@ namespace OpenSourceTeam6.UI.Unity
             });
 
             anim?.Show(NpcAnimationState.Walk);
+            uiController?.AudioPlayer?.PlaySfx(StoreSfxId.StoreDoorChime);
 
             NotifyFeedback(
                 CommandFeedbackKind.Info,
                 "DINING_CUSTOMER",
-                $"[4일차 취식 손님] 손님이 취식 테이블 {chosen.Index + 1}번 자리로 이동해 식사를 시작합니다.");
+                $"[4일차 취식 손님] 손님이 매장으로 들어와 취식 테이블 {chosen.Index + 1}번 자리로 이동합니다.");
             return true;
         }
 
@@ -778,8 +1133,7 @@ namespace OpenSourceTeam6.UI.Unity
 
                             Vector3 exitStart = new Vector3(diner.Seat.ApproachPos.x, 0f, diner.Seat.ApproachPos.z);
                             diner.NpcRoot.transform.position = exitStart;
-                            Vector3 exitPos = SampleNavMeshOrFallback(ResolveDoorInsidePosition());
-                            diner.PathCorners = ComputeNavPathCorners(exitStart, exitPos);
+                            diner.PathCorners = ComputeExitPath(exitStart);
                             diner.PathCornerIndex = 0;
                             diner.Phase = DiningCustomerPhase.Leaving;
                             diner.PhaseTimer = 0f;
@@ -911,12 +1265,12 @@ namespace OpenSourceTeam6.UI.Unity
         }
 
         // =========================================================================
-        // Day 4-B: Troublemaker #1 (Messy Shelf Event)
+        // Day 4-B: Troublemaker #1 (Entrance -> Messy Shelf -> Flee Out Door)
         // =========================================================================
 
         private bool SpawnMessyShelfEvent()
         {
-            if (activeMessyShelves.Count >= 3) return false;
+            if (activeMessyShelves.Count + activeTroublemakers.Count >= 3) return false;
 
             (string objName, string label, Vector3 fallback)[] shelfCandidates =
             {
@@ -927,7 +1281,44 @@ namespace OpenSourceTeam6.UI.Unity
 
             var picked = shelfCandidates[Random.Range(0, shelfCandidates.Length)];
             Vector3 shelfPos = ResolveShelfAislePosition(picked.objName, picked.fallback);
+            Vector3 shelfLookPos = ResolveShelfCenterPosition(picked.objName, shelfPos + Vector3.forward);
 
+            int id = nextEntityId++;
+            Vector3 spawnOutside = ResolveDoorOutsideSpawnPosition();
+            GameObject npcRoot = SpawnAnimatedEventCustomer(
+                $"Demo_Troublemaker_{id}",
+                spawnOutside,
+                out NpcCharacterAnimation anim,
+                TroublemakerPreferredPrefabs,
+                overheadBadgeColor: new Color(0.76f, 0.24f, 0.88f, 1f));
+
+            activeTroublemakers.Add(new ActiveTroublemaker
+            {
+                Id = id,
+                Phase = TroublemakerPhase.WalkingToShelf,
+                PhaseTimer = 0f,
+                ShelfLabel = picked.label,
+                ShelfPos = shelfPos,
+                ShelfLookTarget = shelfLookPos,
+                MessSpawned = false,
+                NpcRoot = npcRoot,
+                Animation = anim,
+                PathCorners = ComputeEntrancePath(spawnOutside, shelfPos),
+                PathCornerIndex = 0
+            });
+
+            anim?.Show(NpcAnimationState.Walk);
+            uiController?.AudioPlayer?.PlaySfx(StoreSfxId.StoreDoorChime);
+            NotifyFeedback(
+                CommandFeedbackKind.Info,
+                "TROUBLEMAKER_ENTER",
+                $"[4일차 진상 손님] 수상한 진상 손님이 매장으로 들어와 {picked.label} 쪽으로 가고 있습니다!",
+                playSfx: false);
+            return true;
+        }
+
+        private void SpawnMessyShelfBoxesAt(Vector3 shelfPos, string shelfLabel)
+        {
             int id = nextEntityId++;
             GameObject root = new GameObject($"Demo_MessyShelf_{id}");
             root.transform.SetParent(propsRoot, false);
@@ -960,20 +1351,11 @@ namespace OpenSourceTeam6.UI.Unity
 
             AttachInteractCollider(root, DailyEventInteractKind.MessyShelf, id, new Vector3(1.45f, 0.65f, 1.45f), new Vector3(0f, 0.25f, 0f));
 
-            // Show troublemaker briefly near the mess before running off
-            if (troublemakerNpcObj != null) Destroy(troublemakerNpcObj);
-            troublemakerNpcObj = BuildDemoNpcVisual(
-                "Demo_Troublemaker_NPC",
-                SampleNavMeshOrFallback(shelfPos + new Vector3(0.6f, 0f, 0.4f)),
-                new Color(0.58f, 0.16f, 0.72f, 1f),
-                new Color(0.95f, 0.65f, 0.20f, 1f));
-            troublemakerDespawnTimer = 4.5f;
-
             float grace = DailyEventRules.ComputeEffectiveTimeLimitSeconds(messyShelfGraceSeconds, isAuditorActive);
             activeMessyShelves.Add(new ActiveMessyShelf
             {
                 Id = id,
-                ShelfLabel = picked.label,
+                ShelfLabel = shelfLabel,
                 Position = shelfPos,
                 Root = root,
                 AgeSeconds = 0f,
@@ -984,21 +1366,68 @@ namespace OpenSourceTeam6.UI.Unity
             NotifyFeedback(
                 CommandFeedbackKind.SystemOrMoveError,
                 "MESSY_SHELF",
-                $"[4일차 진상 손님] 진상 손님이 {picked.label} 물건을 바닥에 어질러 놓았습니다! 가서 [E] 정리하거나 알바에게 '청소해' 지시 ({Mathf.CeilToInt(grace)}초)");
-            return true;
+                $"[4일차 진상 손님] 진상 손님이 {shelfLabel} 물건을 바닥에 어질러 놓았습니다! 가서 [E] 정리하거나 알바에게 '매대 정리해' 지시 ({Mathf.CeilToInt(grace)}초)");
         }
 
         private void TickMessyShelves(float dt)
         {
-            if (troublemakerNpcObj != null)
+            for (int i = activeTroublemakers.Count - 1; i >= 0; i--)
             {
-                troublemakerDespawnTimer -= dt;
-                Vector3 doorPos = ResolveDoorInsidePosition() + new Vector3(0f, 0f, 1.6f);
-                troublemakerNpcObj.transform.position = Vector3.MoveTowards(troublemakerNpcObj.transform.position, doorPos, 2.2f * dt);
-                if (troublemakerDespawnTimer <= 0f)
+                ActiveTroublemaker tm = activeTroublemakers[i];
+                if (tm.NpcRoot == null)
                 {
-                    Destroy(troublemakerNpcObj);
-                    troublemakerNpcObj = null;
+                    activeTroublemakers.RemoveAt(i);
+                    continue;
+                }
+
+                tm.PhaseTimer += dt;
+                switch (tm.Phase)
+                {
+                    case TroublemakerPhase.WalkingToShelf:
+                    {
+                        tm.Animation?.Show(NpcAnimationState.Walk);
+                        bool arrived = AdvanceAlongCorners(tm.NpcRoot.transform, tm.PathCorners, ref tm.PathCornerIndex, 2.65f, dt);
+                        if (arrived || tm.PhaseTimer >= 16f)
+                        {
+                            tm.Phase = TroublemakerPhase.MessingShelf;
+                            tm.PhaseTimer = 0f;
+                            RotateYawToward(tm.NpcRoot.transform, tm.ShelfLookTarget, 999f);
+                            tm.Animation?.Show(NpcAnimationState.Anger, tm.ShelfLookTarget);
+                        }
+                        break;
+                    }
+
+                    case TroublemakerPhase.MessingShelf:
+                    {
+                        RotateYawToward(tm.NpcRoot.transform, tm.ShelfLookTarget, 360f * dt);
+                        if (!tm.MessSpawned && tm.PhaseTimer >= 0.45f)
+                        {
+                            tm.MessSpawned = true;
+                            SpawnMessyShelfBoxesAt(tm.ShelfPos, tm.ShelfLabel);
+                        }
+
+                        if (tm.PhaseTimer >= 1.35f)
+                        {
+                            tm.Phase = TroublemakerPhase.Fleeing;
+                            tm.PhaseTimer = 0f;
+                            tm.PathCorners = ComputeExitPath(tm.NpcRoot.transform.position);
+                            tm.PathCornerIndex = 0;
+                            tm.Animation?.Show(NpcAnimationState.Run);
+                        }
+                        break;
+                    }
+
+                    case TroublemakerPhase.Fleeing:
+                    {
+                        tm.Animation?.Show(NpcAnimationState.Run);
+                        bool exited = AdvanceAlongCorners(tm.NpcRoot.transform, tm.PathCorners, ref tm.PathCornerIndex, 3.35f, dt);
+                        if (exited || tm.PhaseTimer >= 14f)
+                        {
+                            Destroy(tm.NpcRoot);
+                            activeTroublemakers.RemoveAt(i);
+                        }
+                        break;
+                    }
                 }
             }
 
@@ -1195,65 +1624,137 @@ namespace OpenSourceTeam6.UI.Unity
         }
 
         // =========================================================================
-        // Day 6-A: Shoplifter Event
+        // Day 6-A: Shoplifter Event (Entrance -> Steal At Shelf -> Flee Out Door)
         // =========================================================================
 
         private bool SpawnShoplifterEvent()
         {
-            if (hasShoplifter) return false;
+            if (shoplifterObj != null || hasShoplifter) return false;
 
-            hasShoplifter = true;
-            shoplifterRemainingSeconds = DailyEventRules.ComputeEffectiveTimeLimitSeconds(shoplifterLimitSeconds, isAuditorActive);
+            (string objName, Vector3 fallback)[] shelfTargets =
+            {
+                ("Snack_Shelf", new Vector3(-3.25f, 0f, 2.35f)),
+                ("Ramen_Shelf", new Vector3(-0.75f, 0f, 2.35f)),
+                ("DailyGoods_Shelf", new Vector3(1.75f, 0f, 2.35f))
+            };
+            var picked = shelfTargets[Random.Range(0, shelfTargets.Length)];
+            shoplifterShelfPos = ResolveShelfAislePosition(picked.objName, picked.fallback);
+            shoplifterShelfLookPos = ResolveShelfCenterPosition(picked.objName, shoplifterShelfPos + Vector3.forward);
 
-            Vector3 startPos = SampleNavMeshOrFallback(new Vector3(-1.2f, 0f, 1.9f));
-            shoplifterEscapeTarget = ResolveDoorInsidePosition() + new Vector3(0f, 0f, 0.8f);
-            shoplifterObj = BuildDemoNpcVisual(
+            Vector3 spawnOutside = ResolveDoorOutsideSpawnPosition();
+            shoplifterObj = SpawnAnimatedEventCustomer(
                 "Demo_Shoplifter_NPC",
-                startPos,
-                new Color(0.14f, 0.14f, 0.16f, 1f),
-                new Color(0.95f, 0.14f, 0.16f, 1f),
-                addWarningBeacon: true);
-            AttachInteractCollider(shoplifterObj, DailyEventInteractKind.Shoplifter, 0, new Vector3(1.1f, 1.9f, 1.1f), new Vector3(0f, 0.9f, 0f));
+                spawnOutside,
+                out shoplifterAnim,
+                ShoplifterPreferredPrefabs,
+                overheadBadgeColor: new Color(0.95f, 0.14f, 0.16f, 1f));
 
-            uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionRefuseOrCrisis);
+            Transform badgeTr = shoplifterObj.transform.Find("OverheadMarker");
+            if (badgeTr != null)
+            {
+                shoplifterOverheadMarker = badgeTr.gameObject;
+                shoplifterOverheadMarker.SetActive(false);
+            }
+
+            hasShoplifter = false;
+            shoplifterPhase = ShoplifterPhase.EnteringToShelf;
+            shoplifterPhaseTimer = 0f;
+            shoplifterRemainingSeconds = DailyEventRules.ComputeEffectiveTimeLimitSeconds(shoplifterLimitSeconds, isAuditorActive);
+            shoplifterPathCorners = ComputeEntrancePath(spawnOutside, shoplifterShelfPos);
+            shoplifterPathCornerIndex = 0;
+            shoplifterAnim?.Show(NpcAnimationState.Walk);
+
+            uiController?.AudioPlayer?.PlaySfx(StoreSfxId.StoreDoorChime);
             NotifyFeedback(
-                CommandFeedbackKind.SystemOrMoveError,
-                "SHOPLIFTER_ALERT",
-                $"[6일차 도둑 경보!] 도둑이 물건을 훔쳐 달아나고 있습니다! {Mathf.CeilToInt(shoplifterRemainingSeconds)}초 안에 도둑 [E] 검거 또는 알바에게 '도둑 잡아' 지시!");
+                CommandFeedbackKind.Info,
+                "SHOPLIFTER_ENTER",
+                "[6일차 도둑 이벤트] 수상한 손님이 매장으로 들어와 매대 쪽을 살피고 있습니다...",
+                playSfx: false);
             return true;
         }
 
         private void TickShoplifter(float dt)
         {
-            if (!hasShoplifter) return;
-
-            shoplifterRemainingSeconds -= dt;
-            if (shoplifterObj != null)
+            if (shoplifterObj == null)
             {
-                float speed = Vector3.Distance(shoplifterObj.transform.position, shoplifterEscapeTarget) /
-                              Mathf.Max(1.0f, shoplifterRemainingSeconds + 0.5f);
-                shoplifterObj.transform.position = Vector3.MoveTowards(
-                    shoplifterObj.transform.position,
-                    shoplifterEscapeTarget,
-                    Mathf.Clamp(speed, 0.35f, 1.3f) * dt);
-
-                Vector3 dir = shoplifterEscapeTarget - shoplifterObj.transform.position;
-                dir.y = 0f;
-                if (dir.sqrMagnitude > 0.01f)
-                {
-                    shoplifterObj.transform.rotation = Quaternion.LookRotation(dir.normalized, Vector3.up);
-                }
+                hasShoplifter = false;
+                shoplifterPhase = ShoplifterPhase.None;
+                return;
             }
 
-            if (shoplifterRemainingSeconds > 0f) return;
+            shoplifterPhaseTimer += dt;
+            if (shoplifterOverheadMarker != null && shoplifterOverheadMarker.activeSelf)
+            {
+                shoplifterOverheadMarker.transform.Rotate(0f, 140f * dt, 0f);
+            }
 
-            int penalty = ApplyEventPenalty(shoplifterEscapePenaltyWon);
-            ClearShoplifter();
-            uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionRefuseOrCrisis);
-            NotifyFeedback(
-                CommandFeedbackKind.SystemOrMoveError,
-                "SHOPLIFTER_ESCAPED",
-                $"[도둑 도주!] 도둑을 놓쳤습니다! 도난 피해로 매출 -{penalty:N0}원 손실!");
+            switch (shoplifterPhase)
+            {
+                case ShoplifterPhase.EnteringToShelf:
+                {
+                    shoplifterAnim?.Show(NpcAnimationState.Walk);
+                    bool arrived = AdvanceAlongCorners(shoplifterObj.transform, shoplifterPathCorners, ref shoplifterPathCornerIndex, 2.55f, dt);
+                    if (arrived || shoplifterPhaseTimer >= 16f)
+                    {
+                        shoplifterPhase = ShoplifterPhase.Stealing;
+                        shoplifterPhaseTimer = 0f;
+                        hasShoplifter = true;
+                        shoplifterRemainingSeconds = DailyEventRules.ComputeEffectiveTimeLimitSeconds(shoplifterLimitSeconds, isAuditorActive);
+
+                        RotateYawToward(shoplifterObj.transform, shoplifterShelfLookPos, 999f);
+                        shoplifterAnim?.Show(NpcAnimationState.Pickup, shoplifterShelfLookPos);
+                        if (shoplifterOverheadMarker != null) shoplifterOverheadMarker.SetActive(true);
+                        AttachInteractCollider(shoplifterObj, DailyEventInteractKind.Shoplifter, 0, new Vector3(1.1f, 1.9f, 1.1f), new Vector3(0f, 0.9f, 0f));
+
+                        uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionRefuseOrCrisis);
+                        NotifyFeedback(
+                            CommandFeedbackKind.SystemOrMoveError,
+                            "SHOPLIFTER_ALERT",
+                            $"[6일차 도둑 경보!] 도둑이 물건을 훔쳐 달아나려 합니다! {Mathf.CeilToInt(shoplifterRemainingSeconds)}초 안에 도둑 [E] 검거 또는 알바에게 '도둑 잡아' 지시!");
+                    }
+                    break;
+                }
+
+                case ShoplifterPhase.Stealing:
+                {
+                    shoplifterRemainingSeconds -= dt;
+                    RotateYawToward(shoplifterObj.transform, shoplifterShelfLookPos, 360f * dt);
+                    shoplifterAnim?.Show(NpcAnimationState.Pickup, shoplifterShelfLookPos);
+
+                    if (shoplifterPhaseTimer >= 0.95f)
+                    {
+                        shoplifterPhase = ShoplifterPhase.Fleeing;
+                        shoplifterPhaseTimer = 0f;
+                        shoplifterPathCorners = ComputeExitPath(shoplifterObj.transform.position);
+                        shoplifterPathCornerIndex = 0;
+                        shoplifterAnim?.Show(NpcAnimationState.Run);
+                    }
+                    break;
+                }
+
+                case ShoplifterPhase.Fleeing:
+                {
+                    shoplifterRemainingSeconds -= dt;
+                    shoplifterAnim?.Show(NpcAnimationState.Run);
+
+                    float remainDist = ComputePathLength(shoplifterPathCorners, shoplifterPathCornerIndex, shoplifterObj.transform.position);
+                    float desiredSpeed = remainDist / Mathf.Max(0.85f, shoplifterRemainingSeconds);
+                    float fleeSpeed = Mathf.Clamp(desiredSpeed, 0.95f, 2.45f);
+                    bool escapedDoor = AdvanceAlongCorners(shoplifterObj.transform, shoplifterPathCorners, ref shoplifterPathCornerIndex, fleeSpeed, dt);
+
+                    if (escapedDoor || shoplifterRemainingSeconds <= 0f)
+                    {
+                        int penalty = ApplyEventPenalty(shoplifterEscapePenaltyWon);
+                        ClearShoplifter();
+                        uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionRefuseOrCrisis);
+                        NotifyFeedback(
+                            CommandFeedbackKind.SystemOrMoveError,
+                            "SHOPLIFTER_ESCAPED",
+                            $"[도둑 도주!] 도둑이 문 밖으로 달아났습니다! 도난 피해로 매출 -{penalty:N0}원 손실!");
+                    }
+                    break;
+                }
+            }
         }
 
         public bool TryCatchShoplifter(bool byEmployee)
@@ -1284,7 +1785,13 @@ namespace OpenSourceTeam6.UI.Unity
         private void ClearShoplifter()
         {
             hasShoplifter = false;
+            shoplifterPhase = ShoplifterPhase.None;
+            shoplifterPhaseTimer = 0f;
             shoplifterRemainingSeconds = 0f;
+            shoplifterPathCorners = null;
+            shoplifterPathCornerIndex = 0;
+            shoplifterAnim = null;
+            shoplifterOverheadMarker = null;
             if (shoplifterObj != null)
             {
                 Destroy(shoplifterObj);
@@ -1293,29 +1800,53 @@ namespace OpenSourceTeam6.UI.Unity
         }
 
         // =========================================================================
-        // Day 6-B: Arsonist Event (Phone Police Call -> Game Over Ending on Fail)
+        // Day 6-B: Arsonist Event (Entrance -> Threaten With Fire -> Police Escort / Bad Ending)
         // =========================================================================
 
         private bool SpawnArsonistEvent()
         {
             if (hasArsonist) return false;
+            if (arsonistObj != null)
+            {
+                if (arsonistPhase == ArsonistPhase.EscortedOut)
+                {
+                    ClearArsonist();
+                }
+                else
+                {
+                    return false;
+                }
+            }
 
-            hasArsonist = true;
-            arsonistRemainingSeconds = DailyEventRules.ComputeEffectiveTimeLimitSeconds(arsonistLimitSeconds, isAuditorActive);
+            Vector3 spawnOutside = ResolveDoorOutsideSpawnPosition();
+            Vector3 threatPos = SampleNavMeshOrFallback(ResolveDoorInsidePosition() + new Vector3(-0.8f, 0f, -1.1f));
 
-            Vector3 spawnPos = SampleNavMeshOrFallback(ResolveDoorInsidePosition() + new Vector3(-0.6f, 0f, -0.5f));
-            arsonistObj = BuildDemoNpcVisual(
+            arsonistObj = SpawnAnimatedEventCustomer(
                 "Demo_Arsonist_NPC",
-                spawnPos,
-                new Color(0.88f, 0.28f, 0.06f, 1f),
-                new Color(1.00f, 0.72f, 0.12f, 1f),
-                addWarningBeacon: true);
+                spawnOutside,
+                out arsonistAnim,
+                ArsonistPreferredPrefabs,
+                overheadBadgeColor: new Color(1.00f, 0.42f, 0.08f, 1f));
 
-            uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionRefuseOrCrisis);
+            Transform badgeTr = arsonistObj.transform.Find("OverheadMarker");
+            if (badgeTr != null)
+            {
+                badgeTr.gameObject.SetActive(false);
+            }
+
+            hasArsonist = false;
+            arsonistPhase = ArsonistPhase.EnteringStore;
+            arsonistPhaseTimer = 0f;
+            arsonistRemainingSeconds = DailyEventRules.ComputeEffectiveTimeLimitSeconds(arsonistLimitSeconds, isAuditorActive);
+            arsonistPathCorners = ComputeEntrancePath(spawnOutside, threatPos);
+            arsonistPathCornerIndex = 0;
+            arsonistAnim?.Show(NpcAnimationState.Run);
+
+            uiController?.AudioPlayer?.PlaySfx(StoreSfxId.StoreDoorChime);
             NotifyFeedback(
                 CommandFeedbackKind.SystemOrMoveError,
-                "ARSONIST_ALERT",
-                $"[6일차 긴급! 방화범 침입] {Mathf.CeilToInt(arsonistRemainingSeconds)}초 안에 카운터 빨간 전화기 [E] 또는 알바에게 '신고해/경찰 불러' 지시! 실패 시 방화범 엔딩!");
+                "ARSONIST_ENTER",
+                "[6일차 긴급!] 수상한 인물이 매장 안으로 뛰어들어오고 있습니다!");
             return true;
         }
 
@@ -1327,18 +1858,96 @@ namespace OpenSourceTeam6.UI.Unity
                 emergencyPhoneBeaconRenderer.enabled = pulse;
             }
 
-            if (!hasArsonist) return;
-
-            arsonistRemainingSeconds -= dt;
-            if (arsonistObj != null)
+            if (arsonistObj == null)
             {
-                arsonistObj.transform.Rotate(0f, 95f * dt, 0f);
+                hasArsonist = false;
+                arsonistPhase = ArsonistPhase.None;
+                return;
             }
 
-            if (arsonistRemainingSeconds > 0f) return;
+            arsonistPhaseTimer += dt;
+            Transform badgeTr = arsonistObj.transform.Find("OverheadMarker");
+            if (badgeTr != null && badgeTr.gameObject.activeSelf)
+            {
+                badgeTr.Rotate(0f, 150f * dt, 0f);
+            }
 
-            ClearArsonist();
-            uiController?.TriggerSpecialEnding(StoreEndingType.BadEnding3_Arsonist);
+            switch (arsonistPhase)
+            {
+                case ArsonistPhase.EnteringStore:
+                {
+                    arsonistAnim?.Show(NpcAnimationState.Run);
+                    bool arrived = AdvanceAlongCorners(arsonistObj.transform, arsonistPathCorners, ref arsonistPathCornerIndex, 2.75f, dt);
+                    if (arrived || arsonistPhaseTimer >= 12f)
+                    {
+                        arsonistPhase = ArsonistPhase.Threatening;
+                        arsonistPhaseTimer = 0f;
+                        hasArsonist = true;
+                        arsonistRemainingSeconds = DailyEventRules.ComputeEffectiveTimeLimitSeconds(arsonistLimitSeconds, isAuditorActive);
+
+                        Vector3 counterLookPos = new Vector3(-5.2f, 1.35f, -2.0f);
+                        RotateYawToward(arsonistObj.transform, counterLookPos, 999f);
+                        arsonistAnim?.Show(NpcAnimationState.Anger, counterLookPos);
+                        if (badgeTr != null) badgeTr.gameObject.SetActive(true);
+                        arsonistFlameRoot = BuildArsonistFlamesVisual(arsonistObj.transform);
+
+                        uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionRefuseOrCrisis);
+                        NotifyFeedback(
+                            CommandFeedbackKind.SystemOrMoveError,
+                            "ARSONIST_ALERT",
+                            $"[6일차 긴급! 방화범 침입] {Mathf.CeilToInt(arsonistRemainingSeconds)}초 안에 카운터 빨간 전화기 [E] 또는 알바에게 '신고해/경찰 불러' 지시! 실패 시 방화범 엔딩!");
+                    }
+                    break;
+                }
+
+                case ArsonistPhase.Threatening:
+                {
+                    arsonistRemainingSeconds -= dt;
+                    Vector3 counterLookPos = new Vector3(-5.2f, 1.35f, -2.0f);
+                    RotateYawToward(arsonistObj.transform, counterLookPos, 240f * dt);
+                    arsonistAnim?.Show(NpcAnimationState.Anger, counterLookPos);
+
+                    if (arsonistFlameRoot != null)
+                    {
+                        float pulse = 0.85f + Mathf.Sin(Time.unscaledTime * 16f) * 0.22f;
+                        arsonistFlameRoot.transform.localScale = new Vector3(1f, pulse, 1f);
+                        arsonistFlameRoot.transform.Rotate(0f, 120f * dt, 0f);
+                    }
+
+                    if (arsonistRemainingSeconds > 0f) return;
+
+                    ClearArsonist();
+                    uiController?.TriggerSpecialEnding(StoreEndingType.BadEnding3_Arsonist);
+                    break;
+                }
+
+                case ArsonistPhase.EscortedOut:
+                {
+                    arsonistAnim?.Show(NpcAnimationState.Run);
+                    bool exited = AdvanceAlongCorners(arsonistObj.transform, arsonistPathCorners, ref arsonistPathCornerIndex, 3.4f, dt);
+                    if (exited || arsonistPhaseTimer >= 12f)
+                    {
+                        ClearArsonist();
+                    }
+                    break;
+                }
+            }
+        }
+
+        private GameObject BuildArsonistFlamesVisual(Transform parent)
+        {
+            GameObject flames = new GameObject("Arsonist_FlameProps");
+            flames.transform.SetParent(parent, false);
+            flames.transform.localPosition = new Vector3(0f, 0.10f, 0.42f);
+
+            Material outerMat = CreateLitMaterial(new Color(0.96f, 0.26f, 0.05f, 1f));
+            Material innerMat = CreateLitMaterial(new Color(1.00f, 0.78f, 0.14f, 1f));
+
+            CreateVisualPartWithRotation("FlameCenter", flames.transform, new Vector3(0f, 0.14f, 0f), Quaternion.Euler(14f, 25f, 10f), new Vector3(0.24f, 0.34f, 0.24f), outerMat);
+            CreateVisualPartWithRotation("FlameCore", flames.transform, new Vector3(0f, 0.19f, 0f), Quaternion.Euler(-12f, 45f, 12f), new Vector3(0.14f, 0.28f, 0.14f), innerMat);
+            CreateVisualPartWithRotation("FlameSideL", flames.transform, new Vector3(-0.20f, 0.09f, 0.06f), Quaternion.Euler(10f, -20f, 22f), new Vector3(0.14f, 0.20f, 0.14f), outerMat);
+            CreateVisualPartWithRotation("FlameSideR", flames.transform, new Vector3(0.20f, 0.09f, -0.05f), Quaternion.Euler(-8f, 35f, -18f), new Vector3(0.13f, 0.19f, 0.13f), innerMat);
+            return flames;
         }
 
         public bool TryCallPoliceForArsonistByEmployee()
@@ -1375,21 +1984,58 @@ namespace OpenSourceTeam6.UI.Unity
                 return false;
             }
 
-            ClearArsonist();
+            hasArsonist = false;
+            arsonistRemainingSeconds = 0f;
+            if (arsonistFlameRoot != null)
+            {
+                Destroy(arsonistFlameRoot);
+                arsonistFlameRoot = null;
+            }
+            if (emergencyPhoneBeaconRenderer != null)
+            {
+                emergencyPhoneBeaconRenderer.enabled = false;
+            }
+
+            if (arsonistObj != null)
+            {
+                Transform badgeTr = arsonistObj.transform.Find("OverheadMarker");
+                if (badgeTr != null) badgeTr.gameObject.SetActive(false);
+
+                arsonistPhase = ArsonistPhase.EscortedOut;
+                arsonistPhaseTimer = 0f;
+                arsonistPathCorners = ComputeExitPath(arsonistObj.transform.position);
+                arsonistPathCornerIndex = 0;
+                arsonistAnim?.Show(NpcAnimationState.Run);
+            }
+            else
+            {
+                ClearArsonist();
+            }
+
             uiController?.AudioPlayer?.PlaySfx(StoreSfxId.WorkTaskComplete);
             NotifyFeedback(
                 CommandFeedbackKind.Accepted,
                 "POLICE_CALLED",
                 byEmployee
-                    ? "[알바 112 신고 완료!] 알바가 긴급 전화로 신고해 경찰이 방화범을 즉시 연행했습니다!"
-                    : "[경찰 출동 완료!] 112 신고 성공! 경찰이 방화범을 즉시 연행했습니다!");
+                    ? "[알바 112 신고 완료!] 알바가 긴급 전화로 신고해 방화범이 경찰에 쫓겨 매장 밖으로 도주합니다!"
+                    : "[경찰 출동 완료!] 112 신고 성공! 방화범이 경찰 사이렌 소리에 놀라 매장 밖으로 연행·퇴장합니다!");
             return true;
         }
 
         private void ClearArsonist()
         {
             hasArsonist = false;
+            arsonistPhase = ArsonistPhase.None;
+            arsonistPhaseTimer = 0f;
             arsonistRemainingSeconds = 0f;
+            arsonistPathCorners = null;
+            arsonistPathCornerIndex = 0;
+            arsonistAnim = null;
+            if (arsonistFlameRoot != null)
+            {
+                Destroy(arsonistFlameRoot);
+                arsonistFlameRoot = null;
+            }
             if (arsonistObj != null)
             {
                 Destroy(arsonistObj);
@@ -1402,31 +2048,89 @@ namespace OpenSourceTeam6.UI.Unity
         }
 
         // =========================================================================
-        // Day 7: HQ Auditor Patrol
+        // Day 7: HQ Auditor Patrol (Entrance -> Inspect & Patrol -> Exit)
         // =========================================================================
 
         private void TickHqAuditor(float dt)
         {
-            if (!isAuditorActive || auditorObj == null) return;
+            if (auditorObj == null || auditorPhase == AuditorPhase.None) return;
 
-            Vector3 target = SampleNavMeshOrFallback(auditorPatrolPoints[auditorWaypointIndex]);
-            Vector3 current = auditorObj.transform.position;
-            Vector3 next = Vector3.MoveTowards(current, target, 1.25f * dt);
-            auditorObj.transform.position = next;
-
-            Vector3 dir = target - current;
-            dir.y = 0f;
-            if (dir.sqrMagnitude > 0.005f)
+            auditorPhaseTimer += dt;
+            Transform badgeTr = auditorObj.transform.Find("OverheadMarker");
+            if (badgeTr != null)
             {
-                auditorObj.transform.rotation = Quaternion.RotateTowards(
-                    auditorObj.transform.rotation,
-                    Quaternion.LookRotation(dir.normalized, Vector3.up),
-                    240f * dt);
+                badgeTr.Rotate(0f, 65f * dt, 0f);
             }
 
-            if ((target - next).sqrMagnitude < 0.09f)
+            switch (auditorPhase)
             {
-                auditorWaypointIndex = (auditorWaypointIndex + 1) % auditorPatrolPoints.Length;
+                case AuditorPhase.Entering:
+                {
+                    auditorAnim?.Show(NpcAnimationState.Walk);
+                    bool arrived = AdvanceAlongCorners(auditorObj.transform, auditorPathCorners, ref auditorPathCornerIndex, 1.85f, dt);
+                    if (arrived || auditorPhaseTimer >= 16f)
+                    {
+                        BeginAuditorInspection();
+                    }
+                    break;
+                }
+
+                case AuditorPhase.Inspecting:
+                {
+                    if (auditorAnim != null)
+                    {
+                        NpcAnimationState inspectState = auditorAnim.CanShow(NpcAnimationState.Consider)
+                            ? NpcAnimationState.Consider
+                            : NpcAnimationState.Wait;
+                        auditorAnim.Show(inspectState);
+                    }
+
+                    if (auditorPhaseTimer >= 2.2f)
+                    {
+                        auditorWaypointIndex = (auditorWaypointIndex + 1) % auditorPatrolPoints.Length;
+                        auditorPathCorners = ComputeNavPathCorners(auditorObj.transform.position, auditorPatrolPoints[auditorWaypointIndex]);
+                        auditorPathCornerIndex = 0;
+                        auditorPhase = AuditorPhase.Patrolling;
+                        auditorPhaseTimer = 0f;
+                        auditorAnim?.Show(NpcAnimationState.Walk);
+                    }
+                    break;
+                }
+
+                case AuditorPhase.Patrolling:
+                {
+                    auditorAnim?.Show(NpcAnimationState.Walk);
+                    bool arrived = AdvanceAlongCorners(auditorObj.transform, auditorPathCorners, ref auditorPathCornerIndex, 1.45f, dt);
+                    if (arrived || auditorPhaseTimer >= 14f)
+                    {
+                        BeginAuditorInspection();
+                    }
+                    break;
+                }
+
+                case AuditorPhase.Leaving:
+                {
+                    auditorAnim?.Show(NpcAnimationState.Walk);
+                    bool exited = AdvanceAlongCorners(auditorObj.transform, auditorPathCorners, ref auditorPathCornerIndex, 2.0f, dt);
+                    if (exited || auditorPhaseTimer >= 16f)
+                    {
+                        DestroyAuditorImmediately();
+                    }
+                    break;
+                }
+            }
+        }
+
+        private void BeginAuditorInspection()
+        {
+            auditorPhase = AuditorPhase.Inspecting;
+            auditorPhaseTimer = 0f;
+            if (auditorAnim != null)
+            {
+                NpcAnimationState inspectState = auditorAnim.CanShow(NpcAnimationState.Consider)
+                    ? NpcAnimationState.Consider
+                    : NpcAnimationState.Wait;
+                auditorAnim.Show(inspectState);
             }
         }
 
@@ -1455,7 +2159,7 @@ namespace OpenSourceTeam6.UI.Unity
                 if (playerRoot != null && (tr == playerRoot || tr.IsChildOf(playerRoot))) continue;
 
                 DailyEventInteractableMarker marker = tr.GetComponentInParent<DailyEventInteractableMarker>();
-                if (marker != null && marker.gameObject.activeInHierarchy && hits[i].distance < bestDist)
+                if (marker != null && marker.enabled && marker.gameObject.activeInHierarchy && hits[i].distance < bestDist)
                 {
                     bestDist = hits[i].distance;
                     matched = marker;
@@ -1757,7 +2461,7 @@ namespace OpenSourceTeam6.UI.Unity
 
         private void RefreshStaticPropsVisibility()
         {
-            bool showCigarettes = currentDay >= 3 || hasCigaretteOrder;
+            bool showCigarettes = currentDay >= 3 || hasCigaretteOrder || cigaretteCustomerObj != null;
             for (int i = 0; i < cigarettePackObjects.Length; i++)
             {
                 if (cigarettePackObjects[i] != null && cigarettePackObjects[i].activeSelf != showCigarettes)
@@ -1772,7 +2476,7 @@ namespace OpenSourceTeam6.UI.Unity
                 floorDrainObj.SetActive(showDrain);
             }
 
-            bool showPhone = currentDay >= 6 || hasArsonist;
+            bool showPhone = currentDay >= 6 || hasArsonist || arsonistObj != null;
             if (emergencyPhoneObj != null && emergencyPhoneObj.activeSelf != showPhone)
             {
                 emergencyPhoneObj.SetActive(showPhone);
@@ -1840,17 +2544,28 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (isAuditorActive)
             {
-                statusBuilder.Append("[감사관 점검중: 제한시간 0.6x · 패널티 1.5x]  ");
+                statusBuilder.Append(auditorPhase == AuditorPhase.Entering
+                    ? "[감사관 입장 중: 제한시간 0.6x · 패널티 1.5x]  "
+                    : "[감사관 점검중: 제한시간 0.6x · 패널티 1.5x]  ");
             }
             if (hasArsonist)
             {
                 urgent = true;
                 statusBuilder.Append($"[방화범! 전화기[E]/'신고해' {Mathf.CeilToInt(arsonistRemainingSeconds)}초]  ");
             }
+            else if (arsonistObj != null && arsonistPhase == ArsonistPhase.EnteringStore)
+            {
+                urgent = true;
+                statusBuilder.Append("[방화범 침입 중!]  ");
+            }
             if (hasShoplifter)
             {
                 urgent = true;
                 statusBuilder.Append($"[도둑! [E]검거 {Mathf.CeilToInt(shoplifterRemainingSeconds)}초]  ");
+            }
+            else if (shoplifterObj != null && shoplifterPhase == ShoplifterPhase.EnteringToShelf)
+            {
+                statusBuilder.Append("[수상한 손님 입장 중]  ");
             }
             if (isRainStormActive || floodLevel01 > 0.05f)
             {
@@ -1862,10 +2577,26 @@ namespace OpenSourceTeam6.UI.Unity
                 string brand = CigaretteBrandNames[requestedCigaretteIndex];
                 statusBuilder.Append($"[담배 '{brand}' {Mathf.CeilToInt(cigaretteRemainingSeconds)}초]  ");
             }
+            else if (cigaretteCustomerObj != null && cigarettePhase == CigaretteCustomerPhase.WalkingToCounter)
+            {
+                statusBuilder.Append("[담배 손님 입장 중]  ");
+            }
             int spills = cleanlinessController != null ? cleanlinessController.ActiveSpillCount : 0;
             if (spills > 0)
             {
                 statusBuilder.Append($"[오염 {spills}곳]  ");
+            }
+            else if (activeSpillCustomers.Count > 0)
+            {
+                int enteringSpill = 0;
+                for (int i = 0; i < activeSpillCustomers.Count; i++)
+                {
+                    if (activeSpillCustomers[i].Phase == SpillCustomerPhase.WalkingToDrop) enteringSpill++;
+                }
+                if (enteringSpill > 0)
+                {
+                    statusBuilder.Append("[손님 입장 중]  ");
+                }
             }
             if (activeDiningCustomers.Count > 0)
             {
@@ -1882,6 +2613,18 @@ namespace OpenSourceTeam6.UI.Unity
             if (activeTrashes.Count > 0)
             {
                 statusBuilder.Append($"[쓰레기 {activeTrashes.Count}곳]  ");
+            }
+            if (activeTroublemakers.Count > 0)
+            {
+                int activeMessers = 0;
+                for (int i = 0; i < activeTroublemakers.Count; i++)
+                {
+                    if (activeTroublemakers[i].Phase != TroublemakerPhase.Fleeing) activeMessers++;
+                }
+                if (activeMessers > 0)
+                {
+                    statusBuilder.Append("[진상 손님 침입!]  ");
+                }
             }
             if (activeMessyShelves.Count > 0)
             {
@@ -1932,7 +2675,12 @@ namespace OpenSourceTeam6.UI.Unity
                 playFeedbackSfx: playSfx);
         }
 
-        private Vector3 ResolveDoorInsidePosition()
+        private static readonly FieldInfo RosterPrefabsField =
+            typeof(NpcCharacterRoster).GetField("characterPrefabs", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly FieldInfo RosterAnimatorField =
+            typeof(NpcCharacterRoster).GetField("animatorController", BindingFlags.Instance | BindingFlags.NonPublic);
+
+        private Vector3 ResolveDoorThresholdPosition()
         {
             GameObject mapRoot = GameObject.Find("ConvenienceStore_Map");
             if (mapRoot != null)
@@ -1940,10 +2688,138 @@ namespace OpenSourceTeam6.UI.Unity
                 Transform doorTr = mapRoot.transform.Find("Storefront/Door_Threshold");
                 if (doorTr != null)
                 {
-                    return new Vector3(doorTr.position.x, 0f, doorTr.position.z - 1.15f);
+                    return new Vector3(doorTr.position.x, 0f, doorTr.position.z);
                 }
             }
-            return new Vector3(5.2f, 0f, 3.8f);
+            return new Vector3(5.2f, 0f, 4.95f);
+        }
+
+        private Vector3 ResolveDoorOutwardDirection()
+        {
+            Vector3 doorPos = ResolveDoorThresholdPosition();
+            Bounds floorBounds = ResolveStoreFloorBounds();
+            float dz = doorPos.z - floorBounds.center.z;
+            return dz >= 0f ? Vector3.forward : Vector3.back;
+        }
+
+        private Vector3 ResolveDoorInsidePosition()
+        {
+            Vector3 doorPos = ResolveDoorThresholdPosition();
+            Vector3 outward = ResolveDoorOutwardDirection();
+            return doorPos - outward * 1.15f;
+        }
+
+        private Vector3 ResolveDoorOutsideSpawnPosition()
+        {
+            Vector3 doorPos = ResolveDoorThresholdPosition();
+            Vector3 outward = ResolveDoorOutwardDirection();
+            float lateral = Random.Range(-1.4f, 1.4f);
+            Vector3 desired = doorPos + outward * 2.05f + new Vector3(lateral, 0f, 0f);
+            return SampleNavMeshOrFallback(desired);
+        }
+
+        private Vector3 ResolveDoorExitOutsidePosition()
+        {
+            Vector3 doorPos = ResolveDoorThresholdPosition();
+            Vector3 outward = ResolveDoorOutwardDirection();
+            float lateral = Random.value < 0.5f ? -2.2f : 2.2f;
+            Vector3 desired = doorPos + outward * 2.35f + new Vector3(lateral, 0f, 0f);
+            return SampleNavMeshOrFallback(desired);
+        }
+
+        private Vector3[] ComputeEntrancePath(Vector3 startPos, Vector3 finalTarget)
+        {
+            Vector3 doorPos = ResolveDoorThresholdPosition();
+            Vector3 outward = ResolveDoorOutwardDirection();
+            bool startsOutside = Vector3.Dot(startPos - doorPos, outward) > -0.35f;
+            if (!startsOutside)
+            {
+                return ComputeNavPathCorners(startPos, finalTarget);
+            }
+
+            Vector3 doorInside = SampleNavMeshOrFallback(ResolveDoorInsidePosition());
+            return CombineNavPaths(
+                ComputeNavPathCorners(startPos, doorInside),
+                ComputeNavPathCorners(doorInside, finalTarget));
+        }
+
+        private Vector3[] ComputeExitPath(Vector3 currentPos)
+        {
+            Vector3 doorPos = ResolveDoorThresholdPosition();
+            Vector3 outward = ResolveDoorOutwardDirection();
+            Vector3 exitOutside = ResolveDoorExitOutsidePosition();
+
+            bool alreadyOutside = Vector3.Dot(currentPos - doorPos, outward) > -0.35f;
+            if (alreadyOutside)
+            {
+                return ComputeNavPathCorners(currentPos, exitOutside);
+            }
+
+            Vector3 doorInside = SampleNavMeshOrFallback(ResolveDoorInsidePosition());
+            return CombineNavPaths(
+                ComputeNavPathCorners(currentPos, doorInside),
+                ComputeNavPathCorners(doorInside, exitOutside));
+        }
+
+        private static Vector3[] CombineNavPaths(Vector3[] first, Vector3[] second)
+        {
+            List<Vector3> merged = new List<Vector3>(
+                (first != null ? first.Length : 0) + (second != null ? second.Length : 0));
+
+            AppendCornersDeduplicated(merged, first);
+            AppendCornersDeduplicated(merged, second);
+            return merged.ToArray();
+        }
+
+        private static void AppendCornersDeduplicated(List<Vector3> dest, Vector3[] source)
+        {
+            if (source == null) return;
+            for (int i = 0; i < source.Length; i++)
+            {
+                Vector3 c = new Vector3(source[i].x, 0f, source[i].z);
+                if (dest.Count > 0)
+                {
+                    Vector3 prev = dest[dest.Count - 1];
+                    float dx = c.x - prev.x;
+                    float dz = c.z - prev.z;
+                    if (dx * dx + dz * dz < 0.0225f) continue;
+                }
+                dest.Add(c);
+            }
+        }
+
+        private static float ComputePathLength(Vector3[] corners, int fromIndex, Vector3 currentPos)
+        {
+            if (corners == null || corners.Length == 0 || fromIndex >= corners.Length) return 0f;
+
+            float total = 0f;
+            Vector3 prev = new Vector3(currentPos.x, 0f, currentPos.z);
+            for (int i = Mathf.Max(0, fromIndex); i < corners.Length; i++)
+            {
+                Vector3 next = new Vector3(corners[i].x, 0f, corners[i].z);
+                total += Vector3.Distance(prev, next);
+                prev = next;
+            }
+            return total;
+        }
+
+        private static void RotateYawToward(Transform tr, Vector3 targetPos, float maxDegreesDelta)
+        {
+            if (tr == null) return;
+            Vector3 dir = targetPos - tr.position;
+            dir.y = 0f;
+            if (dir.sqrMagnitude <= 0.0004f) return;
+            Quaternion goal = Quaternion.LookRotation(dir.normalized, Vector3.up);
+            tr.rotation = Quaternion.RotateTowards(tr.rotation, goal, maxDegreesDelta);
+        }
+
+        private static void DisableEventInteractCollider(GameObject target)
+        {
+            if (target == null) return;
+            BoxCollider col = target.GetComponent<BoxCollider>();
+            if (col != null) col.enabled = false;
+            DailyEventInteractableMarker marker = target.GetComponent<DailyEventInteractableMarker>();
+            if (marker != null) marker.enabled = false;
         }
 
         private List<DiningSeatSlot> ResolveDiningSeatSlots()
@@ -2054,7 +2930,13 @@ namespace OpenSourceTeam6.UI.Unity
             return cachedRoster;
         }
 
-        private GameObject SpawnAnimatedEventCustomer(string objName, Vector3 position, out NpcCharacterAnimation anim)
+        private GameObject SpawnAnimatedEventCustomer(
+            string objName,
+            Vector3 position,
+            out NpcCharacterAnimation anim,
+            string[] preferredPrefabNames = null,
+            Color? overheadBadgeColor = null,
+            bool addClipboard = false)
         {
             anim = null;
             NpcCharacterRoster roster = ResolveCharacterRoster();
@@ -2064,15 +2946,26 @@ namespace OpenSourceTeam6.UI.Unity
                 root.transform.SetParent(propsRoot, false);
                 root.transform.position = position;
 
-                anim = roster.ApplyRandom(root.transform, null);
+                if (preferredPrefabNames != null && preferredPrefabNames.Length > 0)
+                {
+                    anim = TrySpawnPreferredRosterPrefab(roster, root.transform, preferredPrefabNames);
+                }
+
+                if (anim == null)
+                {
+                    anim = roster.ApplyRandom(root.transform, null);
+                }
+
                 if (anim != null)
                 {
-                    foreach (Behaviour b in root.GetComponentsInChildren<Behaviour>(true))
+                    DisableImportedNpcBehaviours(root);
+                    if (overheadBadgeColor.HasValue)
                     {
-                        if (b != null && b.GetType().Name == "PolyMorpher")
-                        {
-                            b.enabled = false;
-                        }
+                        CreateOverheadBadge(root.transform, overheadBadgeColor.Value);
+                    }
+                    if (addClipboard)
+                    {
+                        AttachClipboardProp(root.transform, anim);
                     }
                     return root;
                 }
@@ -2084,7 +2977,155 @@ namespace OpenSourceTeam6.UI.Unity
                 objName,
                 position,
                 new Color(0.24f, 0.52f, 0.80f, 1f),
-                new Color(0.95f, 0.82f, 0.68f, 1f));
+                overheadBadgeColor ?? new Color(0.95f, 0.82f, 0.68f, 1f),
+                addWarningBeacon: overheadBadgeColor.HasValue,
+                addClipboard: addClipboard);
+        }
+
+        private static NpcCharacterAnimation TrySpawnPreferredRosterPrefab(
+            NpcCharacterRoster roster,
+            Transform owner,
+            string[] preferredNames)
+        {
+            if (roster == null || owner == null || preferredNames == null || preferredNames.Length == 0)
+            {
+                return null;
+            }
+
+            GameObject[] prefabs = RosterPrefabsField?.GetValue(roster) as GameObject[];
+            RuntimeAnimatorController controller = RosterAnimatorField?.GetValue(roster) as RuntimeAnimatorController;
+            if (prefabs == null || prefabs.Length == 0 || controller == null)
+            {
+                return null;
+            }
+
+            List<GameObject> matches = new List<GameObject>(preferredNames.Length);
+            for (int i = 0; i < prefabs.Length; i++)
+            {
+                GameObject src = prefabs[i];
+                if (src == null) continue;
+
+                Animator srcAnim = src.GetComponentInChildren<Animator>(true);
+                if (srcAnim == null || srcAnim.avatar == null || !srcAnim.avatar.isHuman || !srcAnim.avatar.isValid)
+                {
+                    continue;
+                }
+
+                for (int p = 0; p < preferredNames.Length; p++)
+                {
+                    string pref = preferredNames[p];
+                    if (!string.IsNullOrEmpty(pref) &&
+                        src.name.IndexOf(pref, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        matches.Add(src);
+                        break;
+                    }
+                }
+            }
+
+            if (matches.Count == 0) return null;
+
+            GameObject chosen = matches[Random.Range(0, matches.Count)];
+            GameObject slot = new GameObject("Character Visual");
+            slot.SetActive(false);
+            slot.transform.SetParent(owner, false);
+
+            GameObject visual = Instantiate(chosen, slot.transform, false);
+            visual.name = chosen.name;
+            visual.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+            DisableImportedNpcBehaviours(visual);
+
+            Animator animator = visual.GetComponentInChildren<Animator>(true);
+            if (animator == null)
+            {
+                Destroy(slot);
+                return null;
+            }
+
+            animator.runtimeAnimatorController = controller;
+            animator.applyRootMotion = false;
+            animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+            animator.enabled = true;
+
+            NpcCharacterAnimation presenter = animator.GetComponent<NpcCharacterAnimation>();
+            if (presenter == null)
+            {
+                presenter = animator.gameObject.AddComponent<NpcCharacterAnimation>();
+            }
+
+            slot.SetActive(true);
+            return presenter;
+        }
+
+        private static void DisableImportedNpcBehaviours(GameObject root)
+        {
+            if (root == null) return;
+
+            foreach (Behaviour b in root.GetComponentsInChildren<Behaviour>(true))
+            {
+                if (b == null) continue;
+                string typeName = b.GetType().Name;
+                if (b is NavMeshAgent ||
+                    typeName == "PolyMorpher" ||
+                    typeName.EndsWith("_WanderScript", StringComparison.Ordinal))
+                {
+                    b.enabled = false;
+                }
+            }
+
+            Transform visualSlot = root.transform.Find("Character Visual");
+            Transform colliderRoot = visualSlot != null ? visualSlot : root.transform;
+            foreach (Collider col in colliderRoot.GetComponentsInChildren<Collider>(true))
+            {
+                if (col != null && col.gameObject != root)
+                {
+                    col.enabled = false;
+                }
+            }
+
+            foreach (Rigidbody rb in root.GetComponentsInChildren<Rigidbody>(true))
+            {
+                if (rb != null)
+                {
+                    rb.isKinematic = true;
+                }
+            }
+        }
+
+        private void CreateOverheadBadge(Transform root, Color badgeColor)
+        {
+            Material badgeMat = CreateLitMaterial(badgeColor);
+            CreateVisualPartWithRotation(
+                "OverheadMarker",
+                root,
+                new Vector3(0f, 2.08f, 0f),
+                Quaternion.Euler(45f, 45f, 0f),
+                new Vector3(0.18f, 0.18f, 0.18f),
+                badgeMat);
+        }
+
+        private void AttachClipboardProp(Transform root, NpcCharacterAnimation anim)
+        {
+            Material boardMat = CreateLitMaterial(new Color(0.28f, 0.19f, 0.12f, 1f));
+            Material paperMat = CreateLitMaterial(new Color(0.95f, 0.96f, 0.98f, 1f));
+
+            GameObject clipboard = new GameObject("ClipboardProp");
+            Transform hand = anim != null ? anim.RightHand : null;
+            if (hand != null)
+            {
+                clipboard.transform.SetParent(hand, false);
+                clipboard.transform.localPosition = new Vector3(0f, 0.04f, 0.08f);
+                clipboard.transform.localRotation = Quaternion.Euler(20f, 0f, 0f);
+            }
+            else
+            {
+                clipboard.transform.SetParent(root, false);
+                clipboard.transform.localPosition = new Vector3(0.26f, 1.05f, 0.28f);
+                clipboard.transform.localRotation = Quaternion.Euler(70f, 0f, 0f);
+            }
+
+            CreateVisualPart("Board", clipboard.transform, Vector3.zero, new Vector3(0.22f, 0.018f, 0.28f), boardMat);
+            CreateVisualPart("Paper", clipboard.transform, new Vector3(0f, 0.012f, 0f), new Vector3(0.18f, 0.008f, 0.24f), paperMat);
         }
 
         private static Vector3[] ComputeNavPathCorners(Vector3 start, Vector3 end)
@@ -2096,6 +3137,12 @@ namespace OpenSourceTeam6.UI.Unity
                 path.corners != null &&
                 path.corners.Length > 0)
             {
+                if (path.corners.Length > 1)
+                {
+                    Vector3[] trimmed = new Vector3[path.corners.Length - 1];
+                    Array.Copy(path.corners, 1, trimmed, 0, trimmed.Length);
+                    return trimmed;
+                }
                 return path.corners;
             }
             return new[] { e };
@@ -2169,6 +3216,24 @@ namespace OpenSourceTeam6.UI.Unity
             return SampleNavMeshOrFallback(fallback);
         }
 
+        private Vector3 ResolveShelfCenterPosition(string shelfName, Vector3 fallback)
+        {
+            GameObject mapRoot = GameObject.Find("ConvenienceStore_Map");
+            if (mapRoot != null)
+            {
+                Transform shelfTr = mapRoot.transform.Find(shelfName);
+                if (shelfTr != null)
+                {
+                    Renderer rend = shelfTr.GetComponentInChildren<Renderer>();
+                    if (rend != null)
+                    {
+                        return new Vector3(rend.bounds.center.x, 1.15f, rend.bounds.center.z);
+                    }
+                }
+            }
+            return new Vector3(fallback.x, 1.15f, fallback.z);
+        }
+
         private Bounds ResolveStoreFloorBounds()
         {
             GameObject mapRoot = GameObject.Find("ConvenienceStore_Map");
@@ -2184,7 +3249,7 @@ namespace OpenSourceTeam6.UI.Unity
         private static Vector3 SampleNavMeshOrFallback(Vector3 desired)
         {
             desired.y = 0f;
-            return NavMesh.SamplePosition(desired, out NavMeshHit hit, 2.5f, NavMesh.AllAreas)
+            return NavMesh.SamplePosition(desired, out NavMeshHit hit, 3.0f, NavMesh.AllAreas)
                 ? hit.position
                 : desired;
         }
@@ -2226,12 +3291,12 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (addWarningBeacon)
             {
-                CreateVisualPart("AlertCube", root.transform, new Vector3(0f, 2.08f, 0f), new Vector3(0.22f, 0.22f, 0.22f), accentMat);
+                CreateVisualPartWithRotation("OverheadMarker", root.transform, new Vector3(0f, 2.08f, 0f), Quaternion.Euler(45f, 45f, 0f), new Vector3(0.18f, 0.18f, 0.18f), accentMat);
             }
 
             if (addClipboard)
             {
-                CreateVisualPart("Clipboard", root.transform, new Vector3(0.24f, 1.12f, 0.32f), new Vector3(0.24f, 0.32f, 0.04f), accentMat);
+                CreateVisualPart("ClipboardProp", root.transform, new Vector3(0.24f, 1.12f, 0.32f), new Vector3(0.24f, 0.32f, 0.04f), accentMat);
             }
 
             return root;
@@ -2275,12 +3340,14 @@ namespace OpenSourceTeam6.UI.Unity
         {
             BoxCollider col = target.GetComponent<BoxCollider>();
             if (col == null) col = target.AddComponent<BoxCollider>();
+            col.enabled = true;
             col.isTrigger = true;
             col.size = size;
             col.center = center;
 
             DailyEventInteractableMarker marker = target.GetComponent<DailyEventInteractableMarker>();
             if (marker == null) marker = target.AddComponent<DailyEventInteractableMarker>();
+            marker.enabled = true;
             marker.Kind = kind;
             marker.SubId = subId;
         }

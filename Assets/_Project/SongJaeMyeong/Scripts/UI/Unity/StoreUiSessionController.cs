@@ -68,6 +68,7 @@ namespace OpenSourceTeam6.UI.Unity
         private IDisposable overlayLockToken;
         private IDisposable pauseLockToken;
         private IDisposable settingsLockToken;
+        private IDisposable transitionLockToken;
         private string pendingScreenLockReason;
         private int externalModalCount;
         private int externalModalClosedFrame = -1;
@@ -329,6 +330,7 @@ namespace OpenSourceTeam6.UI.Unity
 
             CancelActiveFadeTransition();
             RestoreTimeScale();
+            ReleaseTransitionLock();
             ReleaseSettingsLock();
             ReleasePauseLock();
             ReleaseOverlayLock();
@@ -538,6 +540,7 @@ namespace OpenSourceTeam6.UI.Unity
 
         public void SetExternalCursorLockGate(ICursorLockGate externalGate)
         {
+            ReleaseTransitionLock();
             ReleaseSettingsLock();
             ReleasePauseLock();
             ReleaseOverlayLock();
@@ -1027,14 +1030,18 @@ namespace OpenSourceTeam6.UI.Unity
 
         public void ToggleCommandOverlay()
         {
-            if (CurrentMode != UiScreenMode.InGame || IsPauseMenuOpen || IsSettingsOpen || commandOverlay == null) return;
+            if (CurrentMode != UiScreenMode.InGame || IsPauseMenuOpen || IsSettingsOpen ||
+                isTransitionFading || IsOnboardingBlocking || StoreStartupLoadingWarmup.IsWarmingUp ||
+                commandOverlay == null) return;
             if (commandOverlay.IsOpen) CloseCommandOverlay();
             else OpenCommandOverlay();
         }
 
         public void OpenCommandOverlay()
         {
-            if (CurrentMode != UiScreenMode.InGame || commandOverlay == null) return;
+            if (CurrentMode != UiScreenMode.InGame ||
+                isTransitionFading || IsOnboardingBlocking || StoreStartupLoadingWarmup.IsWarmingUp ||
+                commandOverlay == null) return;
             bool wasOpen = commandOverlay.IsOpen;
             commandOverlay.SetOpen(true);
             if (!wasOpen)
@@ -1063,7 +1070,9 @@ namespace OpenSourceTeam6.UI.Unity
 
         public void OpenPauseMenu()
         {
-            if (CurrentMode != UiScreenMode.InGame || pausePanel == null) return;
+            if (CurrentMode != UiScreenMode.InGame ||
+                isTransitionFading || IsOnboardingBlocking || StoreStartupLoadingWarmup.IsWarmingUp ||
+                pausePanel == null) return;
             CloseCommandOverlay();
             bool wasOpen = pausePanel.IsOpen;
             pausePanel.SetOpen(true);
@@ -1350,7 +1359,9 @@ namespace OpenSourceTeam6.UI.Unity
         private void SyncTimeSystemPauseState()
         {
             if (businessTimeController == null) return;
-            bool shouldPauseClock = isTransitionFading || (CurrentMode == UiScreenMode.InGame && (IsPauseMenuOpen || IsSettingsOpen));
+            bool shouldPauseClock = isTransitionFading ||
+                                    StoreStartupLoadingWarmup.IsWarmingUp ||
+                                    (CurrentMode == UiScreenMode.InGame && (IsPauseMenuOpen || IsSettingsOpen));
             businessTimeController.Clock.IsPaused = shouldPauseClock;
         }
 
@@ -1503,6 +1514,19 @@ namespace OpenSourceTeam6.UI.Unity
             settingsLockToken = null;
         }
 
+        private void AcquireTransitionLock(string reason)
+        {
+            ReleaseTransitionLock();
+            transitionLockToken = TryAcquireGateLock(reason);
+        }
+
+        private void ReleaseTransitionLock()
+        {
+            if (transitionLockToken == null) return;
+            transitionLockToken.Dispose();
+            transitionLockToken = null;
+        }
+
         private static void RestoreTimeScale()
         {
             if (Time.timeScale == 0f)
@@ -1520,6 +1544,11 @@ namespace OpenSourceTeam6.UI.Unity
             else if (CurrentMode == UiScreenMode.Settlement)
             {
                 AcquireScreenLock("SettlementScreen");
+            }
+
+            if (isTransitionFading && activeLockGate != null)
+            {
+                transitionLockToken = activeLockGate.AcquireLock("ScreenTransitionFade");
             }
 
             if (IsCommandOverlayOpen && activeLockGate != null)
@@ -1610,6 +1639,7 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             isTransitionFading = true;
+            AcquireTransitionLock("ScreenTransitionFade");
             SyncTimeSystemPauseState();
             fadeGroup.transform.SetAsLastSibling();
             fadeGroup.gameObject.SetActive(true);
@@ -1742,6 +1772,7 @@ namespace OpenSourceTeam6.UI.Unity
             isTransitionFading = false;
             isDayBannerAudioHold = false;
             activeFadeCoroutine = null;
+            ReleaseTransitionLock();
             SyncTimeSystemPauseState();
 
             // 5. 화면이 완전히 밝아진 뒤 약간의 여운을 두고 인게임 BGM을 크레센도(점점 커지게)로 재생
@@ -1883,6 +1914,7 @@ namespace OpenSourceTeam6.UI.Unity
 
             isTransitionFading = false;
             isDayBannerAudioHold = false;
+            ReleaseTransitionLock();
             if (transitionDayTitleGroup != null)
             {
                 transitionDayTitleGroup.alpha = 0f;
