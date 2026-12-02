@@ -91,6 +91,7 @@ namespace OpenSourceTeam6.Customers.Unity
             public Vector3? ConsiderLookTarget;
             public bool AtCheckoutCounter;
             public float CheckoutWaitSeconds;
+            public float CheckoutStallSeconds;
 
             public AgentRun(NavMeshAgent agent, Role role, int id, Vector3 sidewalkDestination, bool isRunner)
             {
@@ -393,6 +394,7 @@ namespace OpenSourceTeam6.Customers.Unity
             int id = ++nextId;
             instance.name = role == Role.Customer ? $"손님 {id}" : $"행인 {id}";
             agent.avoidancePriority = 35 + id % 26;
+            agent.radius = Mathf.Min(agent.radius, 0.26f);
             agent.stoppingDistance = Mathf.Min(agent.stoppingDistance, 0.1f);
             float runChance = role == Role.Customer ? customerRunChance : pedestrianRunChance;
             bool isRunner = runChance > 0f && (runChance >= 1f || UnityEngine.Random.value < runChance);
@@ -500,6 +502,7 @@ namespace OpenSourceTeam6.Customers.Unity
             run.ConsiderLookTarget = null;
             run.AtCheckoutCounter = false;
             run.CheckoutWaitSeconds = 0f;
+            run.CheckoutStallSeconds = 0f;
             run.StepIndex++;
             return run.StepIndex == run.Sequence.Length ? Result.Success : Result.Running;
         }
@@ -894,7 +897,14 @@ namespace OpenSourceTeam6.Customers.Unity
             }
             if (!customer.QuestionAsked)
             {
-                Result movement = customer.Navigation.MoveTo(customer.Agent, customer.QuestionTarget, elapsed);
+                Vector3 questionDestination = customer.QuestionTarget.position;
+                // 직원/플레이어가 계산대 뒤 직원 전용 공간에 서 있으면 손님이 카운터 뒤로 넘어오지 않고 앞쪽에서 질문한다.
+                if (checkout != null && questionDestination.z < checkout.position.z - 0.35f)
+                {
+                    questionDestination = new Vector3(checkout.position.x + 0.65f, checkout.position.y, checkout.position.z + 0.35f);
+                }
+
+                Result movement = customer.Navigation.MoveTo(customer.Agent, questionDestination, elapsed);
                 if (movement == Result.Failure)
                     return LeaveWithoutPurchase(customer);
                 if (movement != Result.Success) return Result.Running;
@@ -992,6 +1002,7 @@ namespace OpenSourceTeam6.Customers.Unity
             if (position == NpcCheckoutQueue.RegisterPosition)
                 return Result.Success;
 
+            customer.Agent.avoidancePriority = Mathf.Clamp(55 + position, 55, 85);
             Result movement = customer.Navigation.MoveTo(customer.Agent, queueSlots[position], elapsed);
             if (movement == Result.Success)
             {
@@ -1004,14 +1015,68 @@ namespace OpenSourceTeam6.Customers.Unity
 
         private Result CheckOut(AgentRun customer, float elapsed)
         {
-            Result movement = customer.Navigation.MoveTo(customer.Agent, checkout, elapsed);
-            if (movement != Result.Success)
+            if (!customer.AtCheckoutCounter)
             {
-                customer.AtCheckoutCounter = false;
-                return movement;
+                customer.Agent.avoidancePriority = 12;
+                Result movement = customer.Navigation.MoveTo(customer.Agent, checkout, elapsed);
+                if (movement != Result.Success)
+                {
+                    bool arrivedByProximity = false;
+                    if (checkout != null)
+                    {
+                        Vector3 delta = customer.Agent.transform.position - checkout.position;
+                        delta.y = 0f;
+                        float distXZ = delta.magnitude;
+                        Vector3 vel = customer.Agent.velocity;
+                        vel.y = 0f;
+
+                        // 계산대 앞 근접 반경 내 진입 또는 다른 손님/플레이어와 끼여 0.65초 이상 정체되면
+                        // 계산대 도착으로 인정해 결제 락(데드락)을 방지한다.
+                        if (distXZ <= 0.60f)
+                        {
+                            arrivedByProximity = true;
+                        }
+                        else if (distXZ <= 1.15f)
+                        {
+                            if (movement == Result.Failure)
+                            {
+                                arrivedByProximity = true;
+                            }
+                            else if (vel.magnitude <= 0.14f)
+                            {
+                                customer.CheckoutStallSeconds += elapsed;
+                                if (customer.CheckoutStallSeconds >= 0.65f)
+                                {
+                                    arrivedByProximity = true;
+                                }
+                            }
+                            else
+                            {
+                                customer.CheckoutStallSeconds = 0f;
+                            }
+                        }
+                        else
+                        {
+                            customer.CheckoutStallSeconds = 0f;
+                        }
+                    }
+
+                    if (!arrivedByProximity)
+                    {
+                        return movement;
+                    }
+
+                    if (customer.Agent.isOnNavMesh && customer.Agent.hasPath)
+                    {
+                        customer.Agent.ResetPath();
+                    }
+                    customer.Navigation.ClearTarget();
+                }
+
+                customer.CheckoutStallSeconds = 0f;
+                customer.AtCheckoutCounter = true;
             }
 
-            customer.AtCheckoutCounter = true;
             customer.CheckoutWaitSeconds += elapsed;
             Vector3? lookTarget = GetCheckoutCounterLookTarget();
             if (lookTarget.HasValue)
@@ -1039,6 +1104,7 @@ namespace OpenSourceTeam6.Customers.Unity
                 return Result.Running;
 
             ClearCheckoutApproval(customer.Id);
+            customer.Agent.avoidancePriority = 35 + customer.Id % 26;
             SuccessfulMockCheckouts++;
             if (customer.CarriedProduct != null)
             {

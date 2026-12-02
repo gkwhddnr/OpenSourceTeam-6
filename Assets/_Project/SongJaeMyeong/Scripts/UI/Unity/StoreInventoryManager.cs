@@ -793,17 +793,18 @@ namespace OpenSourceTeam6.UI.Unity
             isCheckoutLaneConfigured = true;
 
             Transform checkoutWp = npcPopulation.transform.Find("Customer_Checkout");
-            Transform q0 = npcPopulation.transform.Find("QueueSlot_0");
-            Transform q1 = npcPopulation.transform.Find("QueueSlot_1");
-            Transform q2 = npcPopulation.transform.Find("QueueSlot_2");
-            Transform q3 = npcPopulation.transform.Find("QueueSlot_3");
 
-            // 민수 계산대(Checkout_1, x=-6.20)를 점장·알바 공용 단일 계산대로 고정
+            // 민수 계산대(Checkout_1, x=-6.20)를 점장·알바 공용 단일 계산대로 고정하고
+            // 대기열 8개 슬롯을 겹침 없는 1.00m 간격(+1.10m 시작)으로 일괄 정렬한다.
             SetWaypointOnNavMesh(checkoutWp, new Vector3(SharedCheckoutX, 0f, SharedCheckoutZ));
-            SetWaypointOnNavMesh(q0, new Vector3(SharedCheckoutX + 1.00f, 0f, SharedCheckoutZ));
-            SetWaypointOnNavMesh(q1, new Vector3(SharedCheckoutX + 2.00f, 0f, SharedCheckoutZ));
-            SetWaypointOnNavMesh(q2, new Vector3(SharedCheckoutX + 3.00f, 0f, SharedCheckoutZ));
-            SetWaypointOnNavMesh(q3, new Vector3(SharedCheckoutX + 4.00f, 0f, SharedCheckoutZ));
+            for (int i = 0; i < 8; i++)
+            {
+                Transform slotWp = npcPopulation.transform.Find($"QueueSlot_{i}");
+                if (slotWp != null)
+                {
+                    SetWaypointOnNavMesh(slotWp, new Vector3(SharedCheckoutX + 1.10f + i * 1.00f, 0f, SharedCheckoutZ));
+                }
+            }
 
             Transform lookWp = npcPopulation.transform.Find("Checkout_LookTarget");
             if (lookWp == null)

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Text;
 using OpenSourceTeam6.Customers.Unity;
 using OpenSourceTeam6.UI.Core;
@@ -59,10 +60,45 @@ namespace OpenSourceTeam6.UI.Unity
         private sealed class ActiveTrashSpot
         {
             public int Id;
+            public int SeatIndex = -1;
             public Vector3 Position;
+            public Vector3 CleanApproachPos;
             public GameObject Root;
             public float AgeSeconds;
             public float NextPenaltyAt;
+        }
+
+        private enum DiningCustomerPhase
+        {
+            WalkingToSeat = 0,
+            SittingDown = 1,
+            Eating = 2,
+            Leaving = 3
+        }
+
+        private struct DiningSeatSlot
+        {
+            public int Index;
+            public Vector3 SeatPos;
+            public float StoolTopY;
+            public Vector3 ApproachPos;
+            public Vector3 FacingDir;
+            public Vector3 TableFoodPos;
+        }
+
+        private sealed class ActiveDiningCustomer
+        {
+            public int Id;
+            public DiningSeatSlot Seat;
+            public DiningCustomerPhase Phase;
+            public float PhaseTimer;
+            public float EatDuration;
+            public GameObject NpcRoot;
+            public NpcCharacterAnimation Animation;
+            public GameObject MealRoot;
+            public Vector3[] PathCorners;
+            public int PathCornerIndex;
+            public bool SeatHeightAligned;
         }
 
         private sealed class ActiveMessyShelf
@@ -86,6 +122,7 @@ namespace OpenSourceTeam6.UI.Unity
         [SerializeField] private int cigaretteRewardWon = 4500;
         [SerializeField] private int cigaretteFailPenaltyWon = 1500;
 
+        [SerializeField] private float diningEatDurationSeconds = 5.5f;
         [SerializeField] private float trashGraceSeconds = 20f;
         [SerializeField] private float trashPenaltyIntervalSeconds = 12f;
         [SerializeField] private int trashPenaltyWon = 500;
@@ -124,11 +161,13 @@ namespace OpenSourceTeam6.UI.Unity
         private float cigaretteRemainingSeconds;
         private GameObject cigaretteCustomerObj;
 
-        // Day 4: Dining trash + Messy shelf
+        // Day 4: Dining customer -> Dining trash + Messy shelf
+        private readonly List<ActiveDiningCustomer> activeDiningCustomers = new List<ActiveDiningCustomer>();
         private readonly List<ActiveTrashSpot> activeTrashes = new List<ActiveTrashSpot>();
         private readonly List<ActiveMessyShelf> activeMessyShelves = new List<ActiveMessyShelf>();
         private GameObject troublemakerNpcObj;
         private float troublemakerDespawnTimer;
+        private NpcCharacterRoster cachedRoster;
 
         // Day 5: Rain & Flooding + Floor drain
         private GameObject floorDrainObj;
@@ -178,6 +217,7 @@ namespace OpenSourceTeam6.UI.Unity
 
         public bool IsAuditorActive => isAuditorActive;
         public bool HasCigaretteOrder => hasCigaretteOrder;
+        public int ActiveDiningCustomerCount => activeDiningCustomers.Count;
         public int ActiveTrashCount => activeTrashes.Count;
         public int ActiveMessyShelfCount => activeMessyShelves.Count;
         public bool IsRainStormActive => isRainStormActive;
@@ -190,6 +230,7 @@ namespace OpenSourceTeam6.UI.Unity
         public int ActiveTotalEventCount =>
             (cleanlinessController != null ? cleanlinessController.ActiveSpillCount : 0) +
             (hasCigaretteOrder ? 1 : 0) +
+            activeDiningCustomers.Count +
             activeTrashes.Count +
             activeMessyShelves.Count +
             (isRainStormActive || floodLevel01 > 0.05f ? 1 : 0) +
@@ -225,6 +266,13 @@ namespace OpenSourceTeam6.UI.Unity
         public void ClearAllActiveEvents(bool restoreRainAndCustomers = true)
         {
             ClearCigaretteOrder();
+
+            for (int i = 0; i < activeDiningCustomers.Count; i++)
+            {
+                if (activeDiningCustomers[i].MealRoot != null) Destroy(activeDiningCustomers[i].MealRoot);
+                if (activeDiningCustomers[i].NpcRoot != null) Destroy(activeDiningCustomers[i].NpcRoot);
+            }
+            activeDiningCustomers.Clear();
 
             for (int i = 0; i < activeTrashes.Count; i++)
             {
@@ -319,6 +367,7 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             TickCigaretteOrder(dt);
+            TickDiningCustomers(dt);
             TickDiningTrash(dt);
             TickMessyShelves(dt);
             TickRainAndFlooding(dt);
@@ -350,7 +399,7 @@ namespace OpenSourceTeam6.UI.Unity
                     return StartCigaretteOrder();
 
                 case DailyEventType.DiningTrash:
-                    return SpawnDiningTrash();
+                    return SpawnDiningCustomerEvent();
 
                 case DailyEventType.MessyShelf:
                     return SpawnMessyShelfEvent();
@@ -453,7 +502,8 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 candidates.Add(DailyEventType.CigaretteOrder);
             }
-            if (DailyEventRules.IsUnlockedOnDay(DailyEventType.DiningTrash, currentDay) && activeTrashes.Count < 2)
+            if (DailyEventRules.IsUnlockedOnDay(DailyEventType.DiningTrash, currentDay) &&
+                activeTrashes.Count + activeDiningCustomers.Count < 2)
             {
                 candidates.Add(DailyEventType.DiningTrash);
             }
@@ -568,39 +618,248 @@ namespace OpenSourceTeam6.UI.Unity
         }
 
         // =========================================================================
-        // Day 4-A: Dining Trash Event
+        // Day 4-A: Dining Customer -> Dining Trash Event
         // =========================================================================
 
-        private bool SpawnDiningTrash()
+        private bool SpawnDiningCustomerEvent()
+        {
+            if (activeTrashes.Count + activeDiningCustomers.Count >= 3) return false;
+
+            List<DiningSeatSlot> seats = ResolveDiningSeatSlots();
+            if (seats.Count == 0) return false;
+
+            DiningSeatSlot chosen = default;
+            bool foundSeat = false;
+            int startOffset = Random.Range(0, seats.Count);
+            for (int i = 0; i < seats.Count; i++)
+            {
+                DiningSeatSlot candidate = seats[(startOffset + i) % seats.Count];
+                if (!IsDiningSeatOccupied(candidate.Index))
+                {
+                    chosen = candidate;
+                    foundSeat = true;
+                    break;
+                }
+            }
+
+            if (!foundSeat) return false;
+
+            int id = nextEntityId++;
+            Vector3 spawnPos = SampleNavMeshOrFallback(ResolveDoorInsidePosition());
+            GameObject npcRoot = SpawnAnimatedEventCustomer($"Demo_DiningCustomer_{id}", spawnPos, out NpcCharacterAnimation anim);
+
+            Vector3[] pathCorners = ComputeNavPathCorners(spawnPos, chosen.ApproachPos);
+            float eatSeconds = Mathf.Max(2.5f, diningEatDurationSeconds);
+
+            activeDiningCustomers.Add(new ActiveDiningCustomer
+            {
+                Id = id,
+                Seat = chosen,
+                Phase = DiningCustomerPhase.WalkingToSeat,
+                PhaseTimer = 0f,
+                EatDuration = eatSeconds,
+                NpcRoot = npcRoot,
+                Animation = anim,
+                MealRoot = null,
+                PathCorners = pathCorners,
+                PathCornerIndex = 0,
+                SeatHeightAligned = false
+            });
+
+            anim?.Show(NpcAnimationState.Walk);
+
+            NotifyFeedback(
+                CommandFeedbackKind.Info,
+                "DINING_CUSTOMER",
+                $"[4일차 취식 손님] 손님이 취식 테이블 {chosen.Index + 1}번 자리로 이동해 식사를 시작합니다.");
+            return true;
+        }
+
+        private bool IsDiningSeatOccupied(int seatIndex)
+        {
+            for (int i = 0; i < activeTrashes.Count; i++)
+            {
+                if (activeTrashes[i].SeatIndex == seatIndex) return true;
+            }
+            for (int i = 0; i < activeDiningCustomers.Count; i++)
+            {
+                if (activeDiningCustomers[i].Phase != DiningCustomerPhase.Leaving &&
+                    activeDiningCustomers[i].Seat.Index == seatIndex)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void TickDiningCustomers(float dt)
+        {
+            const float WalkSpeed = 2.35f;
+            const float SitDownDuration = 1.15f;
+
+            for (int i = activeDiningCustomers.Count - 1; i >= 0; i--)
+            {
+                ActiveDiningCustomer diner = activeDiningCustomers[i];
+                if (diner.NpcRoot == null)
+                {
+                    if (diner.MealRoot != null) Destroy(diner.MealRoot);
+                    activeDiningCustomers.RemoveAt(i);
+                    continue;
+                }
+
+                diner.PhaseTimer += dt;
+
+                switch (diner.Phase)
+                {
+                    case DiningCustomerPhase.WalkingToSeat:
+                    {
+                        diner.Animation?.Show(NpcAnimationState.Walk);
+                        bool arrived = AdvanceAlongCorners(diner.NpcRoot.transform, diner.PathCorners, ref diner.PathCornerIndex, WalkSpeed, dt);
+                        if (arrived || diner.PhaseTimer >= 16f)
+                        {
+                            // 주황 의자(Stool_Seat) 위에 앉고 갈색 테이블(Wall_Table) 정면을 바라보도록 배치
+                            float baseSeatY = Mathf.Clamp(diner.Seat.StoolTopY - 0.48f, -0.04f, 0.24f);
+                            diner.NpcRoot.transform.position = new Vector3(diner.Seat.SeatPos.x, baseSeatY, diner.Seat.SeatPos.z);
+                            if (diner.Seat.FacingDir.sqrMagnitude > 0.001f)
+                            {
+                                diner.NpcRoot.transform.rotation = Quaternion.LookRotation(diner.Seat.FacingDir, Vector3.up);
+                            }
+
+                            diner.MealRoot = BuildDiningMealVisual(diner.Id, diner.Seat.TableFoodPos, diner.Seat.FacingDir);
+                            diner.Phase = DiningCustomerPhase.SittingDown;
+                            diner.PhaseTimer = 0f;
+                            diner.SeatHeightAligned = false;
+
+                            if (diner.Animation != null && diner.Animation.CanShow(NpcAnimationState.SitDown))
+                            {
+                                diner.Animation.Show(NpcAnimationState.SitDown, diner.Seat.TableFoodPos + Vector3.up * 0.08f);
+                            }
+                            else
+                            {
+                                diner.Animation?.Show(NpcAnimationState.Seated, diner.Seat.TableFoodPos + Vector3.up * 0.08f);
+                            }
+                        }
+                        break;
+                    }
+
+                    case DiningCustomerPhase.SittingDown:
+                    {
+                        if (diner.PhaseTimer >= SitDownDuration)
+                        {
+                            diner.Phase = DiningCustomerPhase.Eating;
+                            diner.PhaseTimer = 0f;
+                            diner.Animation?.Show(NpcAnimationState.Seated, diner.Seat.TableFoodPos + Vector3.up * 0.08f);
+                        }
+                        break;
+                    }
+
+                    case DiningCustomerPhase.Eating:
+                    {
+                        if (!diner.SeatHeightAligned && diner.PhaseTimer >= 0.12f)
+                        {
+                            diner.SeatHeightAligned = true;
+                            AlignDiningCustomerToStool(diner.NpcRoot.transform, diner.Seat.StoolTopY);
+                        }
+
+                        // 테이블 위 음식을 바라보며 취식하는 연출
+                        Vector3 eatLook = diner.Seat.TableFoodPos + new Vector3(0f, 0.06f + Mathf.Sin(diner.PhaseTimer * 3.8f) * 0.05f, 0f);
+                        diner.Animation?.Show(NpcAnimationState.Seated, eatLook);
+
+                        if (diner.PhaseTimer >= diner.EatDuration)
+                        {
+                            if (diner.MealRoot != null)
+                            {
+                                Destroy(diner.MealRoot);
+                                diner.MealRoot = null;
+                            }
+
+                            // 취식 완료 직후 해당 자리 갈색 테이블 상판 위에 정확히 쓰레기 남김
+                            SpawnDiningTrashAtSeat(diner.Seat);
+
+                            Vector3 exitStart = new Vector3(diner.Seat.ApproachPos.x, 0f, diner.Seat.ApproachPos.z);
+                            diner.NpcRoot.transform.position = exitStart;
+                            Vector3 exitPos = SampleNavMeshOrFallback(ResolveDoorInsidePosition());
+                            diner.PathCorners = ComputeNavPathCorners(exitStart, exitPos);
+                            diner.PathCornerIndex = 0;
+                            diner.Phase = DiningCustomerPhase.Leaving;
+                            diner.PhaseTimer = 0f;
+                            diner.Animation?.Show(NpcAnimationState.Walk);
+                        }
+                        break;
+                    }
+
+                    case DiningCustomerPhase.Leaving:
+                    {
+                        diner.Animation?.Show(NpcAnimationState.Walk);
+                        bool arrived = AdvanceAlongCorners(diner.NpcRoot.transform, diner.PathCorners, ref diner.PathCornerIndex, WalkSpeed, dt);
+                        if (arrived || diner.PhaseTimer >= 16f)
+                        {
+                            Destroy(diner.NpcRoot);
+                            activeDiningCustomers.RemoveAt(i);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        private GameObject BuildDiningMealVisual(int dinerId, Vector3 tableSurfacePos, Vector3 facingDir)
+        {
+            GameObject root = new GameObject($"Demo_DiningMeal_{dinerId}");
+            root.transform.SetParent(propsRoot, false);
+            root.transform.position = tableSurfacePos;
+            if (facingDir.sqrMagnitude > 0.001f)
+            {
+                root.transform.rotation = Quaternion.LookRotation(facingDir, Vector3.up);
+            }
+
+            Material ramenCupMat = CreateLitMaterial(new Color(0.94f, 0.30f, 0.20f, 1f));
+            Material ramenLidMat = CreateLitMaterial(new Color(0.98f, 0.96f, 0.90f, 1f));
+            Material drinkMat = CreateLitMaterial(new Color(0.24f, 0.64f, 0.92f, 1f));
+            Material woodMat = CreateLitMaterial(new Color(0.84f, 0.72f, 0.48f, 1f));
+
+            // 컵라면(바닥 y=0에 밀착) + 음료수 캔 + 젓가락
+            CreateVisualPart("RamenCup", root.transform, new Vector3(0f, 0.065f, 0f), new Vector3(0.13f, 0.13f, 0.13f), ramenCupMat);
+            CreateVisualPart("RamenRim", root.transform, new Vector3(0f, 0.135f, 0f), new Vector3(0.145f, 0.015f, 0.145f), ramenLidMat);
+            CreateVisualPart("DrinkCan", root.transform, new Vector3(0.15f, 0.07f, 0.03f), new Vector3(0.07f, 0.14f, 0.07f), drinkMat);
+            CreateVisualPart("Chopsticks", root.transform, new Vector3(-0.12f, 0.01f, 0.01f), new Vector3(0.02f, 0.012f, 0.21f), woodMat);
+            return root;
+        }
+
+        private bool SpawnDiningTrashAtSeat(DiningSeatSlot seat)
         {
             if (activeTrashes.Count >= 3) return false;
 
-            Vector3 basePos = ResolveDiningTablePosition();
-            Vector3 offset = new Vector3(
-                (activeTrashes.Count - 1) * 0.65f + Random.Range(-0.15f, 0.15f),
-                0f,
-                Random.Range(-0.22f, 0.22f));
-            Vector3 pos = basePos + offset;
-
+            // 갈색 취식 테이블 상판(Wall_Table.bounds.max.y) 위에 정확히 밀착 배치
+            Vector3 pos = seat.TableFoodPos;
             int id = nextEntityId++;
             GameObject root = new GameObject($"Demo_DiningTrash_{id}");
             root.transform.SetParent(propsRoot, false);
             root.transform.position = pos;
+            if (seat.FacingDir.sqrMagnitude > 0.001f)
+            {
+                root.transform.rotation = Quaternion.LookRotation(seat.FacingDir, Vector3.up);
+            }
 
             Material cupMat = CreateLitMaterial(new Color(0.92f, 0.90f, 0.82f, 1f));
-            Material lidMat = CreateLitMaterial(new Color(0.22f, 0.72f, 0.34f, 1f));
+            Material boxMat = CreateLitMaterial(new Color(0.22f, 0.72f, 0.34f, 1f));
+            Material wrapperMat = CreateLitMaterial(new Color(0.88f, 0.36f, 0.22f, 1f));
             Material warnMat = CreateLitMaterial(new Color(0.96f, 0.76f, 0.14f, 1f));
 
-            CreateVisualPart("CupA", root.transform, new Vector3(-0.12f, 0.09f, 0.04f), new Vector3(0.11f, 0.18f, 0.11f), cupMat);
-            CreateVisualPart("TrayB", root.transform, new Vector3(0.12f, 0.04f, -0.05f), new Vector3(0.26f, 0.08f, 0.20f), lidMat);
-            CreateVisualPart("TrashMarker", root.transform, new Vector3(0f, 0.28f, 0f), new Vector3(0.12f, 0.12f, 0.12f), warnMat);
-            AttachInteractCollider(root, DailyEventInteractKind.DiningTrash, id, new Vector3(0.9f, 0.7f, 0.9f), new Vector3(0f, 0.25f, 0f));
+            // 모든 쓰레기 파츠가 테이블 상판(localY=0) 위에 정확히 닿도록 halfHeight로 배치
+            CreateVisualPartWithRotation("EmptyCup", root.transform, new Vector3(-0.11f, 0.055f, 0.02f), Quaternion.Euler(0f, 22f, 82f), new Vector3(0.10f, 0.15f, 0.10f), cupMat);
+            CreateVisualPartWithRotation("BentoTray", root.transform, new Vector3(0.08f, 0.035f, -0.02f), Quaternion.Euler(0f, -14f, 0f), new Vector3(0.22f, 0.07f, 0.17f), boxMat);
+            CreateVisualPartWithRotation("CrumpledWrapper", root.transform, new Vector3(-0.02f, 0.022f, 0.09f), Quaternion.Euler(12f, 38f, 8f), new Vector3(0.09f, 0.044f, 0.07f), wrapperMat);
+            CreateVisualPartWithRotation("TrashMarker", root.transform, new Vector3(0f, 0.24f, 0f), Quaternion.Euler(0f, 45f, 0f), new Vector3(0.09f, 0.09f, 0.09f), warnMat);
+            AttachInteractCollider(root, DailyEventInteractKind.DiningTrash, id, new Vector3(0.75f, 0.55f, 0.75f), new Vector3(0f, 0.18f, 0f));
 
             float grace = DailyEventRules.ComputeEffectiveTimeLimitSeconds(trashGraceSeconds, isAuditorActive);
             activeTrashes.Add(new ActiveTrashSpot
             {
                 Id = id,
+                SeatIndex = seat.Index,
                 Position = pos,
+                CleanApproachPos = seat.ApproachPos,
                 Root = root,
                 AgeSeconds = 0f,
                 NextPenaltyAt = grace
@@ -609,7 +868,7 @@ namespace OpenSourceTeam6.UI.Unity
             NotifyFeedback(
                 CommandFeedbackKind.Info,
                 "DINING_TRASH",
-                $"[4일차 취식 쓰레기] 손님이 취식 테이블에 쓰레기를 남겼습니다! [E] 정리하거나 알바에게 '청소해' 지시 ({Mathf.CeilToInt(grace)}초)");
+                $"[4일차 취식 쓰레기] 취식을 마친 손님이 테이블에 쓰레기를 남기고 갔습니다! [E] 정리하거나 알바에게 '청소해' 지시 ({Mathf.CeilToInt(grace)}초)");
             return true;
         }
 
@@ -898,7 +1157,8 @@ namespace OpenSourceTeam6.UI.Unity
                 return false;
             }
 
-            floodLevel01 = Mathf.Max(0f, floodLevel01 - floodDrainPerInteract);
+            float drainAmount = byEmployee ? Mathf.Max(floodDrainPerInteract, 0.55f) : floodDrainPerInteract;
+            floodLevel01 = Mathf.Max(0f, floodLevel01 - drainAmount);
             UpdateFloodPlaneVisual();
             EvaluateFloodCustomerBlock();
             uiController?.AudioPlayer?.PlaySfx(StoreSfxId.WorkTaskComplete);
@@ -1055,7 +1315,7 @@ namespace OpenSourceTeam6.UI.Unity
             NotifyFeedback(
                 CommandFeedbackKind.SystemOrMoveError,
                 "ARSONIST_ALERT",
-                $"[6일차 긴급! 방화범 침입] {Mathf.CeilToInt(arsonistRemainingSeconds)}초 안에 카운터 빨간 전화기 [E]로 경찰을 호출하세요! 실패 시 방화범 엔딩!");
+                $"[6일차 긴급! 방화범 침입] {Mathf.CeilToInt(arsonistRemainingSeconds)}초 안에 카운터 빨간 전화기 [E] 또는 알바에게 '신고해/경찰 불러' 지시! 실패 시 방화범 엔딩!");
             return true;
         }
 
@@ -1081,11 +1341,37 @@ namespace OpenSourceTeam6.UI.Unity
             uiController?.TriggerSpecialEnding(StoreEndingType.BadEnding3_Arsonist);
         }
 
-        private bool CallPoliceForArsonist()
+        public bool TryCallPoliceForArsonistByEmployee()
+        {
+            return CallPoliceForArsonist(byEmployee: true);
+        }
+
+        public Vector3 GetEmergencyPhoneEmployeePosition()
+        {
+            EnsureStaticPropsCreated();
+            Vector3 desired = emergencyPhoneObj != null
+                ? new Vector3(emergencyPhoneObj.transform.position.x, 0f, emergencyPhoneObj.transform.position.z - 0.65f)
+                : new Vector3(-5.62f, 0f, -3.05f);
+            return SampleNavMeshOrFallback(desired);
+        }
+
+        public Vector3 GetCigaretteEmployeePosition()
+        {
+            EnsureStaticPropsCreated();
+            Vector3 desired = cigarettePackObjects[1] != null
+                ? new Vector3(cigarettePackObjects[1].transform.position.x, 0f, cigarettePackObjects[1].transform.position.z - 0.65f)
+                : new Vector3(-5.10f, 0f, -3.05f);
+            return SampleNavMeshOrFallback(desired);
+        }
+
+        private bool CallPoliceForArsonist(bool byEmployee = false)
         {
             if (!hasArsonist)
             {
-                NotifyFeedback(CommandFeedbackKind.Info, "PHONE_IDLE", "[긴급 전화기] 현재 신고할 방화범이 없습니다.", playSfx: false);
+                if (!byEmployee)
+                {
+                    NotifyFeedback(CommandFeedbackKind.Info, "PHONE_IDLE", "[긴급 전화기] 현재 신고할 방화범이 없습니다.", playSfx: false);
+                }
                 return false;
             }
 
@@ -1094,7 +1380,9 @@ namespace OpenSourceTeam6.UI.Unity
             NotifyFeedback(
                 CommandFeedbackKind.Accepted,
                 "POLICE_CALLED",
-                "[경찰 출동 완료!] 112 신고 성공! 경찰이 방화범을 즉시 연행했습니다!");
+                byEmployee
+                    ? "[알바 112 신고 완료!] 알바가 긴급 전화로 신고해 경찰이 방화범을 즉시 연행했습니다!"
+                    : "[경찰 출동 완료!] 112 신고 성공! 경찰이 방화범을 즉시 연행했습니다!");
             return true;
         }
 
@@ -1300,10 +1588,53 @@ namespace OpenSourceTeam6.UI.Unity
         }
 
         // =========================================================================
-        // Employee Helper Hooks (for "청소해" / "정리해" / "담배" / "물 빼" / "도둑 잡아")
+        // Employee Helper Hooks (for 2~7일차 모든 이벤트 음성/텍스트 지시)
         // =========================================================================
 
         public bool HasAnyCleanableEvent => activeTrashes.Count > 0 || activeMessyShelves.Count > 0;
+
+        public bool TryGetNearestDiningTrash(Vector3 fromPos, out Vector3 targetPos, out int encodedId)
+        {
+            targetPos = Vector3.zero;
+            encodedId = -1;
+            float bestSqr = float.MaxValue;
+
+            for (int i = 0; i < activeTrashes.Count; i++)
+            {
+                Vector3 approach = activeTrashes[i].CleanApproachPos.sqrMagnitude > 0.001f
+                    ? activeTrashes[i].CleanApproachPos
+                    : SampleNavMeshOrFallback(activeTrashes[i].Position);
+                float sqr = (approach - fromPos).sqrMagnitude;
+                if (sqr < bestSqr)
+                {
+                    bestSqr = sqr;
+                    targetPos = approach;
+                    encodedId = 10000 + activeTrashes[i].Id;
+                }
+            }
+
+            return encodedId >= 0;
+        }
+
+        public bool TryGetNearestMessyShelf(Vector3 fromPos, out Vector3 targetPos, out int encodedId)
+        {
+            targetPos = Vector3.zero;
+            encodedId = -1;
+            float bestSqr = float.MaxValue;
+
+            for (int i = 0; i < activeMessyShelves.Count; i++)
+            {
+                float sqr = (activeMessyShelves[i].Position - fromPos).sqrMagnitude;
+                if (sqr < bestSqr)
+                {
+                    bestSqr = sqr;
+                    targetPos = SampleNavMeshOrFallback(activeMessyShelves[i].Position);
+                    encodedId = 20000 + activeMessyShelves[i].Id;
+                }
+            }
+
+            return encodedId >= 0;
+        }
 
         public bool TryGetNearestCleanableEvent(Vector3 fromPos, out Vector3 targetPos, out int encodedId)
         {
@@ -1313,11 +1644,14 @@ namespace OpenSourceTeam6.UI.Unity
 
             for (int i = 0; i < activeTrashes.Count; i++)
             {
-                float sqr = (activeTrashes[i].Position - fromPos).sqrMagnitude;
+                Vector3 approach = activeTrashes[i].CleanApproachPos.sqrMagnitude > 0.001f
+                    ? activeTrashes[i].CleanApproachPos
+                    : SampleNavMeshOrFallback(activeTrashes[i].Position);
+                float sqr = (approach - fromPos).sqrMagnitude;
                 if (sqr < bestSqr)
                 {
                     bestSqr = sqr;
-                    targetPos = SampleNavMeshOrFallback(activeTrashes[i].Position);
+                    targetPos = approach;
                     encodedId = 10000 + activeTrashes[i].Id;
                 }
             }
@@ -1511,7 +1845,7 @@ namespace OpenSourceTeam6.UI.Unity
             if (hasArsonist)
             {
                 urgent = true;
-                statusBuilder.Append($"[방화범! 전화기[E] {Mathf.CeilToInt(arsonistRemainingSeconds)}초]  ");
+                statusBuilder.Append($"[방화범! 전화기[E]/'신고해' {Mathf.CeilToInt(arsonistRemainingSeconds)}초]  ");
             }
             if (hasShoplifter)
             {
@@ -1532,6 +1866,18 @@ namespace OpenSourceTeam6.UI.Unity
             if (spills > 0)
             {
                 statusBuilder.Append($"[오염 {spills}곳]  ");
+            }
+            if (activeDiningCustomers.Count > 0)
+            {
+                int eatingOrWalking = 0;
+                for (int i = 0; i < activeDiningCustomers.Count; i++)
+                {
+                    if (activeDiningCustomers[i].Phase != DiningCustomerPhase.Leaving) eatingOrWalking++;
+                }
+                if (eatingOrWalking > 0)
+                {
+                    statusBuilder.Append($"[취식 손님 {eatingOrWalking}명]  ");
+                }
             }
             if (activeTrashes.Count > 0)
             {
@@ -1600,24 +1946,208 @@ namespace OpenSourceTeam6.UI.Unity
             return new Vector3(5.2f, 0f, 3.8f);
         }
 
-        private Vector3 ResolveDiningTablePosition()
+        private List<DiningSeatSlot> ResolveDiningSeatSlots()
         {
+            List<DiningSeatSlot> result = new List<DiningSeatSlot>(5);
             GameObject mapRoot = GameObject.Find("ConvenienceStore_Map");
-            if (mapRoot != null)
+            Transform tableTr = mapRoot != null ? mapRoot.transform.Find("Table_and_Stools") : null;
+            if (tableTr != null)
             {
-                Transform tableTr = mapRoot.transform.Find("Table_and_Stools");
-                if (tableTr != null)
+                Transform wallTableTr = tableTr.Find("Wall_Table");
+                Renderer wallRend = wallTableTr != null ? wallTableTr.GetComponent<Renderer>() : null;
+                if (wallRend != null)
                 {
-                    Renderer[] rends = tableTr.GetComponentsInChildren<Renderer>(true);
-                    if (rends.Length > 0)
+                    Bounds wallBounds = wallRend.bounds;
+
+                    // 전자레인지·온수기 영역 수집 (테이블 끝 기기와 음식/쓰레기 겹침 방지)
+                    List<Bounds> applianceBounds = new List<Bounds>(3);
+                    for (int i = 0; i < tableTr.childCount; i++)
                     {
-                        Bounds b = rends[0].bounds;
-                        for (int i = 1; i < rends.Length; i++) b.Encapsulate(rends[i].bounds);
-                        return new Vector3(b.center.x, Mathf.Clamp(b.max.y - 0.08f, 0.75f, 1.05f), b.center.z);
+                        Transform child = tableTr.GetChild(i);
+                        if (child == null) continue;
+                        if (child.name.StartsWith("Microwave", StringComparison.Ordinal) ||
+                            child.name.StartsWith("HotWater", StringComparison.Ordinal))
+                        {
+                            Renderer r = child.GetComponentInChildren<Renderer>(true);
+                            if (r != null) applianceBounds.Add(r.bounds);
+                        }
+                    }
+
+                    List<Bounds> stoolBoundsList = new List<Bounds>(5);
+                    for (int i = 0; i < tableTr.childCount; i++)
+                    {
+                        Transform child = tableTr.GetChild(i);
+                        if (child == null || child.name != "Stool_Seat") continue;
+                        Renderer r = child.GetComponent<Renderer>();
+                        if (r != null) stoolBoundsList.Add(r.bounds);
+                    }
+
+                    stoolBoundsList.Sort((a, b) => a.center.z.CompareTo(b.center.z));
+
+                    for (int i = 0; i < stoolBoundsList.Count; i++)
+                    {
+                        Bounds sb = stoolBoundsList[i];
+                        Vector3 toTable = new Vector3(wallBounds.center.x - sb.center.x, 0f, 0f);
+                        Vector3 facingDir = toTable.sqrMagnitude > 0.001f ? toTable.normalized : Vector3.right;
+
+                        float tableZ = Mathf.Clamp(sb.center.z, wallBounds.min.z + 0.30f, wallBounds.max.z - 0.30f);
+                        bool blockedByAppliance = false;
+                        for (int a = 0; a < applianceBounds.Count; a++)
+                        {
+                            Bounds ab = applianceBounds[a];
+                            if (tableZ >= ab.min.z - 0.18f && tableZ <= ab.max.z + 0.18f)
+                            {
+                                blockedByAppliance = true;
+                                break;
+                            }
+                        }
+                        if (blockedByAppliance) continue;
+
+                        float tableX = wallBounds.center.x - facingDir.x * (wallBounds.extents.x * 0.12f);
+                        Vector3 tableFoodPos = new Vector3(tableX, wallBounds.max.y, tableZ);
+                        Vector3 approachPos = SampleNavMeshOrFallback(new Vector3(sb.center.x - facingDir.x * 0.72f, 0f, sb.center.z));
+
+                        result.Add(new DiningSeatSlot
+                        {
+                            Index = result.Count,
+                            SeatPos = new Vector3(sb.center.x, 0f, sb.center.z),
+                            StoolTopY = sb.max.y,
+                            ApproachPos = approachPos,
+                            FacingDir = facingDir,
+                            TableFoodPos = tableFoodPos
+                        });
                     }
                 }
             }
-            return new Vector3(4.2f, 0.88f, -1.2f);
+
+            if (result.Count == 0)
+            {
+                Vector3 fallbackTable = new Vector3(8.15f, 0.90f, 0.5f);
+                result.Add(new DiningSeatSlot
+                {
+                    Index = 0,
+                    SeatPos = new Vector3(7.45f, 0f, 0.5f),
+                    StoolTopY = 0.58f,
+                    ApproachPos = SampleNavMeshOrFallback(new Vector3(6.75f, 0f, 0.5f)),
+                    FacingDir = Vector3.right,
+                    TableFoodPos = fallbackTable
+                });
+            }
+
+            return result;
+        }
+
+        private NpcCharacterRoster ResolveCharacterRoster()
+        {
+            if (cachedRoster != null) return cachedRoster;
+            if (npcPopulation == null) npcPopulation = FindAnyObjectByType<NpcPopulationController>();
+            if (npcPopulation != null)
+            {
+                FieldInfo rosterField = typeof(NpcPopulationController).GetField(
+                    "characterRoster",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                if (rosterField != null)
+                {
+                    cachedRoster = rosterField.GetValue(npcPopulation) as NpcCharacterRoster;
+                }
+            }
+            return cachedRoster;
+        }
+
+        private GameObject SpawnAnimatedEventCustomer(string objName, Vector3 position, out NpcCharacterAnimation anim)
+        {
+            anim = null;
+            NpcCharacterRoster roster = ResolveCharacterRoster();
+            if (roster != null && roster.Count > 0)
+            {
+                GameObject root = new GameObject(objName);
+                root.transform.SetParent(propsRoot, false);
+                root.transform.position = position;
+
+                anim = roster.ApplyRandom(root.transform, null);
+                if (anim != null)
+                {
+                    foreach (Behaviour b in root.GetComponentsInChildren<Behaviour>(true))
+                    {
+                        if (b != null && b.GetType().Name == "PolyMorpher")
+                        {
+                            b.enabled = false;
+                        }
+                    }
+                    return root;
+                }
+
+                Destroy(root);
+            }
+
+            return BuildDemoNpcVisual(
+                objName,
+                position,
+                new Color(0.24f, 0.52f, 0.80f, 1f),
+                new Color(0.95f, 0.82f, 0.68f, 1f));
+        }
+
+        private static Vector3[] ComputeNavPathCorners(Vector3 start, Vector3 end)
+        {
+            Vector3 s = SampleNavMeshOrFallback(start);
+            Vector3 e = SampleNavMeshOrFallback(end);
+            NavMeshPath path = new NavMeshPath();
+            if (NavMesh.CalculatePath(s, e, NavMesh.AllAreas, path) &&
+                path.corners != null &&
+                path.corners.Length > 0)
+            {
+                return path.corners;
+            }
+            return new[] { e };
+        }
+
+        private static bool AdvanceAlongCorners(
+            Transform mover,
+            Vector3[] corners,
+            ref int cornerIndex,
+            float speed,
+            float dt)
+        {
+            if (mover == null || corners == null || corners.Length == 0 || cornerIndex >= corners.Length)
+            {
+                return true;
+            }
+
+            Vector3 target = corners[cornerIndex];
+            Vector3 cur = mover.position;
+            Vector3 delta = new Vector3(target.x - cur.x, 0f, target.z - cur.z);
+            float dist = delta.magnitude;
+            if (dist <= 0.14f)
+            {
+                cornerIndex++;
+                return cornerIndex >= corners.Length;
+            }
+
+            Vector3 dir = delta / dist;
+            float step = Mathf.Min(dist, speed * dt);
+            mover.position = new Vector3(cur.x + dir.x * step, 0f, cur.z + dir.z * step);
+            Quaternion targetRot = Quaternion.LookRotation(dir, Vector3.up);
+            mover.rotation = Quaternion.RotateTowards(mover.rotation, targetRot, 540f * dt);
+            return false;
+        }
+
+        private static void AlignDiningCustomerToStool(Transform npcRoot, float stoolTopY)
+        {
+            if (npcRoot == null) return;
+            Animator anim = npcRoot.GetComponentInChildren<Animator>(true);
+            if (anim == null || !anim.isHuman) return;
+
+            Transform hips = anim.GetBoneTransform(HumanBodyBones.Hips);
+            if (hips == null) return;
+
+            float desiredHipsY = stoolTopY + 0.085f;
+            float deltaY = desiredHipsY - hips.position.y;
+            if (Mathf.Abs(deltaY) > 0.01f && Mathf.Abs(deltaY) < 0.45f)
+            {
+                Vector3 pos = npcRoot.position;
+                pos.y = Mathf.Clamp(pos.y + deltaY, -0.08f, 0.35f);
+                npcRoot.position = pos;
+            }
         }
 
         private Vector3 ResolveShelfAislePosition(string shelfName, Vector3 fallback)
@@ -1709,10 +2239,22 @@ namespace OpenSourceTeam6.UI.Unity
 
         private static GameObject CreateVisualPart(string name, Transform parent, Vector3 localPos, Vector3 localScale, Material mat)
         {
+            return CreateVisualPartWithRotation(name, parent, localPos, Quaternion.identity, localScale, mat);
+        }
+
+        private static GameObject CreateVisualPartWithRotation(
+            string name,
+            Transform parent,
+            Vector3 localPos,
+            Quaternion localRot,
+            Vector3 localScale,
+            Material mat)
+        {
             GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
             cube.name = name;
             cube.transform.SetParent(parent, false);
             cube.transform.localPosition = localPos;
+            cube.transform.localRotation = localRot;
             cube.transform.localScale = localScale;
             Collider col = cube.GetComponent<Collider>();
             if (col != null) Destroy(col);

@@ -974,57 +974,6 @@ namespace EmployeeVoice
                     Feedback(CommandFeedbackKind.Info, hadWork ? "직원에게 진행 중인 작업 중지를 요청했습니다." : "현재 진행 중인 작업이 없습니다.");
                 }
             }
-            if (!cancelledImmediately && !HasNegation(text))
-            {
-                var dailySession = GetComponent<IntegratedNpcSession>();
-                if (dailySession != null &&
-                    employee != null &&
-                    movement != null &&
-                    dailySession.TryResolveDailyEventCommand(
-                        text,
-                        employee.transform.position,
-                        out Vector3 eventTargetPos,
-                        out int eventActionId,
-                        out string eventLabel,
-                        out string eventDialogue))
-                {
-                    if (activeMove != 0 && activeMoveIsRest) CancelActiveRestMoveIfNeeded();
-                    if (activeMove != 0)
-                    {
-                        movement.Cancel(activeMove);
-                        activeMove = 0;
-                    }
-                    MoveReceipt eventReceipt = movement.RequestMove(new WorldPoint(eventTargetPos.x, eventTargetPos.y, eventTargetPos.z));
-                    if (!eventReceipt.Accepted)
-                    {
-                        badge = StaffMoveBadge.Failed;
-                        UpdateHud();
-                        Fail(CommandFeedbackKind.SystemOrMoveError, "이동 요청 거절: " + eventReceipt.RejectReason);
-                        return;
-                    }
-                    isEmployeeResting = false;
-                    activeWorkRole = StaffWorkRole.Other;
-                    activeWork = eventLabel;
-                    activeMoveAction = EmployeeAction.CLEAN;
-                    activeMoveIsRestock = false;
-                    activeMoveIsRest = false;
-                    activeMoveIsClean = true;
-                    activeCleanSpillId = eventActionId;
-                    activeRestockTarget = null;
-                    currentAction = "EVENT";
-                    badge = StaffMoveBadge.Moving;
-                    activeMove = eventReceipt.RequestId;
-                    lastArrivedMove = 0;
-                    ui.PushCommandFeedback(new VoiceCommandFeedback(
-                        CommandFeedbackKind.Accepted,
-                        eventDialogue,
-                        eventLabel,
-                        $"[알바 이벤트 대응] {eventLabel} 이동 중..."));
-                    UpdateHud();
-                    LogDecision("DAILY_EVENT");
-                    return;
-                }
-            }
             if (processing || inferenceInFlight) { Feedback(CommandFeedbackKind.Info, "이전 명령을 처리 중입니다."); return; }
             if (aiService == null) aiService = new GatewayEmployeeAiService(gatewayBaseUrl);
             processing = true;
@@ -1052,7 +1001,7 @@ namespace EmployeeVoice
                 Debug.Log("[VoiceIntegration] 명령 해석: " + intent + "|" + taskTarget + "|" + toneName + "|" + response.Reaction);
                 if (cancelledImmediately) intent = "CANCEL";
                 if (!cancelledImmediately &&
-                    (intent == "RESTOCK" || intent == "CLEAN" || intent == "CASHIER" || intent == "MOVE" || intent == "CANCEL") &&
+                    (intent == "RESTOCK" || intent == "CLEAN" || intent == "CASHIER" || intent == "EVENT" || intent == "MOVE" || intent == "CANCEL") &&
                     (IsMixedCommand(text) || HasNegation(text)))
                 { Fail(CommandFeedbackKind.Info, "중지와 새 업무를 나누어 말씀해 주세요."); return; }
                 if (intent == "CANCEL")
@@ -1158,12 +1107,40 @@ namespace EmployeeVoice
                 { Fail(CommandFeedbackKind.RecognitionFailed, "업무를 이해하지 못했습니다. 다시 말씀해 주세요."); return; }
                 if (workAction == EmployeeAction.RESTOCK && !IsRestockTarget(taskTarget))
                 { Fail(CommandFeedbackKind.Info, "어떤 상품 구역을 진열할지 다시 말씀해 주세요."); return; }
-                if (workAction != EmployeeAction.RESTOCK && taskTarget != "DEFAULT")
+                if (workAction == EmployeeAction.HANDLE_EVENT && !IsEventTarget(taskTarget))
+                { Fail(CommandFeedbackKind.Info, "어떤 매장 이벤트인지 다시 말씀해 주세요."); return; }
+                if (workAction != EmployeeAction.RESTOCK && workAction != EmployeeAction.HANDLE_EVENT && taskTarget != "DEFAULT")
                 { Fail(CommandFeedbackKind.Info, "해당 업무의 대상은 아직 지정할 수 없습니다. 다시 말씀해 주세요."); return; }
                 int targetCleanSpillId = -1;
                 Vector3? resolvedSpillPosition = null;
                 Transform workDestination = GetWorkDestination(workAction, taskTarget);
-                if (workAction == EmployeeAction.CLEAN)
+                if (workAction == EmployeeAction.HANDLE_EVENT)
+                {
+                    var integratedEvent = GetComponent<IntegratedNpcSession>();
+                    string notActiveMsg = null;
+                    if (integratedEvent != null &&
+                        integratedEvent.TryResolveClassifiedEvent(
+                            taskTarget,
+                            employee.transform.position,
+                            out Vector3 eventPos,
+                            out int eventActionId,
+                            out notActiveMsg))
+                    {
+                        resolvedSpillPosition = eventPos;
+                        targetCleanSpillId = eventActionId;
+                    }
+                    else
+                    {
+                        string fallbackLine = !string.IsNullOrEmpty(notActiveMsg) ? notActiveMsg : "현재 처리할 돌발 이벤트가 없습니다.";
+                        if (ApplyConversationToneAndCheckOverflow(tone, isInsult)) return;
+                        LogDecision("EVENT_IDLE");
+                        ui.PushVoiceStage(VoiceProcessStage.Completed, text);
+                        var notActiveDecision = new EmployeeDecision("EVENT", taskTarget, toneName, "NONE");
+                        StartDialogueRequest(text, notActiveDecision, fallbackLine, currentAction, CommandFeedbackKind.Info, request, 0, requestId);
+                        return;
+                    }
+                }
+                else if (workAction == EmployeeAction.CLEAN)
                 {
                     var integratedClean = GetComponent<IntegratedNpcSession>();
                     if (integratedClean != null)
@@ -1194,6 +1171,11 @@ namespace EmployeeVoice
                     return;
                 }
                 if (activeMove != 0 && activeMoveIsRest) CancelActiveRestMoveIfNeeded();
+                if (activeMove != 0 && workAction == EmployeeAction.HANDLE_EVENT)
+                {
+                    movement.Cancel(activeMove);
+                    activeMove = 0;
+                }
                 if (activeMove != 0) { Fail(CommandFeedbackKind.Info, "직원이 이미 이동 중입니다. 먼저 취소해 주세요."); return; }
                 EmployeeAction action = SelectTeamReaction(personality, proposal, random.NextDouble());
                 LogDecision(action.ToString());
@@ -1230,11 +1212,16 @@ namespace EmployeeVoice
                     CommandFeedbackKind.Accepted, request, cancellation.Token, requestId);
                 if (!workDialogueOk || !IsCurrent(request)) return;
                 if (activeMove != 0 && activeMoveIsRest) CancelActiveRestMoveIfNeeded();
+                if (activeMove != 0 && workAction == EmployeeAction.HANDLE_EVENT)
+                {
+                    movement.Cancel(activeMove);
+                    activeMove = 0;
+                }
                 if (activeMove != 0) return;
 
                 Vector3 position = workAction == EmployeeAction.CASHIER
                     ? new Vector3(-6.155f, 0f, -3.1f)
-                    : (workAction == EmployeeAction.CLEAN && resolvedSpillPosition.HasValue
+                    : ((workAction == EmployeeAction.CLEAN || workAction == EmployeeAction.HANDLE_EVENT) && resolvedSpillPosition.HasValue
                         ? resolvedSpillPosition.Value
                         : workDestination.position);
                 MoveReceipt receipt = movement.RequestMove(new WorldPoint(position.x, position.y, position.z));
@@ -1242,7 +1229,7 @@ namespace EmployeeVoice
                 { badge = StaffMoveBadge.Failed; UpdateHud(); Fail(CommandFeedbackKind.SystemOrMoveError, "이동 요청 거절: " + receipt.RejectReason); return; }
                 isEmployeeResting = false;
                 activeMoveIsRest = false;
-                activeMoveIsClean = workAction == EmployeeAction.CLEAN && targetCleanSpillId >= 0;
+                activeMoveIsClean = (workAction == EmployeeAction.CLEAN || workAction == EmployeeAction.HANDLE_EVENT) && targetCleanSpillId >= 0;
                 activeCleanSpillId = activeMoveIsClean ? targetCleanSpillId : -1;
                 activeMove = receipt.RequestId;
                 lastArrivedMove = 0;
@@ -1394,6 +1381,7 @@ namespace EmployeeVoice
                 case EmployeeAction.CLEAN: return "네, 청소할게요.";
                 case EmployeeAction.HANDLE_PAYMENT: return "네, 계산할게요.";
                 case EmployeeAction.CASHIER: return "네, 계산대를 맡을게요.";
+                case EmployeeAction.HANDLE_EVENT: return "네, 바로 처리할게요.";
                 case EmployeeAction.ACCEPT_NORMAL: return "네, 할게요.";
                 case EmployeeAction.ACCEPT_COMPLAIN: return "하기 싫지만 할게요.";
                 case EmployeeAction.MISTAKE: return "네, 해볼게요.";
@@ -1433,9 +1421,11 @@ namespace EmployeeVoice
         {
             proposal = default;
             if (!TryMapTone(tone, out _)) return false;
-            if (intent == "RESTOCK" || intent == "CLEAN" || intent == "CASHIER")
+            if (intent == "RESTOCK" || intent == "CLEAN" || intent == "CASHIER" || intent == "EVENT")
             {
-                if (intent == "RESTOCK" ? !IsRestockTarget(target) : target != "DEFAULT") return false;
+                if (intent == "RESTOCK" && !IsRestockTarget(target)) return false;
+                if (intent == "EVENT" && !IsEventTarget(target)) return false;
+                if ((intent == "CLEAN" || intent == "CASHIER") && target != "DEFAULT") return false;
                 return Enum.TryParse(reaction, false, out proposal) && string.Equals(reaction, proposal.ToString(), StringComparison.Ordinal) &&
                     (proposal == EmployeeAction.ACCEPT_NORMAL || proposal == EmployeeAction.ACCEPT_COMPLAIN ||
                      proposal == EmployeeAction.SLACK_OFF || proposal == EmployeeAction.REFUSE_EMOTION);
@@ -1706,6 +1696,7 @@ namespace EmployeeVoice
                     return StoreCommandIntent.Checkout;
                 case EmployeeAction.RESTOCK:
                 case EmployeeAction.CLEAN:
+                case EmployeeAction.HANDLE_EVENT:
                     return StoreCommandIntent.Restock;
                 default:
                     return StoreCommandIntent.Unsupported;
@@ -1722,6 +1713,7 @@ namespace EmployeeVoice
                 case EmployeeAction.RESTOCK:
                     return StaffWorkRole.Restock;
                 case EmployeeAction.CLEAN:
+                case EmployeeAction.HANDLE_EVENT:
                     return StaffWorkRole.Other;
                 default:
                     return StaffWorkRole.Idle;
@@ -1739,6 +1731,7 @@ namespace EmployeeVoice
                 case "CLEAN": action = EmployeeAction.CLEAN; return true;
                 case "HANDLE_PAYMENT": action = EmployeeAction.CASHIER; return true; // Compatibility with older callers.
                 case "CASHIER": action = EmployeeAction.CASHIER; return true;
+                case "EVENT": action = EmployeeAction.HANDLE_EVENT; return true;
                 default: action = default; return false;
             }
         }
@@ -1751,6 +1744,7 @@ namespace EmployeeVoice
                 case EmployeeAction.CLEAN: return "청소";
                 case EmployeeAction.HANDLE_PAYMENT: return "계산";
                 case EmployeeAction.CASHIER: return "캐셔";
+                case EmployeeAction.HANDLE_EVENT: return "돌발 이벤트 대응";
                 default: return "알 수 없는";
             }
         }
@@ -1758,8 +1752,25 @@ namespace EmployeeVoice
         public static bool IsRestockTarget(string target) => target == "SNACK" || target == "RAMEN" ||
             target == "DAILY_GOODS" || target == "ICE_CREAM" || target == "WALK_IN" || target == "HOT_FOOD";
 
+        public static bool IsEventTarget(string target) => target == "CIGARETTE" || target == "DINING_TRASH" ||
+            target == "MESSY_SHELF" || target == "DRAIN_FLOOD" || target == "CATCH_THIEF" || target == "CALL_POLICE";
+
         private static string WorkDescription(EmployeeAction work, string target)
         {
+            if (work == EmployeeAction.HANDLE_EVENT)
+            {
+                switch (target)
+                {
+                    case "CIGARETTE": return "담배 응대";
+                    case "DINING_TRASH": return "취식 쓰레기 정리";
+                    case "MESSY_SHELF": return "매대 난장판 정리";
+                    case "DRAIN_FLOOD": return "배수구 물 빼기";
+                    case "CATCH_THIEF": return "도둑 검거";
+                    case "CALL_POLICE": return "방화범 112 신고";
+                    default: return "돌발 이벤트 대응";
+                }
+            }
+
             if (work != EmployeeAction.RESTOCK) return WorkName(work);
             switch (target)
             {

@@ -113,55 +113,90 @@ namespace EmployeeVoice
             return false;
         }
 
-        public bool TryResolveDailyEventCommand(
-            string text,
+        /// <summary>
+        /// LLM이 EVENT 인텐트로 분류한 대상(target)을 현재 매장에서 실제 활성화된 이벤트 좌표와 액션 ID로 변환한다.
+        /// 키워드 매칭이 아니라 AI가 판단한 target을 받아 이동/처리할 대상만 연결한다.
+        /// </summary>
+        public bool TryResolveClassifiedEvent(
+            string eventTarget,
             Vector3 employeePos,
             out Vector3 targetPos,
             out int encodedActionId,
-            out string taskLabel,
-            out string dialogue)
+            out string notActiveMessage)
         {
             targetPos = Vector3.zero;
             encodedActionId = -1;
-            taskLabel = null;
-            dialogue = null;
-            if (string.IsNullOrWhiteSpace(text) || EnsureInventory() == null) return false;
+            notActiveMessage = "현재 해당 돌발 이벤트가 발생해 있지 않습니다.";
+            if (string.IsNullOrWhiteSpace(eventTarget) || EnsureInventory() == null) return false;
 
             StoreDailyEventsController events = inventory.DailyEventsController;
             if (events == null) return false;
 
-            if (events.HasShoplifter && (text.Contains("도둑") || text.Contains("잡아")))
+            switch (eventTarget)
             {
-                if (events.TryGetShoplifterPosition(out Vector3 thiefPos))
-                {
+                case "CALL_POLICE":
+                    if (!events.HasArsonist)
+                    {
+                        notActiveMessage = "현재 신고할 방화범이 없습니다.";
+                        return false;
+                    }
+                    targetPos = events.GetEmergencyPhoneEmployeePosition();
+                    encodedActionId = 60000;
+                    return true;
+
+                case "CATCH_THIEF":
+                    if (!events.HasShoplifter || !events.TryGetShoplifterPosition(out Vector3 thiefPos))
+                    {
+                        notActiveMessage = "현재 매장 안에 붙잡을 도둑이 없습니다.";
+                        return false;
+                    }
                     targetPos = thiefPos;
                     encodedActionId = 40000;
-                    taskLabel = "도둑 검거";
-                    dialogue = "네! 도둑 잡으러 바로 갈게요!";
                     return true;
-                }
-            }
 
-            if ((events.IsRainStormActive || events.FloodLevel01 > 0.01f) &&
-                (text.Contains("배수") || text.Contains("물 빼") || text.Contains("물빼")))
-            {
-                targetPos = events.GetFloorDrainPosition();
-                encodedActionId = 30000;
-                taskLabel = "배수구 물 빼기";
-                dialogue = "네, 배수구 가서 물 빼고 올게요!";
-                return true;
-            }
+                case "DRAIN_FLOOD":
+                    if (!events.IsRainStormActive && events.FloodLevel01 <= 0.01f)
+                    {
+                        notActiveMessage = "현재 배수구에서 뺄 물이 없습니다.";
+                        return false;
+                    }
+                    targetPos = events.GetFloorDrainPosition();
+                    encodedActionId = 30000;
+                    return true;
 
-            if (events.HasCigaretteOrder && text.Contains("담배"))
-            {
-                targetPos = new Vector3(-5.85f, 0f, -3.05f);
-                encodedActionId = 50000;
-                taskLabel = "담배 응대";
-                dialogue = "네, 손님 담배 꺼내서 계산해드릴게요!";
-                return true;
-            }
+                case "CIGARETTE":
+                    if (!events.HasCigaretteOrder)
+                    {
+                        notActiveMessage = "현재 담배를 주문한 손님이 없습니다.";
+                        return false;
+                    }
+                    targetPos = events.GetCigaretteEmployeePosition();
+                    encodedActionId = 50000;
+                    return true;
 
-            return false;
+                case "MESSY_SHELF":
+                    if (!events.TryGetNearestMessyShelf(employeePos, out Vector3 shelfPos, out int shelfActionId))
+                    {
+                        notActiveMessage = "현재 어지러진 매대가 없습니다.";
+                        return false;
+                    }
+                    targetPos = shelfPos;
+                    encodedActionId = shelfActionId;
+                    return true;
+
+                case "DINING_TRASH":
+                    if (!events.TryGetNearestDiningTrash(employeePos, out Vector3 trashPos, out int trashActionId))
+                    {
+                        notActiveMessage = "현재 취식 테이블에 치울 쓰레기가 없습니다.";
+                        return false;
+                    }
+                    targetPos = trashPos;
+                    encodedActionId = trashActionId;
+                    return true;
+
+                default:
+                    return false;
+            }
         }
 
         public bool TryCompleteClean(int spillId, Vector3 employeePosition, out int remainingSpills)
@@ -172,6 +207,10 @@ namespace EmployeeVoice
             StoreDailyEventsController events = inventory.DailyEventsController;
             if (events != null)
             {
+                if (spillId == 60000)
+                {
+                    return events.TryCallPoliceForArsonistByEmployee();
+                }
                 if (spillId == 40000)
                 {
                     return events.TryCatchShoplifter(byEmployee: true);

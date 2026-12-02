@@ -141,6 +141,24 @@ internal sealed partial class TestSuite
                 "Gemini classify failed.");
             Pass("gemini classify with thinkingBudget=0 and header key");
 
+            var eventClassifyReq = Request("방화범이야 빨리 신고해");
+            geminiUpstream.Output(Decision("EVENT", "CALL_POLICE", "URGENT", "ACCEPT_NORMAL").ToJsonString());
+            var eventClassifyResp = await PostAsync(client, Classify, eventClassifyReq.ToJsonString());
+            Require(eventClassifyResp.Status == 200 &&
+                    (string?)eventClassifyResp.Body["intent"] == "EVENT" &&
+                    (string?)eventClassifyResp.Body["target"] == "CALL_POLICE",
+                "Gemini EVENT classify failed.");
+            Pass("gemini classify supports EVENT/CALL_POLICE");
+
+            var idleEventDialogueReq = Request("방화범이야 빨리 신고해");
+            idleEventDialogueReq["decision"] = Decision("EVENT", "CALL_POLICE", "URGENT", "NONE");
+            geminiUpstream.Output("사장님, 지금은 매장에 방화범이 안 보이는데요?");
+            var idleEventDialogueResp = await PostAsync(client, Dialogue, idleEventDialogueReq.ToJsonString());
+            Require(idleEventDialogueResp.Status == 200 &&
+                    (string?)idleEventDialogueResp.Body["dialogue"] == "사장님, 지금은 매장에 방화범이 안 보이는데요?",
+                "Gemini inactive EVENT dialogue failed.");
+            Pass("gemini dialogue supports inactive EVENT with reaction=NONE");
+
             var dialogueReq = Request("라면 채워");
             dialogueReq["decision"] = Decision("RESTOCK", "RAMEN", "NEUTRAL", "ACCEPT_NORMAL");
             geminiUpstream.Output("네, 바로 라면 채울게요!\n");

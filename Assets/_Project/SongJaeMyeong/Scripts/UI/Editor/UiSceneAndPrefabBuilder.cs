@@ -5231,7 +5231,7 @@ namespace OpenSourceTeam6.UI.Editor
                     Transform slot = FindOrCreateWaypoint(
                         npcRoot,
                         $"QueueSlot_{i}",
-                        new Vector3(UnifiedCheckoutPos.x + 0.90f + i * 0.80f, 0f, UnifiedCheckoutPos.z));
+                        new Vector3(UnifiedCheckoutPos.x + 1.10f + i * 1.00f, 0f, UnifiedCheckoutPos.z));
                     slotsProp.GetArrayElementAtIndex(i).objectReferenceValue = slot;
                 }
             }
@@ -5277,7 +5277,7 @@ namespace OpenSourceTeam6.UI.Editor
                 FindOrCreateWaypoint(
                     root,
                     $"QueueSlot_{i}",
-                    new Vector3(UnifiedCheckoutPos.x + 0.90f + i * 0.80f, 0f, UnifiedCheckoutPos.z));
+                    new Vector3(UnifiedCheckoutPos.x + 1.10f + i * 1.00f, 0f, UnifiedCheckoutPos.z));
             }
 
             checkoutLookWp = FindOrCreateWaypoint(root, "Checkout_LookTarget", UnifiedCheckoutLookPos);

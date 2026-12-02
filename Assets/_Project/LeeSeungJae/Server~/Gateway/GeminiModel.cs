@@ -48,7 +48,7 @@ internal sealed class GeminiModel(IHttpClientFactory clients, IConfiguration con
         properties = new
         {
             intent = Choice(Decision.Intents),
-            target = Choice([.. Decision.Products, "DEFAULT", "CLICKED", "NONE"]),
+            target = Choice([.. Decision.Products, .. Decision.EventTargets, "DEFAULT", "CLICKED", "NONE"]),
             tone = Choice(Decision.Tones),
             reaction = Choice([.. Decision.WorkReactions, "NONE"])
         },

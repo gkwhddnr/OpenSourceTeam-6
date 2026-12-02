@@ -83,7 +83,7 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     string slotName = $"QueueSlot_{i}";
                     Transform slotTr = npcPopulation.transform.Find(slotName);
-                    Vector3 desired = new Vector3(checkoutPos.x + 0.90f + i * 0.80f, 0f, checkoutPos.z);
+                    Vector3 desired = new Vector3(checkoutPos.x + 1.10f + i * 1.00f, 0f, checkoutPos.z);
                     if (slotTr == null)
                     {
                         GameObject slotObj = new GameObject(slotName);
