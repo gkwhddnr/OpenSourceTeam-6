@@ -234,6 +234,18 @@ namespace EmployeeVoice
             return inventory.TryCleanSpillByEmployee(spillId, employeePosition, out remainingSpills);
         }
 
+        public bool UpdateEmployeeSpillCleaning(int spillId, Vector3 employeePosition, float progress01, bool isCleaning)
+        {
+            if (EnsureInventory() == null) return false;
+            return inventory.UpdateEmployeeSpillCleaning(spillId, employeePosition, progress01, isCleaning);
+        }
+
+        public void SetEmployeeSweepAudioActive(bool active)
+        {
+            if (EnsureInventory() == null) return;
+            inventory.SetEmployeeSweepAudioActive(active);
+        }
+
         private static string ToTargetCode(StoreItemCategory category)
         {
             switch (category)

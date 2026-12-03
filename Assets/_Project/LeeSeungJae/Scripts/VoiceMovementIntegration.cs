@@ -109,9 +109,12 @@ namespace EmployeeVoice
         private Vector3 employeeHomeRestPosition;
         private bool hasEmployeeHomeRestPosition;
         private bool activeMoveIsRest;
+        private const float EmployeeFloorCleanDurationSeconds = 2.6f;
         private bool activeMoveIsClean;
         private int activeCleanSpillId = -1;
+        private int pendingCleanFinishSpillId = -1;
         private float cleanAnimationRemaining;
+        private float cleanAnimationTotalDuration = EmployeeFloorCleanDurationSeconds;
         private EmployeePersonalityProfile currentProfile = EmployeePersonalityProfile.CreatePreset1Diligent();
         private float stressFloat = 20f;
         private float fatigueFloat = 10f;
@@ -349,7 +352,7 @@ namespace EmployeeVoice
         {
             CancelWork();
             isEmployeeResting = false;
-            cleanAnimationRemaining = 0f;
+            StopEmployeeCleaningPhase();
             employeeAnimation?.SetPaused(false);
             EmotionStatRates demoRates = EmotionStatRates.CreateDemoDefault();
             stressFloat = currentProfile.InitialStress;
@@ -786,6 +789,10 @@ namespace EmployeeVoice
             float horizontalSpeedSquared = velocity.X * velocity.X + velocity.Z * velocity.Z;
             if (horizontalSpeedSquared > 0.01f)
             {
+                if (cleanAnimationRemaining > 0f || pendingCleanFinishSpillId >= 0)
+                {
+                    StopEmployeeCleaningPhase();
+                }
                 isEmployeeResting = false;
                 if (employeeAnimation.CurrentState != NpcAnimationState.Walk)
                     employeeAnimation.Play(NpcAnimationState.Walk);
@@ -795,11 +802,60 @@ namespace EmployeeVoice
             if (cleanAnimationRemaining > 0f)
             {
                 cleanAnimationRemaining = Mathf.Max(0f, cleanAnimationRemaining - Time.deltaTime);
-                if (cleanAnimationRemaining > 0f && employeeAnimation.CanPlay(NpcAnimationState.Clean))
+                float totalDur = Mathf.Max(0.1f, cleanAnimationTotalDuration);
+                float progress01 = Mathf.Clamp01(1f - (cleanAnimationRemaining / totalDur));
+                var integratedClean = GetComponent<IntegratedNpcSession>();
+
+                if (pendingCleanFinishSpillId >= 0)
                 {
-                    if (employeeAnimation.CurrentState != NpcAnimationState.Clean)
+                    bool stillExists = integratedClean != null &&
+                        integratedClean.UpdateEmployeeSpillCleaning(
+                            pendingCleanFinishSpillId,
+                            employee.transform.position,
+                            progress01,
+                            isCleaning: cleanAnimationRemaining > 0f);
+                    if (!stillExists && cleanAnimationRemaining > 0f)
+                    {
+                        // 점장이 먼저 청소를 끝냈을 경우 즉시 청소 모션·사운드 종료
+                        StopEmployeeCleaningPhase();
+                        activeWorkRole = StaffWorkRole.Idle;
+                        UpdateHud();
+                        return;
+                    }
+                }
+
+                if (cleanAnimationRemaining > 0f)
+                {
+                    if (employeeAnimation.CanPlay(NpcAnimationState.Clean) &&
+                        employeeAnimation.CurrentState != NpcAnimationState.Clean)
+                    {
                         employeeAnimation.Play(NpcAnimationState.Clean);
+                    }
                     return;
+                }
+
+                // 2.6초 청소 모션 완료 시 실제 바닥 오염 제거 및 사운드 종료
+                if (pendingCleanFinishSpillId >= 0)
+                {
+                    int completedSpillId = pendingCleanFinishSpillId;
+                    pendingCleanFinishSpillId = -1;
+                    integratedClean?.UpdateEmployeeSpillCleaning(completedSpillId, employee.transform.position, 1f, isCleaning: false);
+                    int remainingSpills = 0;
+                    bool cleaned = integratedClean != null &&
+                        integratedClean.TryCompleteClean(completedSpillId, employee.transform.position, out remainingSpills);
+                    activeWorkRole = StaffWorkRole.Idle;
+                    string cleanMsg = cleaned
+                        ? (remainingSpills > 0
+                            ? $"바닥 오염 청소를 완료했습니다. (남은 오염 {remainingSpills}곳)"
+                            : "바닥 오염 청소를 완료했습니다.")
+                        : "해당 오염은 이미 처리되었습니다.";
+                    Feedback(CommandFeedbackKind.Accepted, cleanMsg);
+                    UpdateHud();
+                    if (cleaned) ApplyTaskCompletionStressAndFatigue(StaffWorkRole.Other);
+                }
+                else
+                {
+                    integratedClean?.SetEmployeeSweepAudioActive(false);
                 }
             }
 
@@ -1911,26 +1967,55 @@ namespace EmployeeVoice
                     }
                     else if (finishedClean && integratedStore != null)
                     {
-                        if (finishedCleanSpillId < 30000)
-                        {
-                            cleanAnimationRemaining = 1.4f;
-                        }
-                        bool cleaned = integratedStore.TryCompleteClean(finishedCleanSpillId, employee.transform.position, out int remainingSpills);
-                        activeWorkRole = StaffWorkRole.Idle;
                         if (finishedCleanSpillId < 10000)
                         {
-                            string cleanMsg = cleaned
-                                ? (remainingSpills > 0
-                                    ? $"바닥 오염 청소를 완료했습니다. (남은 오염 {remainingSpills}곳)"
-                                    : "바닥 오염 청소를 완료했습니다.")
-                                : "해당 오염은 이미 처리되었습니다.";
-                            Feedback(CommandFeedbackKind.Accepted, cleanMsg);
+                            // 바닥 오염은 도착 후 2.6초 동안 빗자루 청소 모션·사운드·실시간 닦기를 진행한 뒤 완료한다.
+                            cleanAnimationTotalDuration = EmployeeFloorCleanDurationSeconds;
+                            cleanAnimationRemaining = EmployeeFloorCleanDurationSeconds;
+                            pendingCleanFinishSpillId = finishedCleanSpillId;
+                            activeWorkRole = StaffWorkRole.Other;
+                            if (employeeAnimation != null && employeeAnimation.CanPlay(NpcAnimationState.Clean))
+                            {
+                                employeeAnimation.Play(NpcAnimationState.Clean);
+                            }
+                            bool started = integratedStore.UpdateEmployeeSpillCleaning(
+                                pendingCleanFinishSpillId,
+                                employee.transform.position,
+                                0.02f,
+                                isCleaning: true);
+                            if (!started)
+                            {
+                                StopEmployeeCleaningPhase();
+                                activeWorkRole = StaffWorkRole.Idle;
+                                Feedback(CommandFeedbackKind.Info, "해당 오염은 이미 처리되었습니다.");
+                            }
+                            else
+                            {
+                                Feedback(CommandFeedbackKind.Accepted, "바닥 오염을 닦고 있습니다...");
+                            }
                         }
-                        else if (!cleaned)
+                        else
                         {
-                            Feedback(CommandFeedbackKind.Info, $"{finishedWork} 이벤트가 이미 종료되었습니다.");
+                            if (finishedCleanSpillId < 30000)
+                            {
+                                cleanAnimationTotalDuration = 2.4f;
+                                cleanAnimationRemaining = 2.4f;
+                                pendingCleanFinishSpillId = -1;
+                                if (employeeAnimation != null && employeeAnimation.CanPlay(NpcAnimationState.Clean))
+                                {
+                                    employeeAnimation.Play(NpcAnimationState.Clean);
+                                }
+                                integratedStore.SetEmployeeSweepAudioActive(true);
+                            }
+                            bool cleaned = integratedStore.TryCompleteClean(finishedCleanSpillId, employee.transform.position, out _);
+                            activeWorkRole = StaffWorkRole.Idle;
+                            if (!cleaned)
+                            {
+                                StopEmployeeCleaningPhase();
+                                Feedback(CommandFeedbackKind.Info, $"{finishedWork} 이벤트가 이미 종료되었습니다.");
+                            }
+                            if (cleaned && ApplyTaskCompletionStressAndFatigue(StaffWorkRole.Other)) return;
                         }
-                        if (cleaned && ApplyTaskCompletionStressAndFatigue(StaffWorkRole.Other)) return;
                     }
                     else
                     {
@@ -2073,13 +2158,21 @@ namespace EmployeeVoice
             }
         }
 
+        private void StopEmployeeCleaningPhase()
+        {
+            cleanAnimationRemaining = 0f;
+            pendingCleanFinishSpillId = -1;
+            var integratedClean = GetComponent<IntegratedNpcSession>();
+            integratedClean?.SetEmployeeSweepAudioActive(false);
+        }
+
         private void CancelWork()
         {
             isEmployeeResting = false;
             activeMoveIsRest = false;
             activeMoveIsClean = false;
             activeCleanSpillId = -1;
-            cleanAnimationRemaining = 0f;
+            StopEmployeeCleaningPhase();
             generation++;
             lastArrivedMove = 0;
             processing = false;
@@ -2147,7 +2240,7 @@ namespace EmployeeVoice
             activeMoveIsRest = false;
             activeMoveIsClean = false;
             activeCleanSpillId = -1;
-            cleanAnimationRemaining = 0f;
+            StopEmployeeCleaningPhase();
             employeeAnimation?.SetPaused(false);
             generation++;
             personaEvaluationClient?.Dispose();

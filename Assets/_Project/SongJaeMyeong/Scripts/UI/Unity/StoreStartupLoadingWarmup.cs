@@ -257,7 +257,9 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 "TimeCelestials/SkyOverlay",
                 "TimeCelestials/RainStreak",
-                "TimeCelestials/RainSplash"
+                "TimeCelestials/RainSplash",
+                "Spills/URP_DirtyWaterSpill",
+                "Weather/URP_StoreFloodWater"
             };
             for (int i = 0; i < resourceShaders.Length && targetList.Count < MaxNonCharacterProxyCount; i++)
             {
@@ -267,6 +269,18 @@ namespace OpenSourceTeam6.UI.Unity
                 Material mat = new Material(s) { name = "Warmup_" + resourceShaders[i] };
                 transientMaterials.Add(mat);
                 TryAddUniqueMaterial(mat, seenVariantKeys, targetList);
+            }
+
+            Material spillResourceMat = Resources.Load<Material>("Spills/Mat_DirtyWaterSpill");
+            if (spillResourceMat != null && targetList.Count < MaxNonCharacterProxyCount)
+            {
+                TryAddUniqueMaterial(spillResourceMat, seenVariantKeys, targetList);
+            }
+
+            Material floodResourceMat = Resources.Load<Material>("Weather/Mat_StoreFloodWater");
+            if (floodResourceMat != null && targetList.Count < MaxNonCharacterProxyCount)
+            {
+                TryAddUniqueMaterial(floodResourceMat, seenVariantKeys, targetList);
             }
 
             Shader urpUnlit = Shader.Find("Universal Render Pipeline/Unlit");

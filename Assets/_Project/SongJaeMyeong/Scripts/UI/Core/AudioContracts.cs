@@ -41,7 +41,14 @@ namespace OpenSourceTeam6.UI.Core
 
         // 추후 캐릭터 모션(AnimationEvent) 및 매장 상호작용 연동용
         EmployeeFootstep = 20,
-        ItemPickupOrPlace = 21
+        ItemPickupOrPlace = 21,
+        SpillSplash = 22,
+        SpillSplashSmall = 23,
+        SpillSweep = 24,
+        DiningEatChips = 25,
+        DiningDrink = 26,
+        DiningBurp = 27,
+        RainAmbience = 28
     }
 
     /// <summary>

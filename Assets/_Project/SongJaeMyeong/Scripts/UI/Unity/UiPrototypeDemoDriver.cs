@@ -257,7 +257,7 @@ namespace OpenSourceTeam6.UI.Unity
                     $"TIME_SKIP ({clock} · {phase})",
                     $"게임 시간을 4시간 빠르게 진행했습니다. 현재 시각: {clock} ({phase})"));
             }
-            else if (kb.f8Key.wasPressedThisFrame)
+            else if (kb.f8Key.wasPressedThisFrame && FindAnyObjectByType<StoreDayEventDebugController>() == null)
             {
                 bool nextRain = !uiController.IsRainWeather;
                 uiController.SetRainWeather(nextRain);
@@ -561,7 +561,7 @@ namespace OpenSourceTeam6.UI.Unity
                     $"TIME_SKIP ({clock} · {phase})",
                     $"게임 시간을 4시간 빠르게 진행했습니다. 현재 시각: {clock} ({phase})"));
             }
-            else if (kb.f8Key.wasPressedThisFrame)
+            else if (kb.f8Key.wasPressedThisFrame && FindAnyObjectByType<StoreDayEventDebugController>() == null)
             {
                 bool nextRain = !uiController.IsRainWeather;
                 uiController.SetRainWeather(nextRain);

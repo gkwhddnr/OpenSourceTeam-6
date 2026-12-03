@@ -76,6 +76,8 @@ namespace OpenSourceTeam6.UI.Unity
         private CanvasGroup transitionFadeOverlay;
         private CanvasGroup transitionDayTitleGroup;
         private Text transitionDayTitleText;
+        private GameObject cameraBlackoutQuad;
+        private Material cameraBlackoutMaterial;
         private Coroutine activeFadeCoroutine;
         private bool isTransitionFading;
         private bool isDayBannerAudioHold;
@@ -340,6 +342,7 @@ namespace OpenSourceTeam6.UI.Unity
         private void Update()
         {
             FlushPendingScreenLock();
+            SyncRainAmbienceAudio();
             if (!IsPersonaSetupOpen && !IsCommandOverlayOpen)
             {
                 KoreanImeInputFieldHelper.SetImeCompositionMode(IMECompositionMode.Off);
@@ -381,6 +384,19 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 RefreshTopBar();
             }
+
+            float transitionAlpha = isTransitionFading && transitionFadeOverlay != null
+                ? transitionFadeOverlay.alpha
+                : 0f;
+            float bootAlpha = onboardingController != null
+                ? onboardingController.BootIntroBackdropAlpha
+                : 0f;
+            UpdateCameraBlackoutCurtain(Mathf.Max(transitionAlpha, bootAlpha));
+        }
+
+        private void OnDestroy()
+        {
+            DestroyCameraBlackoutCurtain();
         }
 
         public void BindTimeSystem(BusinessTimeController timeController, TimeEnvironmentController environmentController = null)
@@ -397,6 +413,25 @@ namespace OpenSourceTeam6.UI.Unity
 
             SyncTimeSystemPauseState();
             RefreshTopBar();
+        }
+
+        private void SyncRainAmbienceAudio()
+        {
+            if (audioManager == null) return;
+
+            bool shouldRainSound =
+                CurrentMode == UiScreenMode.InGame &&
+                !isTransitionFading &&
+                !StoreStartupLoadingWarmup.IsWarmingUp &&
+                IsRainWeather;
+            bool pauseRain = shouldRainSound && (IsPauseMenuOpen || IsSettingsOpen);
+
+            audioManager.SetRainAmbienceTarget(
+                shouldRainSound,
+                fadeInSeconds: 2.8f,
+                fadeOutSeconds: 2.8f,
+                maxVolumeScale: 0.72f);
+            audioManager.SetRainAmbiencePaused(pauseRain);
         }
 
         public void SetRainWeather(bool isRain)
@@ -1643,6 +1678,12 @@ namespace OpenSourceTeam6.UI.Unity
             SyncTimeSystemPauseState();
             fadeGroup.transform.SetAsLastSibling();
             fadeGroup.gameObject.SetActive(true);
+            Canvas fadeCanvas = fadeGroup.GetComponent<Canvas>();
+            if (fadeCanvas != null)
+            {
+                fadeCanvas.overrideSorting = true;
+                fadeCanvas.sortingOrder = 32000;
+            }
             fadeGroup.blocksRaycasts = true;
 
             if (transitionDayTitleGroup != null)
@@ -1660,11 +1701,14 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     elapsed += Time.unscaledDeltaTime;
                     float t = Mathf.Clamp01(elapsed / fadeOutDuration);
-                    fadeGroup.alpha = Mathf.SmoothStep(0f, 1f, t);
+                    float alpha = Mathf.SmoothStep(0f, 1f, t);
+                    fadeGroup.alpha = alpha;
+                    UpdateCameraBlackoutCurtain(alpha);
                     yield return null;
                 }
             }
             fadeGroup.alpha = 1f;
+            UpdateCameraBlackoutCurtain(1f);
 
             bool hasDayBanner = !string.IsNullOrWhiteSpace(dayBannerText) && transitionDayTitleGroup != null && transitionDayTitleText != null;
             if (hasDayBanner)
@@ -1675,6 +1719,7 @@ namespace OpenSourceTeam6.UI.Unity
 
             // 2. 암전 상태에서 다음 일차·카메라·상태 전환 수행 및 1일차 배너 뒤에서 셰이더 사전 워밍업 시작
             onMidpoint?.Invoke();
+            UpdateCameraBlackoutCurtain(1f);
             SyncTimeSystemPauseState();
 
             bool startedWarmup = false;
@@ -1761,7 +1806,9 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     elapsed += Time.unscaledDeltaTime;
                     float t = Mathf.Clamp01(elapsed / fadeInDuration);
-                    fadeGroup.alpha = Mathf.SmoothStep(1f, 0f, t);
+                    float alpha = Mathf.SmoothStep(1f, 0f, t);
+                    fadeGroup.alpha = alpha;
+                    UpdateCameraBlackoutCurtain(alpha);
                     yield return null;
                 }
             }
@@ -1769,6 +1816,7 @@ namespace OpenSourceTeam6.UI.Unity
             fadeGroup.alpha = 0f;
             fadeGroup.blocksRaycasts = false;
             fadeGroup.gameObject.SetActive(false);
+            UpdateCameraBlackoutCurtain(0f);
             isTransitionFading = false;
             isDayBannerAudioHold = false;
             activeFadeCoroutine = null;
@@ -1805,18 +1853,40 @@ namespace OpenSourceTeam6.UI.Unity
             }
             else
             {
-                overlayObj = new GameObject("TransitionFadeOverlay", typeof(RectTransform), typeof(Image), typeof(CanvasGroup));
+                overlayObj = new GameObject("TransitionFadeOverlay", typeof(RectTransform), typeof(Image), typeof(CanvasGroup), typeof(Canvas), typeof(GraphicRaycaster));
                 overlayObj.transform.SetParent(transform, false);
-                RectTransform rt = overlayObj.GetComponent<RectTransform>();
-                rt.anchorMin = Vector2.zero;
-                rt.anchorMax = Vector2.one;
-                rt.pivot = new Vector2(0.5f, 0.5f);
-                rt.anchoredPosition = Vector2.zero;
-                rt.sizeDelta = Vector2.zero;
+            }
 
-                Image bg = overlayObj.GetComponent<Image>();
-                bg.color = Color.black;
-                bg.raycastTarget = true;
+            // CanvasScaler 서브픽셀 반올림으로 상단/가장자리 1px 틈이 생기지 않도록
+            // 대칭 오버스캔(-128/+128)과 최상위 sortingOrder(32000)로 화면 전체를 빈틈없이 암전
+            RectTransform rt = overlayObj.GetComponent<RectTransform>();
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.offsetMin = new Vector2(-128f, -128f);
+            rt.offsetMax = new Vector2(128f, 128f);
+            rt.localScale = Vector3.one;
+
+            Image bg = overlayObj.GetComponent<Image>();
+            if (bg == null)
+            {
+                bg = overlayObj.AddComponent<Image>();
+            }
+            bg.sprite = null;
+            bg.color = Color.black;
+            bg.raycastTarget = true;
+
+            Canvas overlayCanvas = overlayObj.GetComponent<Canvas>();
+            if (overlayCanvas == null)
+            {
+                overlayCanvas = overlayObj.AddComponent<Canvas>();
+            }
+            overlayCanvas.overrideSorting = true;
+            overlayCanvas.sortingOrder = 32000;
+
+            if (overlayObj.GetComponent<GraphicRaycaster>() == null)
+            {
+                overlayObj.AddComponent<GraphicRaycaster>();
             }
 
             transitionFadeOverlay = overlayObj.GetComponent<CanvasGroup>();
@@ -1926,7 +1996,163 @@ namespace OpenSourceTeam6.UI.Unity
                 transitionFadeOverlay.blocksRaycasts = false;
                 transitionFadeOverlay.gameObject.SetActive(false);
             }
+            UpdateCameraBlackoutCurtain(0f);
             SyncTimeSystemPauseState();
+        }
+
+        /// <summary>
+        /// Unity 6 DX11 에디터 Game 뷰(16:9 Aspect + Windows DPI 배율)에서 ScreenSpaceOverlay Canvas가
+        /// 3D 카메라 렌더 타깃보다 상단 1px 적게 클리핑되어 3D 화면이 1줄 비치는 현상을 완전히 없애기 위해
+        /// 활성 3D 카메라 렌즈 바로 앞을 덮는 순수 검정 Unlit 커튼 쿼드를 페이드 알파와 동기화한다.
+        /// </summary>
+        private void UpdateCameraBlackoutCurtain(float alpha)
+        {
+            float clamped = Mathf.Clamp01(alpha);
+            if (clamped <= 0.001f)
+            {
+                if (cameraBlackoutQuad != null && cameraBlackoutQuad.activeSelf)
+                {
+                    cameraBlackoutQuad.SetActive(false);
+                }
+                return;
+            }
+
+            Camera cam = ResolveActiveRenderCamera();
+            if (cam == null)
+            {
+                if (cameraBlackoutQuad != null && cameraBlackoutQuad.activeSelf)
+                {
+                    cameraBlackoutQuad.SetActive(false);
+                }
+                return;
+            }
+
+            if (cameraBlackoutQuad == null)
+            {
+                cameraBlackoutQuad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                cameraBlackoutQuad.name = "TransitionCameraBlackoutQuad";
+                Collider col = cameraBlackoutQuad.GetComponent<Collider>();
+                if (col != null)
+                {
+                    Destroy(col);
+                }
+
+                MeshRenderer mr = cameraBlackoutQuad.GetComponent<MeshRenderer>();
+                if (mr != null)
+                {
+                    mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    mr.receiveShadows = false;
+                    mr.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+                    mr.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+                    mr.allowOcclusionWhenDynamic = false;
+
+                    Shader shader = Shader.Find("Universal Render Pipeline/Unlit")
+                        ?? Shader.Find("Sprites/Default")
+                        ?? Shader.Find("Unlit/Color");
+                    if (shader != null)
+                    {
+                        cameraBlackoutMaterial = new Material(shader)
+                        {
+                            name = "Mat_CameraTransitionBlackout"
+                        };
+                        cameraBlackoutMaterial.SetFloat("_Surface", 1f);
+                        cameraBlackoutMaterial.SetFloat("_Blend", 0f);
+                        cameraBlackoutMaterial.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                        cameraBlackoutMaterial.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                        cameraBlackoutMaterial.SetFloat("_ZWrite", 0f);
+                        cameraBlackoutMaterial.SetFloat("_Cull", (float)UnityEngine.Rendering.CullMode.Off);
+                        cameraBlackoutMaterial.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                        cameraBlackoutMaterial.renderQueue = 4999;
+                        mr.sharedMaterial = cameraBlackoutMaterial;
+                    }
+                }
+            }
+
+            int layer = 0;
+            if ((cam.cullingMask & (1 << 0)) == 0)
+            {
+                for (int bit = 0; bit < 32; bit++)
+                {
+                    if ((cam.cullingMask & (1 << bit)) != 0)
+                    {
+                        layer = bit;
+                        break;
+                    }
+                }
+            }
+            if (cameraBlackoutQuad.layer != layer)
+            {
+                cameraBlackoutQuad.layer = layer;
+            }
+
+            if (cameraBlackoutQuad.transform.parent != cam.transform)
+            {
+                cameraBlackoutQuad.transform.SetParent(cam.transform, false);
+            }
+
+            float dist = Mathf.Max(0.05f, cam.nearClipPlane + 0.04f);
+            float height = cam.orthographic
+                ? cam.orthographicSize * 2f * 3f
+                : 2f * dist * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * 3f;
+            float width = height * Mathf.Max(1f, cam.aspect) * 3f;
+
+            cameraBlackoutQuad.transform.localPosition = new Vector3(0f, 0f, dist);
+            cameraBlackoutQuad.transform.localRotation = Quaternion.identity;
+            cameraBlackoutQuad.transform.localScale = new Vector3(width, height, 1f);
+
+            if (cameraBlackoutMaterial != null)
+            {
+                Color c = new Color(0f, 0f, 0f, clamped);
+                if (cameraBlackoutMaterial.HasProperty("_BaseColor"))
+                {
+                    cameraBlackoutMaterial.SetColor("_BaseColor", c);
+                }
+                if (cameraBlackoutMaterial.HasProperty("_Color"))
+                {
+                    cameraBlackoutMaterial.SetColor("_Color", c);
+                }
+            }
+
+            if (!cameraBlackoutQuad.activeSelf)
+            {
+                cameraBlackoutQuad.SetActive(true);
+            }
+        }
+
+        private static Camera ResolveActiveRenderCamera()
+        {
+            Camera mainCam = Camera.main;
+            if (mainCam != null && mainCam.isActiveAndEnabled && mainCam.targetTexture == null)
+            {
+                return mainCam;
+            }
+
+            Camera best = null;
+            Camera[] cams = Camera.allCameras;
+            for (int i = 0; i < cams.Length; i++)
+            {
+                Camera c = cams[i];
+                if (c == null || !c.isActiveAndEnabled || c.targetTexture != null) continue;
+                if (best == null || c.depth >= best.depth)
+                {
+                    best = c;
+                }
+            }
+            return best;
+        }
+
+        private void DestroyCameraBlackoutCurtain()
+        {
+            if (cameraBlackoutQuad != null)
+            {
+                Destroy(cameraBlackoutQuad);
+                cameraBlackoutQuad = null;
+            }
+            if (cameraBlackoutMaterial != null)
+            {
+                Destroy(cameraBlackoutMaterial);
+                cameraBlackoutMaterial = null;
+            }
         }
 
         public void ShowEmployeeSettlementScreen()
