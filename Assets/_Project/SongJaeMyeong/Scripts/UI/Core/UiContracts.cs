@@ -443,6 +443,7 @@ namespace OpenSourceTeam6.UI.Core
 
             string text = rawTraits.Trim();
             EmployeePersonalityProfile baseProfile;
+            bool describesFragileTemperament = text.Contains("유리멘탈") || text.Contains("유리 멘탈");
 
             bool hasInsultResistance =
                 text.Contains("욕") ||
@@ -451,7 +452,7 @@ namespace OpenSourceTeam6.UI.Core
                 text.Contains("화 안") ||
                 text.Contains("상처 안") ||
                 text.Contains("상처받지 않") ||
-                text.Contains("멘탈") ||
+                (text.Contains("멘탈") && !describesFragileTemperament) ||
                 text.Contains("무던") ||
                 text.Contains("참을성");
 

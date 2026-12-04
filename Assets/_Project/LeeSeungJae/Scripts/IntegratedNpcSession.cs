@@ -66,5 +66,12 @@ namespace EmployeeVoice
                 lastDay = day;
             }
         }
+
+        public bool TryGetRestockPlacement(string target, Vector3 aislePosition, out NpcStockPlacement placement)
+        {
+            placement = default;
+            return inventory != null && TryCategory(target, out StoreItemCategory category) &&
+                inventory.TryGetRestockPlacement(category, aislePosition, out placement);
+        }
     }
 }

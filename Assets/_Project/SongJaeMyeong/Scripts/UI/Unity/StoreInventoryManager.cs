@@ -24,6 +24,9 @@ namespace OpenSourceTeam6.UI.Unity
     public sealed class StoreInventoryManager : MonoBehaviour
     {
         public const string DefaultSalesLogFileName = "store_sales_log.txt";
+        private static readonly Vector3[] ShelfApproachDirections =
+            { Vector3.right, Vector3.left, Vector3.forward, Vector3.back };
+        private static readonly float[] ShelfStandDistances = { 0.42f, 0.56f, 0.68f };
 
         [Serializable]
         public struct StockSeedEntry
@@ -381,32 +384,19 @@ namespace OpenSourceTeam6.UI.Unity
         public bool TryProcessWaitingCheckout(bool isPlayerAction)
         {
             EnsureInitialized();
-            if (npcPopulation == null) return false;
-            if (!npcPopulation.TryGetCurrentCheckout(out int waitingId, out string productTag))
+            if (npcPopulation == null || npcPopulation.IsPaused) return false;
+            if (!npcPopulation.TryGetCurrentCheckout(out int customerId, out string productTag))
             {
                 return false;
             }
 
-            if (!npcPopulation.TryCompleteCurrentCheckout(out int approvedCustomerId) || approvedCustomerId < 0)
+            bool reservedByCustomer = pendingCustomerPickedItemIds.TryGetValue(customerId, out string targetItemId);
+            if (!reservedByCustomer)
             {
-                return false;
-            }
-
-            string targetItemId = null;
-            if (pendingCustomerPickedItemIds.TryGetValue(approvedCustomerId, out string reservedId))
-            {
-                targetItemId = reservedId;
-                pendingCustomerPickedItemIds.Remove(approvedCustomerId);
-                customerHiddenShelfVisuals.Remove(approvedCustomerId);
-            }
-            else
-            {
-                saleRandomSeed = unchecked(saleRandomSeed * 1103515245 + 12345 + approvedCustomerId);
-                if (ledger.TryPickupFromShelfByTag(productTag, saleRandomSeed, out StoreItemRecord fallbackPicked))
-                {
-                    targetItemId = fallbackPicked.ItemId;
-                    HideOneShelfVisual(fallbackPicked.ItemId, fallbackPicked.Category);
-                }
+                saleRandomSeed = unchecked(saleRandomSeed * 1103515245 + 12345 + customerId);
+                if (!ledger.TryPickupFromShelfByTag(productTag, saleRandomSeed, out StoreItemRecord fallbackPicked))
+                    return false;
+                targetItemId = fallbackPicked.ItemId;
             }
 
             if (string.IsNullOrEmpty(targetItemId))
@@ -425,14 +415,23 @@ namespace OpenSourceTeam6.UI.Unity
             if (!ledger.CommitPickedItemCheckout(
                     targetItemId,
                     dayNum,
-                    approvedCustomerId,
+                    customerId,
                     actorCode,
                     clockText,
                     out StoreItemRecord soldItem,
                     out int revenueWon))
             {
+                if (!reservedByCustomer)
+                    ledger.ReturnPickedItemToShelf(targetItemId);
                 return false;
             }
+
+            // Commit is synchronous and has no callbacks. Release this customer only once the sale is recorded.
+            npcPopulation.TryCompleteCurrentCheckout(customerId);
+            pendingCustomerPickedItemIds.Remove(customerId);
+            customerHiddenShelfVisuals.Remove(customerId);
+            if (!reservedByCustomer)
+                HideOneShelfVisual(soldItem.ItemId, soldItem.Category);
 
             SyncInspectorMirror();
             SaveSalesLogToDisk();
@@ -449,7 +448,7 @@ namespace OpenSourceTeam6.UI.Unity
                     CommandFeedbackKind.Accepted,
                     string.Empty,
                     $"POS_CHECKOUT (+{revenueWon:N0}원)",
-                    $"[{actorLabel}] 손님#{approvedCustomerId} · [{soldItem.ProductTag}] {soldItem.DisplayName} +{revenueWon:N0}원 결제 완료! (당일 매출 {ledger.TodayRevenueWon:N0}원)"),
+                    $"[{actorLabel}] 손님#{customerId} · [{soldItem.ProductTag}] {soldItem.DisplayName} +{revenueWon:N0}원 결제 완료! (당일 매출 {ledger.TodayRevenueWon:N0}원)"),
                 playFeedbackSfx: false);
 
             if (!isPlayerAction)
@@ -1430,6 +1429,67 @@ namespace OpenSourceTeam6.UI.Unity
             for (int i = 0; i < all.Count; i++)
             {
                 liveItemsSnapshot.Add(all[i]);
+            }
+        }
+
+        public bool TryGetRestockPlacement(StoreItemCategory category, Vector3 aislePosition, out NpcStockPlacement placement)
+        {
+            placement = default;
+            if (!isShelfVisualsIndexed) IndexSceneShelfVisuals(false);
+            if (!shelfVisualsByCategory.TryGetValue(category, out List<GameObject> products)) return false;
+
+            float bestScore = float.PositiveInfinity;
+            foreach (GameObject product in products)
+            {
+                MeshRenderer visual = product != null ? product.GetComponentInChildren<MeshRenderer>(true) : null;
+                if (visual == null ||
+                    !visual.TryGetComponent(out MeshFilter mesh) || mesh.sharedMesh == null)
+                    continue;
+
+                Bounds bounds = visual.bounds;
+                float height = bounds.center.y - aislePosition.y;
+                if (height < 0.42f || height > 1.65f) continue;
+                Vector3 toAisle = Vector3.ProjectOnPlane(aislePosition - bounds.center, Vector3.up);
+                if (toAisle.sqrMagnitude > 4.5f * 4.5f) continue;
+
+                float productScore = toAisle.magnitude + Mathf.Abs(height - 1.15f) * 2.4f;
+                if (productScore >= bestScore) continue;
+
+                if (toAisle.sqrMagnitude > 0.01f)
+                    ScoreShelfApproach(visual, bounds, aislePosition, toAisle.normalized, productScore,
+                        ref bestScore, ref placement);
+                foreach (Vector3 direction in ShelfApproachDirections)
+                    ScoreShelfApproach(visual, bounds, aislePosition, direction, productScore,
+                        ref bestScore, ref placement);
+            }
+            return placement.Product != null;
+        }
+
+        private static void ScoreShelfApproach(MeshRenderer visual, Bounds bounds, Vector3 aislePosition,
+            Vector3 outward, float productScore, ref float bestScore, ref NpcStockPlacement placement)
+        {
+            float frontExtent = Mathf.Abs(outward.x) * bounds.extents.x + Mathf.Abs(outward.z) * bounds.extents.z;
+            Vector3 contact = bounds.center + outward * (frontExtent + 0.055f);
+            foreach (float distance in ShelfStandDistances)
+            {
+                Vector3 stand = contact + outward * distance;
+                stand.y = aislePosition.y;
+                if (!NavMesh.SamplePosition(stand, out NavMeshHit navPoint, 0.55f, NavMesh.AllAreas) ||
+                    Mathf.Abs(navPoint.position.y - aislePosition.y) > 0.4f)
+                    continue;
+
+                Vector3 reach = Vector3.ProjectOnPlane(contact - navPoint.position, Vector3.up);
+                float reachDistance = reach.magnitude;
+                if (reachDistance > 0.77f || Vector3.Dot(reach, -outward) < 0.26f)
+                    continue;
+
+                float aisleDistance = Vector3.ProjectOnPlane(navPoint.position - aislePosition, Vector3.up).magnitude;
+                float score = productScore + aisleDistance * 0.3f + Mathf.Abs(reachDistance - 0.48f) * 2f;
+                if (score >= bestScore)
+                    continue;
+
+                placement = new NpcStockPlacement(visual, navPoint.position, contact, Quaternion.LookRotation(reach));
+                bestScore = score;
             }
         }
     }
