@@ -225,6 +225,11 @@ namespace OpenSourceTeam6.Customers.Unity
         // 선반 재고를 조회만 한다. 실제 재고 차감·매출 반영은 외부 시스템의 책임이다.
         public Func<string, bool> CanTakeFromShelf { get; set; }
         public event Action<int, string> ProductPickedUp;
+        /// <summary>
+        /// 손님이 찾던 상품의 재고가 0(품절 또는 진상 난장판)이라 빈손으로 퇴장할 때 발생한다.
+        /// 인자: (customerId, productTag)
+        /// </summary>
+        public event Action<int, string> CustomerLeftWithoutStock;
         public bool WaitForExternalCheckout { get => waitForExternalCheckout; set => waitForExternalCheckout = value; }
         public Transform CheckoutLookTarget { get => checkoutLookTarget; set => checkoutLookTarget = value; }
         public Transform CheckoutItemSpot { get => checkoutItemSpot; set => checkoutItemSpot = value; }
@@ -749,6 +754,10 @@ namespace OpenSourceTeam6.Customers.Unity
                     return Result.Success;
             }
 
+            if (products.Length > 0)
+            {
+                CustomerLeftWithoutStock?.Invoke(customer.Id, GetProductTag(products[start].category));
+            }
             return LeaveWithoutPurchase(customer);
         }
 
@@ -870,10 +879,22 @@ namespace OpenSourceTeam6.Customers.Unity
         private Result HandleMissingProduct(AgentRun customer)
         {
             if (customer.ShoppingStyle != ShoppingStyle.AskWhenMissing || customer.QuestionAsked)
+            {
+                NotifyLeftWithoutDesiredStock(customer);
                 return LeaveWithoutPurchase(customer);
+            }
 
             customer.SeekingHelp = true;
             return Result.Running;
+        }
+
+        private void NotifyLeftWithoutDesiredStock(AgentRun customer)
+        {
+            if (customer == null || products == null || products.Length == 0) return;
+            if (customer.DesiredProductIndex >= 0 && customer.DesiredProductIndex < products.Length)
+            {
+                CustomerLeftWithoutStock?.Invoke(customer.Id, GetProductTag(products[customer.DesiredProductIndex].category));
+            }
         }
 
         private static Result LeaveWithoutPurchase(AgentRun customer)
@@ -893,7 +914,10 @@ namespace OpenSourceTeam6.Customers.Unity
                     (playerQuestionTarget.position - customer.Agent.transform.position).sqrMagnitude
                         ? employeeQuestionTarget : playerQuestionTarget;
                 if (customer.QuestionTarget == null)
+                {
+                    NotifyLeftWithoutDesiredStock(customer);
                     return LeaveWithoutPurchase(customer);
+                }
             }
             if (!customer.QuestionAsked)
             {
@@ -906,7 +930,10 @@ namespace OpenSourceTeam6.Customers.Unity
 
                 Result movement = customer.Navigation.MoveTo(customer.Agent, questionDestination, elapsed);
                 if (movement == Result.Failure)
+                {
+                    NotifyLeftWithoutDesiredStock(customer);
                     return LeaveWithoutPurchase(customer);
+                }
                 if (movement != Result.Success) return Result.Running;
                 customer.QuestionAsked = true;
                 CustomerAskedForProduct?.Invoke(customer.Id, products[customer.DesiredProductIndex].productName,
@@ -926,6 +953,7 @@ namespace OpenSourceTeam6.Customers.Unity
             }
             customer.QuestionSeconds += elapsed;
             if (customer.QuestionSeconds < questionTimeout) return Result.Running;
+            NotifyLeftWithoutDesiredStock(customer);
             return LeaveWithoutPurchase(customer);
         }
 
@@ -984,6 +1012,7 @@ namespace OpenSourceTeam6.Customers.Unity
                     customer.StepIndex = Array.IndexOf(customer.Sequence, Step.Consider) - 1;
                     return Result.Success;
                 }
+                CustomerLeftWithoutStock?.Invoke(customer.Id, GetProductTag(customer.Product.category));
                 return LeaveWithoutPurchase(customer);
             }
 

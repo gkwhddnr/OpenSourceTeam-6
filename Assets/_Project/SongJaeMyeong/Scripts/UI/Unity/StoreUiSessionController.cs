@@ -84,6 +84,9 @@ namespace OpenSourceTeam6.UI.Unity
         private bool isWaitingSettlementReceiptPrint;
         private FirstLaunchOnboardingController onboardingController;
         private IPersonaConfirmEvaluator personaConfirmEvaluator;
+        private StoreEndingCinematicDirector endingCinematicDirector;
+        private bool stressOverflowEndingTriggered;
+        private string lastEmployeeAiDialogue;
 
         private float remainingDaySeconds;
         private float totalDaySeconds;
@@ -104,7 +107,8 @@ namespace OpenSourceTeam6.UI.Unity
         public bool IsSettlementVisible => (settlementPanel != null && settlementPanel.IsVisible) ||
                                            (employeeSettlementPanel != null && employeeSettlementPanel.IsVisible);
         public bool IsEmployeeSettlementVisible => employeeSettlementPanel != null && employeeSettlementPanel.IsVisible;
-        public bool IsEndingVisible => endingPanel != null && endingPanel.IsVisible;
+        public bool IsEndingCinematicPlaying => endingCinematicDirector != null && endingCinematicDirector.IsPlaying;
+        public bool IsEndingVisible => (endingPanel != null && endingPanel.IsVisible) || IsEndingCinematicPlaying;
         public bool IsTransitionFading => isTransitionFading;
         public bool IsOnboardingBlocking => onboardingController != null && onboardingController.IsBlockingInput;
         public bool IsExternalModalOpen => externalModalCount > 0;
@@ -238,6 +242,8 @@ namespace OpenSourceTeam6.UI.Unity
                 endingPanel.BindAudioPlayer(activeAudioPlayer);
                 endingPanel.RetryClicked += HandleRetryDayClicked;
                 endingPanel.ReturnLobbyClicked += ShowLobby;
+                endingPanel.ViewCinematicRequested += HandleEndingViewCinematicRequested;
+                endingPanel.PreviewEndingSelected += HandleEndingPreviewSelected;
             }
 
             EnsureOnboardingController().TryPlayFirstLaunchBootIntro(
@@ -317,7 +323,10 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 endingPanel.RetryClicked -= HandleRetryDayClicked;
                 endingPanel.ReturnLobbyClicked -= ShowLobby;
+                endingPanel.ViewCinematicRequested -= HandleEndingViewCinematicRequested;
+                endingPanel.PreviewEndingSelected -= HandleEndingPreviewSelected;
             }
+            StopEndingCinematic();
 
             if (businessTimeController != null)
             {
@@ -396,6 +405,7 @@ namespace OpenSourceTeam6.UI.Unity
 
         private void OnDestroy()
         {
+            StopEndingCinematic();
             DestroyCameraBlackoutCurtain();
         }
 
@@ -592,12 +602,15 @@ namespace OpenSourceTeam6.UI.Unity
 
         public void ShowLobby()
         {
+            stressOverflowEndingTriggered = false;
+            lastEmployeeAiDialogue = string.Empty;
             CloseSettingsPanel();
             ClosePauseMenu();
             CloseCommandOverlay();
             RestoreTimeScale();
 
             CurrentMode = UiScreenMode.Lobby;
+            StopEndingCinematic();
             isWaitingSettlementReceiptPrint = false;
             SyncTimeSystemPauseState();
             if (ownsFallbackExternalClock && businessTimeController != null && fallbackActiveTimeDayId > 0)
@@ -626,12 +639,14 @@ namespace OpenSourceTeam6.UI.Unity
                 return;
             }
 
+            stressOverflowEndingTriggered = false;
             CloseSettingsPanel();
             ClosePauseMenu();
             CloseCommandOverlay();
             RestoreTimeScale();
 
             CurrentMode = UiScreenMode.Lobby;
+            StopEndingCinematic();
             isWaitingSettlementReceiptPrint = false;
 
             if (lobbyPanel != null) lobbyPanel.SetVisible(false);
@@ -697,7 +712,13 @@ namespace OpenSourceTeam6.UI.Unity
             ReleaseScreenLock();
             RestoreTimeScale();
 
+            stressOverflowEndingTriggered = false;
+            if (dayNumber <= 1)
+            {
+                lastEmployeeAiDialogue = string.Empty;
+            }
             CurrentMode = UiScreenMode.InGame;
+            StopEndingCinematic();
             lastVoiceStage = VoiceProcessStage.Idle;
             isCrisisBgmLatched = false;
             isWaitingSettlementReceiptPrint = false;
@@ -773,6 +794,16 @@ namespace OpenSourceTeam6.UI.Unity
                     activeAudioPlayer?.PlaySfx(StoreSfxId.WorkTaskComplete);
                 }
 
+                if (!IsEndingVisible &&
+                    !isTransitionFading &&
+                    !stressOverflowEndingTriggered &&
+                    snapshot.Stress >= StoreEndingRules.StressOverflowThreshold)
+                {
+                    stressOverflowEndingTriggered = true;
+                    CompleteDayAndShowSettlement(snapshot.Stress);
+                    return;
+                }
+
                 SyncBgmForCurrentState();
             }
         }
@@ -816,6 +847,7 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (!string.IsNullOrWhiteSpace(feedback.EmployeeDialogue))
             {
+                lastEmployeeAiDialogue = feedback.EmployeeDialogue.Trim();
                 inGameHud?.AppendChatLog(CurrentPersona.EmployeeName, feedback.EmployeeDialogue, ChatLogSenderKind.Employee);
             }
             else if (!string.IsNullOrWhiteSpace(feedback.DetailMessage) &&
@@ -947,22 +979,8 @@ namespace OpenSourceTeam6.UI.Unity
             if (settlementPanel != null) settlementPanel.SetVisible(false);
             if (employeeSettlementPanel != null) employeeSettlementPanel.SetVisible(false);
 
-            if (endingPanel != null)
-            {
-                endingPanel.SetVisible(true);
-                endingPanel.RenderEnding(lastSettlementResult, CurrentPersona);
-            }
-
-            if (!wasAlreadyEndingVisible)
-            {
-                bool isBadEnding = endingPanel != null &&
-                                   (endingPanel.CurrentEndingType == StoreEndingType.BadEnding1_TargetShortfall ||
-                                    endingPanel.CurrentEndingType == StoreEndingType.BadEnding2_StressOverflow ||
-                                    endingPanel.CurrentEndingType == StoreEndingType.BadEnding3_Arsonist);
-                activeAudioPlayer?.PlaySfx(isBadEnding ? StoreSfxId.ReactionRefuseOrCrisis : StoreSfxId.PaperFlip);
-            }
-            SyncBgmForCurrentState();
-            AcquireScreenLock("EndingScreen");
+            StoreEndingReport report = StoreEndingRules.EvaluateAndBuildReport(lastSettlementResult, CurrentPersona);
+            PresentEndingReport(report, wasAlreadyEndingVisible);
         }
 
         public void TriggerSpecialEnding(StoreEndingType endingType)
@@ -994,22 +1012,128 @@ namespace OpenSourceTeam6.UI.Unity
             int targetWon = useActualItemSalesOnly
                 ? settlementSession.TargetSalesRevenueWon
                 : settlementSession.TargetBalanceWon;
+            float effectiveStress = endingType == StoreEndingType.BadEnding2_StressOverflow
+                ? Mathf.Max(lastEmployeeSnapshot.Stress, StoreEndingRules.StressOverflowThreshold)
+                : (endingType == StoreEndingType.NormalEnding1_SuccessLowStress
+                    ? Mathf.Min(lastEmployeeSnapshot.Stress, 28f)
+                    : lastEmployeeSnapshot.Stress);
+            int effectiveActualWon = endingType == StoreEndingType.NormalEnding1_SuccessLowStress
+                ? Mathf.Max(actualWon, targetWon)
+                : actualWon;
 
+            StoreEndingReport report = StoreEndingRules.BuildReport(
+                endingType,
+                CurrentPersona,
+                effectiveStress,
+                effectiveActualWon,
+                targetWon,
+                useActualItemSalesOnly);
+            PresentEndingReport(report, wasAlreadyEndingVisible: false);
+        }
+
+        private void PresentEndingReport(StoreEndingReport report, bool wasAlreadyEndingVisible)
+        {
             if (endingPanel != null)
             {
-                endingPanel.SetVisible(true);
-                endingPanel.RenderSpecialEnding(
-                    endingType,
-                    CurrentPersona,
-                    lastEmployeeSnapshot.Stress,
-                    actualWon,
-                    targetWon,
-                    useActualItemSalesOnly);
+                endingPanel.RenderReport(report);
             }
 
-            activeAudioPlayer?.PlaySfx(StoreSfxId.ReactionRefuseOrCrisis);
+            if (StoreEndingCinematicDirector.SupportsCinematic(report.EndingType))
+            {
+                if (endingPanel != null)
+                {
+                    endingPanel.SetVisible(false);
+                }
+
+                EnsureEndingCinematicDirector().PlayCinematic(
+                    report,
+                    CurrentPersona,
+                    lastEmployeeSnapshot.Stress,
+                    lastEmployeeAiDialogue,
+                    ToggleEndingReportFromCinematic,
+                    ShowLobby,
+                    () => endingPanel != null && endingPanel.IsVisible);
+            }
+            else
+            {
+                StopEndingCinematic();
+                if (endingPanel != null)
+                {
+                    endingPanel.SetVisible(true);
+                }
+            }
+
+            if (!wasAlreadyEndingVisible)
+            {
+                bool isBadEnding = report.EndingType == StoreEndingType.BadEnding1_TargetShortfall ||
+                                   report.EndingType == StoreEndingType.BadEnding2_StressOverflow ||
+                                   report.EndingType == StoreEndingType.BadEnding3_Arsonist;
+                activeAudioPlayer?.PlaySfx(isBadEnding ? StoreSfxId.ReactionRefuseOrCrisis : StoreSfxId.PaperFlip);
+            }
+
             SyncBgmForCurrentState();
             AcquireScreenLock("EndingScreen");
+        }
+
+        private StoreEndingCinematicDirector EnsureEndingCinematicDirector()
+        {
+            if (endingCinematicDirector != null)
+            {
+                return endingCinematicDirector;
+            }
+
+            endingCinematicDirector = GetComponent<StoreEndingCinematicDirector>();
+            if (endingCinematicDirector == null)
+            {
+                endingCinematicDirector = gameObject.AddComponent<StoreEndingCinematicDirector>();
+            }
+            return endingCinematicDirector;
+        }
+
+        private void StopEndingCinematic()
+        {
+            if (endingCinematicDirector != null && endingCinematicDirector.IsPlaying)
+            {
+                endingCinematicDirector.StopAndRestore();
+            }
+        }
+
+        private void ToggleEndingReportFromCinematic()
+        {
+            if (endingPanel == null) return;
+            bool nextVisible = !endingPanel.IsVisible;
+            endingPanel.SetVisible(nextVisible);
+            endingCinematicDirector?.RefreshHudVisibility();
+        }
+
+        private void HandleEndingViewCinematicRequested()
+        {
+            if (endingPanel == null) return;
+            if (!StoreEndingCinematicDirector.SupportsCinematic(endingPanel.CurrentEndingType)) return;
+            endingPanel.SetVisible(false);
+            endingCinematicDirector?.RefreshHudVisibility();
+        }
+
+        private void HandleEndingPreviewSelected(StoreEndingType endingType, StoreEndingReport report)
+        {
+            if (StoreEndingCinematicDirector.SupportsCinematic(endingType))
+            {
+                EnsureEndingCinematicDirector().PlayCinematic(
+                    report,
+                    CurrentPersona,
+                    lastEmployeeSnapshot.Stress,
+                    lastEmployeeAiDialogue,
+                    ToggleEndingReportFromCinematic,
+                    ShowLobby,
+                    () => endingPanel != null && endingPanel.IsVisible);
+                endingCinematicDirector?.RefreshHudVisibility();
+            }
+            else
+            {
+                StopEndingCinematic();
+            }
+
+            SyncBgmForCurrentState();
         }
 
         public void JumpToDayForDebug(int dayNumber)
@@ -1193,6 +1317,12 @@ namespace OpenSourceTeam6.UI.Unity
             if (escapePressed && IsPersonaSetupOpen)
             {
                 ShowLobby();
+                return;
+            }
+
+            if (escapePressed && IsEndingCinematicPlaying && endingPanel != null && endingPanel.IsVisible)
+            {
+                ToggleEndingReportFromCinematic();
                 return;
             }
 
@@ -1443,6 +1573,16 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (CurrentMode == UiScreenMode.Settlement && isWaitingSettlementReceiptPrint)
             {
+                activeAudioPlayer.StopBgm();
+                return;
+            }
+
+            if (IsEndingCinematicPlaying &&
+                endingCinematicDirector != null &&
+                (endingCinematicDirector.ActiveEndingType == StoreEndingType.BadEnding2_StressOverflow ||
+                 endingCinematicDirector.ActiveEndingType == StoreEndingType.BadEnding3_Arsonist))
+            {
+                // 폭탄 폭파·방화 화재 시네마틱에서는 폭발/화염 효과음이 돋보이도록 정산 BGM을 끈다.
                 activeAudioPlayer.StopBgm();
                 return;
             }
@@ -2157,6 +2297,7 @@ namespace OpenSourceTeam6.UI.Unity
 
         public void ShowEmployeeSettlementScreen()
         {
+            StopEndingCinematic();
             CloseSettingsPanel();
             ClosePauseMenu();
             CloseCommandOverlay();

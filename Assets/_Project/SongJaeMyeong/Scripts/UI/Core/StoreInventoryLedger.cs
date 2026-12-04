@@ -272,6 +272,8 @@ namespace OpenSourceTeam6.UI.Core
         private readonly List<StoreItemRecord> items = new List<StoreItemRecord>();
         private readonly Dictionary<string, StoreItemRecord> byId = new Dictionary<string, StoreItemRecord>(StringComparer.OrdinalIgnoreCase);
         private readonly List<StoreSalesLogEntry> salesLog = new List<StoreSalesLogEntry>();
+        private readonly Dictionary<StoreItemCategory, Dictionary<string, int>> suspendedMessyCategoryStocks =
+            new Dictionary<StoreItemCategory, Dictionary<string, int>>();
 
         public IReadOnlyList<StoreItemRecord> Items => items;
         public IReadOnlyList<StoreSalesLogEntry> SalesLog => salesLog;
@@ -301,6 +303,7 @@ namespace OpenSourceTeam6.UI.Core
             items.Clear();
             byId.Clear();
             salesLog.Clear();
+            suspendedMessyCategoryStocks.Clear();
             TodayRevenueWon = 0;
             CumulativeRevenueWon = 0;
             TodayCleanlinessPenaltyWon = 0;
@@ -428,6 +431,58 @@ namespace OpenSourceTeam6.UI.Core
         /// <summary>
         /// 손님이 결제 전에 퇴장하거나 씬이 리셋될 때 집었던 물건 재고를 매대로 복원한다.
         /// </summary>
+        public bool IsCategorySuspendedByMess(StoreItemCategory category)
+        {
+            return suspendedMessyCategoryStocks.ContainsKey(category);
+        }
+
+        /// <summary>
+        /// 진상 손님이 매대를 어질러 놓았을 때 정리 전까지 해당 매대 카테고리의 재고를 일시적으로 0으로 만든다.
+        /// 정리 시 RestoreCategoryStockAfterMess()로 원래 재고를 그대로 복원한다.
+        /// </summary>
+        public bool SuspendCategoryStockForMess(StoreItemCategory category)
+        {
+            if (suspendedMessyCategoryStocks.ContainsKey(category))
+            {
+                return false;
+            }
+
+            Dictionary<string, int> snapshot = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < items.Count; i++)
+            {
+                StoreItemRecord r = items[i];
+                if (r.Category != category) continue;
+                snapshot[r.ItemId] = r.CurrentStock;
+                r.CurrentStock = 0;
+            }
+
+            suspendedMessyCategoryStocks[category] = snapshot;
+            return true;
+        }
+
+        /// <summary>
+        /// 어질러진 매대를 정리 완료했을 때 일시적으로 0으로 묶어 두었던 원래 재고를 복원한다.
+        /// </summary>
+        public bool RestoreCategoryStockAfterMess(StoreItemCategory category)
+        {
+            if (!suspendedMessyCategoryStocks.TryGetValue(category, out Dictionary<string, int> snapshot))
+            {
+                return false;
+            }
+
+            suspendedMessyCategoryStocks.Remove(category);
+            for (int i = 0; i < items.Count; i++)
+            {
+                StoreItemRecord r = items[i];
+                if (r.Category != category) continue;
+                if (snapshot.TryGetValue(r.ItemId, out int savedStock))
+                {
+                    r.CurrentStock = Math.Min(r.MaxStock, r.CurrentStock + Math.Max(0, savedStock));
+                }
+            }
+            return true;
+        }
+
         public bool ReturnPickedItemToShelf(string itemId)
         {
             if (!TryGetItem(itemId, out StoreItemRecord record) || record.ReservedOnFloorCount <= 0)
@@ -436,7 +491,15 @@ namespace OpenSourceTeam6.UI.Core
             }
 
             record.ReservedOnFloorCount -= 1;
-            record.CurrentStock = Math.Min(record.MaxStock, record.CurrentStock + 1);
+            if (suspendedMessyCategoryStocks.TryGetValue(record.Category, out Dictionary<string, int> snapshot))
+            {
+                int prev = snapshot.TryGetValue(record.ItemId, out int v) ? v : 0;
+                snapshot[record.ItemId] = Math.Min(record.MaxStock, prev + 1);
+            }
+            else
+            {
+                record.CurrentStock = Math.Min(record.MaxStock, record.CurrentStock + 1);
+            }
             return true;
         }
 
@@ -538,6 +601,7 @@ namespace OpenSourceTeam6.UI.Core
         public bool RestockItem(string itemId, int quantity)
         {
             if (quantity <= 0 || !TryGetItem(itemId, out StoreItemRecord record)) return false;
+            if (IsCategorySuspendedByMess(record.Category)) return false;
             record.CurrentStock = Math.Min(record.MaxStock, record.CurrentStock + quantity);
             return true;
         }
@@ -548,6 +612,11 @@ namespace OpenSourceTeam6.UI.Core
         public int RestockCategoryToCap(string tagOrCategory, int maxAddTotal = 12)
         {
             if (!StoreInventoryCatalog.TryParseCategoryTag(tagOrCategory, out StoreItemCategory category))
+            {
+                return 0;
+            }
+
+            if (IsCategorySuspendedByMess(category))
             {
                 return 0;
             }
@@ -570,6 +639,15 @@ namespace OpenSourceTeam6.UI.Core
 
         public void BeginNewDay()
         {
+            if (suspendedMessyCategoryStocks.Count > 0)
+            {
+                List<StoreItemCategory> suspendedCategories = new List<StoreItemCategory>(suspendedMessyCategoryStocks.Keys);
+                for (int i = 0; i < suspendedCategories.Count; i++)
+                {
+                    RestoreCategoryStockAfterMess(suspendedCategories[i]);
+                }
+            }
+
             TodayRevenueWon = 0;
             TodayCleanlinessPenaltyWon = 0;
             TodayUnitsSold = 0;

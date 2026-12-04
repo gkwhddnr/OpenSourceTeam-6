@@ -135,6 +135,91 @@ namespace EmployeeVoice
 
         public bool IsPersonaEvaluationPending => personaEvaluationClient != null && personaEvaluationClient.IsPending;
 
+        /// <summary>
+        /// 엔딩 도달 시 입력된 알바생 성격과 최종 스트레스를 바탕으로 AI의 마지막 반응 한마디를 생성한다.
+        /// Gateway 미연결/오프라인 환경에서는 null을 반환해 호출 측 폴백 대사를 사용하도록 한다.
+        /// </summary>
+        public async Task<string> RequestEndingReactionDialogueAsync(
+            StoreEndingType endingType,
+            EmployeePersonaSetupData persona,
+            float endingStress,
+            CancellationToken cancellation = default)
+        {
+            if (aiService == null)
+            {
+                aiService = new GatewayEmployeeAiService(gatewayBaseUrl);
+            }
+
+            EmployeePersonality tempPersona = personality != null
+                ? personality
+                : new EmployeePersonality();
+
+            string safeTraits = string.IsNullOrWhiteSpace(persona.PersonalityTraits)
+                ? (string.IsNullOrWhiteSpace(tempPersona.traits) ? "성실함" : tempPersona.traits)
+                : persona.PersonalityTraits.Trim();
+            int clampedStress = Mathf.Clamp(Mathf.RoundToInt(endingStress), 0, 100);
+            int clampedFatigue = Mathf.Clamp(tempPersona.fatigue, 0, 100);
+            int clampedLoyalty = Mathf.Clamp(Mathf.RoundToInt(persona.Profile.Loyalty), 0, 100);
+
+            EmployeePersonality endingSnapshot = new EmployeePersonality
+            {
+                archetype = MapToVoiceArchetype(persona.Profile.Archetype),
+                traits = safeTraits,
+                stress = clampedStress,
+                fatigue = clampedFatigue,
+                loyalty = clampedLoyalty
+            };
+
+            string promptUtterance;
+            string tone;
+            switch (endingType)
+            {
+                case StoreEndingType.NormalEnding1_SuccessLowStress:
+                    promptUtterance = "7일차까지 목표 매출을 완벽히 달성해서 우리 편의점이 대박 나고 둘 다 억만장자가 됐어! 그동안 정말 고생 많았어, 마지막 소감 한마디 해줘.";
+                    tone = "PRAISE";
+                    break;
+                case StoreEndingType.BadEnding2_StressOverflow:
+                    promptUtterance = "스트레스가 한계를 넘어 결국 편의점을 폭파시키고 떠나게 됐어. 폭발하는 가게를 뒤로하고 사장에게 남기는 마지막 한마디를 말해줘.";
+                    tone = "INSULT";
+                    break;
+                case StoreEndingType.BadEnding3_Arsonist:
+                    promptUtterance = "방화범을 제때 신고하지 못해서 편의점이 불길에 다 타버렸어. 불타는 가게를 바라보며 사장에게 마지막 한마디 해줘.";
+                    tone = "URGENT";
+                    break;
+                default:
+                    promptUtterance = "편의점 영업이 모두 끝났어. 사장에게 마지막 한마디 해줘.";
+                    tone = "NEUTRAL";
+                    break;
+            }
+
+            try
+            {
+                var decision = new EmployeeDecision("TALK", "NONE", tone, "NONE");
+                var request = new EmployeeAiRequest(
+                    Guid.NewGuid().ToString("D"),
+                    promptUtterance,
+                    endingSnapshot,
+                    StaffWorkRole.Idle,
+                    isMoving: false,
+                    decision: decision);
+                string response = await aiService.DialogueAsync(request, cancellation).ConfigureAwait(false);
+                if (TryNormalizeDialogue(response, out string normalized))
+                {
+                    return normalized;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                return null;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[VoiceIntegration] 엔딩 AI 한마디 생성 실패(폴백 사용): " + ex.Message);
+            }
+
+            return null;
+        }
+
         public void CancelPersonaEvaluation()
         {
             personaEvaluationClient?.Cancel();

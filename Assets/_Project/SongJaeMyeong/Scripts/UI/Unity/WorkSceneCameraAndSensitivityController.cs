@@ -58,6 +58,7 @@ namespace OpenSourceTeam6.UI.Unity
         private float baseLookSensitivity = 0.12f;
         private bool hasInitializedCameraMode;
         private bool isUsingFirstPersonCamera;
+        private bool isYieldedToEndingCinematic;
         private bool wasCursorLockedInGame;
         private Quaternion lobbyBaseRotation;
         private bool isSubscribedToUi;
@@ -312,7 +313,31 @@ namespace OpenSourceTeam6.UI.Unity
                 SyncTransitionInputLock(shouldLockTransitionInput);
 
                 bool shouldUseFirstPerson = uiController.CurrentMode == UiScreenMode.InGame;
-                if (!hasInitializedCameraMode || shouldUseFirstPerson != isUsingFirstPersonCamera)
+                if (uiController.IsEndingCinematicPlaying)
+                {
+                    if (!isYieldedToEndingCinematic)
+                    {
+                        isYieldedToEndingCinematic = true;
+                        if (lobbyOverviewCamera != null)
+                        {
+                            lobbyOverviewCamera.enabled = false;
+                            lobbyOverviewCamera.tag = "Untagged";
+                        }
+                        if (playerFirstPersonCamera != null)
+                        {
+                            playerFirstPersonCamera.enabled = false;
+                            playerFirstPersonCamera.tag = "Untagged";
+                        }
+                    }
+                    return;
+                }
+
+                if (isYieldedToEndingCinematic)
+                {
+                    isYieldedToEndingCinematic = false;
+                    ApplyCameraMode(shouldUseFirstPerson, force: true);
+                }
+                else if (!hasInitializedCameraMode || shouldUseFirstPerson != isUsingFirstPersonCamera)
                 {
                     ApplyCameraMode(shouldUseFirstPerson, force: false);
                 }
@@ -435,6 +460,17 @@ namespace OpenSourceTeam6.UI.Unity
                 SettingsPanelPresenter.MaxMouseSensitivity);
             float effectiveSensitivity = Mathf.Clamp(baseLookSensitivity * clampedMultiplier, 0.01f, 2.0f);
             ProfileSensitivityField.SetValue(runtimeProfile, effectiveSensitivity);
+        }
+
+        /// <summary>
+        /// 3D 엔딩 컷신 종료 직전 호출되어 카메라 0개 공백 프레임("Display 1 No cameras rendering") 없이
+        /// 현재 UI 모드에 맞는 메인/로비 카메라를 동기적으로 즉시 복원한다.
+        /// </summary>
+        public void SyncCameraModeImmediate()
+        {
+            isYieldedToEndingCinematic = false;
+            bool shouldUseFirstPerson = uiController != null && uiController.CurrentMode == UiScreenMode.InGame;
+            ApplyCameraMode(shouldUseFirstPerson, force: true);
         }
 
         private void ApplyCameraMode(bool useFirstPerson, bool force)

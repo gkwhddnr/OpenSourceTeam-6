@@ -445,8 +445,14 @@ namespace OpenSourceTeam6.UI.Unity
             if (stress >= StoreEndingRules.StressOverflowThreshold)
             {
                 EndDemoAngerReaction();
-                uiController.CompleteDayAndShowSettlement(stress);
-                uiController.ShowEndingScreen();
+                if (!uiController.IsEndingVisible)
+                {
+                    uiController.CompleteDayAndShowSettlement(stress);
+                    if (!uiController.IsEndingVisible)
+                    {
+                        uiController.ShowEndingScreen();
+                    }
+                }
                 return;
             }
 

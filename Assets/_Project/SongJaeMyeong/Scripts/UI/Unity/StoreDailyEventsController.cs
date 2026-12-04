@@ -126,6 +126,7 @@ namespace OpenSourceTeam6.UI.Unity
             public string ShelfObjName;
             public string ShelfItemsGroupName;
             public string ShelfLabel;
+            public StoreItemCategory ShelfCategory;
             public Vector3 ShelfPos;
             public Vector3 ShelfLookTarget;
             public Vector3 OutwardDir;
@@ -227,9 +228,12 @@ namespace OpenSourceTeam6.UI.Unity
 
         private sealed class ThrownShelfItem
         {
+            public GameObject OriginalObject;
             public Transform Transform;
             public Vector3 PivotToCenterLocal;
             public Vector3 LocalHalfExtents;
+            public Vector3 OriginalPosition;
+            public Quaternion OriginalRotation;
             public Vector3 Position;
             public Quaternion Rotation;
             public Vector3 Velocity;
@@ -237,9 +241,15 @@ namespace OpenSourceTeam6.UI.Unity
             public float AngularSpeedDeg;
             public float LaunchDelay;
             public float Restitution;
+            public Bounds ClampBounds;
             public bool Launched;
             public bool ClearedShelfFace;
             public bool Settled;
+            public Vector3 ReturnStartPosition;
+            public Quaternion ReturnStartRotation;
+            public float ReturnProgress;
+            public bool Returning;
+            public bool Returned;
         }
 
         private sealed class ActiveMessyShelf
@@ -247,6 +257,7 @@ namespace OpenSourceTeam6.UI.Unity
             public int Id;
             public string ShelfObjName;
             public string ShelfLabel;
+            public StoreItemCategory ShelfCategory;
             public Vector3 Position;
             public GameObject Root;
             public float AgeSeconds;
@@ -254,6 +265,10 @@ namespace OpenSourceTeam6.UI.Unity
             public float FloorTopY;
             public Bounds AisleClampBounds;
             public bool PlayedFloorImpactSfx;
+            public bool StockRestored;
+            public float CleanProgress01;
+            public bool ReturnOrderSorted;
+            public float NextReturnSfxTime;
             public List<GameObject> HiddenOriginals;
             public List<ThrownShelfItem> ThrownItems;
         }
@@ -276,7 +291,8 @@ namespace OpenSourceTeam6.UI.Unity
 
         [SerializeField] private float messyShelfGraceSeconds = 20f;
         [SerializeField] private float messyShelfPenaltyIntervalSeconds = 12f;
-        [SerializeField] private int messyShelfPenaltyWon = 700;
+        [SerializeField] private int messyShelfPenaltyWon = 1200;
+        [SerializeField, Min(1f)] private float messyShelfCleanHoldSeconds = 3.5f;
 
         [SerializeField] private float rainStormDurationSeconds = 26f;
         [SerializeField] private float floodRisePerSecond = 0.055f;
@@ -324,6 +340,7 @@ namespace OpenSourceTeam6.UI.Unity
         private readonly List<ActiveTrashSpot> activeTrashes = new List<ActiveTrashSpot>();
         private readonly List<ActiveMessyShelf> activeMessyShelves = new List<ActiveMessyShelf>();
         private readonly List<ActiveTroublemaker> activeTroublemakers = new List<ActiveTroublemaker>();
+        private int playerHoldingMessyShelfId = -1;
         private NpcCharacterRoster cachedRoster;
 
         // Day 5: Rain & Flooding + Floor drain
@@ -410,6 +427,23 @@ namespace OpenSourceTeam6.UI.Unity
         public float TimeLimitScale => DailyEventRules.GetTimeLimitScale(isAuditorActive);
         public float PenaltyMultiplier => DailyEventRules.GetPenaltyMultiplier(isAuditorActive);
 
+        public int ScalePenaltyForAuditor(int basePenaltyWon)
+        {
+            return DailyEventRules.ComputeEffectivePenaltyWon(basePenaltyWon, isAuditorActive);
+        }
+
+        public bool IsCategoryMessy(StoreItemCategory category)
+        {
+            for (int i = 0; i < activeMessyShelves.Count; i++)
+            {
+                if (activeMessyShelves[i].ShelfCategory == category)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         public int ActiveTotalEventCount =>
             (cleanlinessController != null ? cleanlinessController.ActiveSpillCount : 0) +
             activeSpillCustomers.Count +
@@ -484,6 +518,7 @@ namespace OpenSourceTeam6.UI.Unity
                 if (activeMessyShelves[i].Root != null) Destroy(activeMessyShelves[i].Root);
             }
             activeMessyShelves.Clear();
+            playerHoldingMessyShelfId = -1;
 
             for (int i = 0; i < activeTroublemakers.Count; i++)
             {
@@ -1282,17 +1317,24 @@ namespace OpenSourceTeam6.UI.Unity
 
                             if (!pickedFromShelf)
                             {
-                                // 도착 직전에 다른 손님이 마지막 재고를 집어갔다면 빈손으로 퇴장
+                                // 도착 직전에 품절되었거나 진상 난장판으로 재고가 0이라면 빈손 퇴장 + 패널티 기록
                                 diner.PathCorners = ComputeExitPath(diner.NpcRoot.transform.position);
                                 diner.PathCornerIndex = 0;
                                 diner.Phase = DiningCustomerPhase.Leaving;
                                 diner.PhaseTimer = 0f;
                                 diner.Animation?.Show(NpcAnimationState.Walk);
-                                NotifyFeedback(
-                                    CommandFeedbackKind.Info,
-                                    "DINING_OUT_OF_STOCK",
-                                    $"[4일차 취식 손님] {diner.ShelfLabel} 재고가 품절되어 손님이 그냥 나갑니다.",
-                                    playSfx: false);
+                                if (inventoryManager != null)
+                                {
+                                    inventoryManager.RecordCustomerWalkoutWithoutStock(diner.Id, diner.ShelfCategory);
+                                }
+                                else
+                                {
+                                    NotifyFeedback(
+                                        CommandFeedbackKind.Info,
+                                        "DINING_OUT_OF_STOCK",
+                                        $"[4일차 취식 손님] {diner.ShelfLabel} 재고가 품절되어 손님이 그냥 나갑니다.",
+                                        playSfx: false);
+                                }
                                 break;
                             }
 
@@ -1885,11 +1927,11 @@ namespace OpenSourceTeam6.UI.Unity
         {
             if (activeMessyShelves.Count + activeTroublemakers.Count >= 3) return false;
 
-            (string objName, string itemsGroupName, string label, Vector3 fallback)[] shelfCandidates =
+            (string objName, string itemsGroupName, string label, StoreItemCategory category, Vector3 fallback)[] shelfCandidates =
             {
-                ("Snack_Shelf", "Snack_Items", "스낵 매대", new Vector3(-3.25f, 0f, 2.35f)),
-                ("Ramen_Shelf", "Ramen_Items", "라면 매대", new Vector3(-0.75f, 0f, 2.35f)),
-                ("DailyGoods_Shelf", "Daily_Items", "생활용품 매대", new Vector3(1.75f, 0f, 2.35f))
+                ("Snack_Shelf", "Snack_Items", "스낵 매대", StoreItemCategory.Snack, new Vector3(-3.25f, 0f, 2.35f)),
+                ("Ramen_Shelf", "Ramen_Items", "라면 매대", StoreItemCategory.Ramen, new Vector3(-0.75f, 0f, 2.35f)),
+                ("DailyGoods_Shelf", "Daily_Items", "생활용품 매대", StoreItemCategory.Daily, new Vector3(1.75f, 0f, 2.35f))
             };
 
             List<int> freeIndices = new List<int>(shelfCandidates.Length);
@@ -1934,6 +1976,7 @@ namespace OpenSourceTeam6.UI.Unity
                 ShelfObjName = picked.objName,
                 ShelfItemsGroupName = picked.itemsGroupName,
                 ShelfLabel = picked.label,
+                ShelfCategory = picked.category,
                 ShelfPos = shelfPos,
                 ShelfLookTarget = shelfLookPos,
                 OutwardDir = outwardDir,
@@ -2226,11 +2269,12 @@ namespace OpenSourceTeam6.UI.Unity
             Vector3 alongDir = runsAlongZ ? Vector3.forward : Vector3.right;
             Vector3 outwardDir = tm.OutwardDir.sqrMagnitude > 0.01f ? tm.OutwardDir.normalized : Vector3.left;
 
-            Bounds aisleClamp = ComputeAisleClampBounds(tm.ShelfObjName, tm.ShelfBounds, outwardDir, runsAlongZ);
-            Vector3 aisleCenter = new Vector3(
-                aisleClamp.center.x,
-                floorTopY,
-                aisleClamp.center.z);
+            // 정리 완료 전까지 해당 매대 카테고리의 재고 상태를 0으로 전환해 손님 품절 이탈 로직과 일치시킨다.
+            inventoryManager?.SuspendCategoryStockForMess(tm.ShelfCategory);
+
+            Bounds aisleClampFront = ComputeAisleClampBounds(tm.ShelfObjName, tm.ShelfBounds, outwardDir, runsAlongZ);
+            Bounds aisleClampBack = ComputeAisleClampBounds(tm.ShelfObjName, tm.ShelfBounds, -outwardDir, runsAlongZ);
+            Vector3 gondolaFloorCenter = new Vector3(tm.ShelfBounds.center.x, floorTopY, tm.ShelfBounds.center.z);
             Vector3 approachPos = SampleNavMeshOrFallback(new Vector3(
                 tm.ShelfBounds.center.x + outwardDir.x * (halfDepth + 0.72f),
                 floorTopY,
@@ -2238,8 +2282,9 @@ namespace OpenSourceTeam6.UI.Unity
 
             GameObject root = new GameObject($"Demo_MessyShelf_{id}");
             root.transform.SetParent(propsRoot, false);
-            root.transform.position = aisleCenter;
+            root.transform.position = gondolaFloorCenter;
 
+            // 재고가 0이 된 매대 전체(양면)의 실제 진열 상품을 모두 수집해 매대 위를 완전히 비우고 양쪽 통로로 휘날린다.
             List<GameObject> realItems = new List<GameObject>();
             CollectRealShelfItemsForSide(
                 tm.ShelfObjName,
@@ -2248,24 +2293,23 @@ namespace OpenSourceTeam6.UI.Unity
                 outwardDir,
                 allowBothSidesFallback: false,
                 realItems);
-
-            // 선택한 면에 재고가 하나도 없다면 반대면까지 포함해 매대 물건을 확보
-            bool usedFallbackBothSides = false;
-            if (realItems.Count == 0)
+            List<GameObject> backItems = new List<GameObject>();
+            CollectRealShelfItemsForSide(
+                tm.ShelfObjName,
+                tm.ShelfItemsGroupName,
+                tm.ShelfBounds,
+                -outwardDir,
+                allowBothSidesFallback: false,
+                backItems);
+            if (backItems.Count > 0)
             {
-                CollectRealShelfItemsForSide(
-                    tm.ShelfObjName,
-                    tm.ShelfItemsGroupName,
-                    tm.ShelfBounds,
-                    outwardDir,
-                    allowBothSidesFallback: true,
-                    realItems);
-                usedFallbackBothSides = realItems.Count > 0;
-                if (usedFallbackBothSides)
+                HashSet<GameObject> seen = new HashSet<GameObject>(realItems);
+                for (int b = 0; b < backItems.Count; b++)
                 {
-                    aisleClamp.SetMinMax(
-                        new Vector3(floorBounds.min.x + 0.36f, floorTopY, floorBounds.min.z + 0.36f),
-                        new Vector3(floorBounds.max.x - 0.36f, floorTopY + 4.0f, floorBounds.max.z - 0.36f));
+                    if (seen.Add(backItems[b]))
+                    {
+                        realItems.Add(backItems[b]);
+                    }
                 }
             }
 
@@ -2318,18 +2362,19 @@ namespace OpenSourceTeam6.UI.Unity
                         Mathf.Abs(lr.y) * worldExt.x + Mathf.Abs(lu.y) * worldExt.y + Mathf.Abs(lf.y) * worldExt.z,
                         Mathf.Abs(lr.z) * worldExt.x + Mathf.Abs(lu.z) * worldExt.y + Mathf.Abs(lf.z) * worldExt.z);
 
-                    Vector3 launchOutDir = outwardDir;
-                    if (usedFallbackBothSides)
-                    {
-                        float sideDot = Vector3.Dot(worldCenter - tm.ShelfBounds.center, outwardDir);
-                        if (sideDot < -0.02f) launchOutDir = -outwardDir;
-                    }
+                    bool onFacingSide = Vector3.Dot(worldCenter - tm.ShelfBounds.center, outwardDir) >= -0.02f;
+                    Vector3 launchOutDir = onFacingSide ? outwardDir : -outwardDir;
+                    Bounds itemClamp = onFacingSide ? aisleClampFront : aisleClampBack;
 
-                    // 단 높이·위치에 따라 통로 방향으로 포물선을 그리며 한꺼번에 휘날리도록 속도 산출
+                    // 진상 손님 정면은 강하게 집어던지고, 반대편도 매대 흔들림으로 함께 통로로 쏟아지도록 산출
                     float tier01 = Mathf.InverseLerp(floorTopY + 0.35f, floorTopY + 1.65f, worldCenter.y);
                     float alongSigned = Mathf.Clamp(Vector3.Dot(worldCenter - tm.ShelfBounds.center, alongDir), -1.4f, 1.4f);
-                    float outwardSpeed = Random.Range(1.45f, 3.05f) + tier01 * Random.Range(0.45f, 1.15f);
-                    float upSpeed = Random.Range(1.65f, 3.95f) + tier01 * Random.Range(0.20f, 0.85f);
+                    float outwardSpeed = onFacingSide
+                        ? Random.Range(1.50f, 3.10f) + tier01 * Random.Range(0.45f, 1.15f)
+                        : Random.Range(0.95f, 2.25f) + tier01 * Random.Range(0.30f, 0.85f);
+                    float upSpeed = onFacingSide
+                        ? Random.Range(1.70f, 3.95f) + tier01 * Random.Range(0.20f, 0.85f)
+                        : Random.Range(1.10f, 2.85f) + tier01 * Random.Range(0.15f, 0.65f);
                     float alongSpeed = Random.Range(-1.90f, 1.90f) + alongSigned * Random.Range(0.20f, 0.65f);
 
                     Vector3 velocity = launchOutDir * outwardSpeed + Vector3.up * upSpeed + alongDir * alongSpeed;
@@ -2340,16 +2385,20 @@ namespace OpenSourceTeam6.UI.Unity
                     float wave01 = count > 1 ? i / (float)(count - 1) : 0f;
                     thrownItems.Add(new ThrownShelfItem
                     {
+                        OriginalObject = orig,
                         Transform = clone.transform,
                         PivotToCenterLocal = pivotToCenterLocal,
                         LocalHalfExtents = localHalfExt,
+                        OriginalPosition = clone.transform.position,
+                        OriginalRotation = initRot,
                         Position = clone.transform.position,
                         Rotation = initRot,
                         Velocity = velocity,
                         AngularAxis = angAxis,
                         AngularSpeedDeg = Random.Range(340f, 780f),
-                        LaunchDelay = wave01 * 0.13f + Random.Range(0f, 0.025f),
+                        LaunchDelay = wave01 * 0.14f + Random.Range(0f, 0.025f),
                         Restitution = Random.Range(0.24f, 0.40f),
+                        ClampBounds = itemClamp,
                         Launched = false,
                         Settled = false
                     });
@@ -2367,28 +2416,34 @@ namespace OpenSourceTeam6.UI.Unity
                         + Vector3.up * Random.Range(-0.25f, 0.55f);
                     GameObject box = CreateVisualPart($"FallbackThrown_{i}", root.transform, Vector3.zero, new Vector3(0.16f, 0.14f, 0.14f), fallbackMat);
                     box.transform.position = startPos;
+                    Quaternion initFallbackRot = Random.rotation;
                     thrownItems.Add(new ThrownShelfItem
                     {
+                        OriginalObject = null,
                         Transform = box.transform,
                         PivotToCenterLocal = Vector3.zero,
                         LocalHalfExtents = new Vector3(0.08f, 0.07f, 0.07f),
+                        OriginalPosition = startPos,
+                        OriginalRotation = Quaternion.identity,
                         Position = startPos,
-                        Rotation = Random.rotation,
+                        Rotation = initFallbackRot,
                         Velocity = outwardDir * Random.Range(1.5f, 2.8f) + Vector3.up * Random.Range(1.8f, 3.2f) + alongDir * Random.Range(-1.2f, 1.2f),
                         AngularAxis = Random.onUnitSphere.normalized,
                         AngularSpeedDeg = Random.Range(320f, 680f),
                         LaunchDelay = i * 0.02f,
                         Restitution = 0.28f,
+                        ClampBounds = aisleClampFront,
                         Launched = false,
                         Settled = false
                     });
                 }
             }
 
+            // 매대 양쪽 통로 어느 방향에서 다가가도 [E] 정리하기가 잡히도록 곤돌라와 양쪽 통로를 감싸는 트리거 박스 부여
             Vector3 interactBoxSize = runsAlongZ
-                ? new Vector3(Mathf.Max(1.65f, aisleClamp.size.x + 0.35f), 0.95f, Mathf.Max(2.20f, tm.ShelfBounds.size.z * 0.96f))
-                : new Vector3(Mathf.Max(2.20f, tm.ShelfBounds.size.x * 0.96f), 0.95f, Mathf.Max(1.65f, aisleClamp.size.z + 0.35f));
-            AttachInteractCollider(root, DailyEventInteractKind.MessyShelf, id, interactBoxSize, new Vector3(0f, 0.42f, 0f));
+                ? new Vector3(tm.ShelfBounds.size.x + 2.80f, 1.15f, Mathf.Max(2.30f, tm.ShelfBounds.size.z * 0.98f))
+                : new Vector3(Mathf.Max(2.30f, tm.ShelfBounds.size.x * 0.98f), 1.15f, tm.ShelfBounds.size.z + 2.80f);
+            AttachInteractCollider(root, DailyEventInteractKind.MessyShelf, id, interactBoxSize, new Vector3(0f, 0.52f, 0f));
 
             float grace = DailyEventRules.ComputeEffectiveTimeLimitSeconds(messyShelfGraceSeconds, isAuditorActive);
             activeMessyShelves.Add(new ActiveMessyShelf
@@ -2396,13 +2451,15 @@ namespace OpenSourceTeam6.UI.Unity
                 Id = id,
                 ShelfObjName = tm.ShelfObjName,
                 ShelfLabel = tm.ShelfLabel,
+                ShelfCategory = tm.ShelfCategory,
                 Position = approachPos,
                 Root = root,
                 AgeSeconds = 0f,
                 NextPenaltyAt = grace,
                 FloorTopY = floorTopY,
-                AisleClampBounds = aisleClamp,
+                AisleClampBounds = aisleClampFront,
                 PlayedFloorImpactSfx = false,
+                StockRestored = false,
                 HiddenOriginals = hiddenOriginals,
                 ThrownItems = thrownItems
             });
@@ -2412,7 +2469,12 @@ namespace OpenSourceTeam6.UI.Unity
             NotifyFeedback(
                 CommandFeedbackKind.SystemOrMoveError,
                 "MESSY_SHELF",
-                $"[4일차 진상 손님] 진상 손님이 {tm.ShelfLabel} 물건들을 통로에 마구 집어던졌습니다! 가서 [E] 정리하거나 알바에게 '매대 정리해' 지시 ({Mathf.CeilToInt(grace)}초)");
+                $"[4일차 진상 손님] 진상 손님이 {tm.ShelfLabel} 물건을 모두 집어던졌습니다! 정리 전까지 재고 0 상태입니다. [E]를 꾹 눌러 정리하거나 알바에게 '매대 정리해' 지시 ({Mathf.CeilToInt(grace)}초)");
+        }
+
+        public void SetPlayerHoldingMessyShelf(int messyShelfId, bool holding)
+        {
+            playerHoldingMessyShelfId = holding && messyShelfId > 0 ? messyShelfId : -1;
         }
 
         private void TickThrownShelfItems(ActiveMessyShelf mess, float dt)
@@ -2421,19 +2483,20 @@ namespace OpenSourceTeam6.UI.Unity
 
             const float Gravity = -13.2f;
             float floorY = mess.FloorTopY;
-            Bounds clamp = mess.AisleClampBounds;
             bool anyLandedThisFrame = false;
 
             for (int i = 0; i < mess.ThrownItems.Count; i++)
             {
                 ThrownShelfItem item = mess.ThrownItems[i];
-                if (item == null || item.Settled || item.Transform == null) continue;
+                if (item == null || item.Settled || item.Returning || item.Returned || item.Transform == null) continue;
 
                 if (!item.Launched)
                 {
                     if (mess.AgeSeconds < item.LaunchDelay) continue;
                     item.Launched = true;
                 }
+
+                Bounds clamp = item.ClampBounds.size.sqrMagnitude > 0.01f ? item.ClampBounds : mess.AisleClampBounds;
 
                 // 포물선 중력 + 공중 회전
                 item.Velocity.y += Gravity * dt;
@@ -2533,17 +2596,134 @@ namespace OpenSourceTeam6.UI.Unity
             }
         }
 
-        private static void RestoreMessyShelfOriginals(ActiveMessyShelf mess)
+        private bool TickMessyShelfReturnAnimation(ActiveMessyShelf mess, bool isHolding, float dt)
         {
-            if (mess == null || mess.HiddenOriginals == null) return;
-            for (int i = 0; i < mess.HiddenOriginals.Count; i++)
+            if (mess == null) return false;
+            List<ThrownShelfItem> items = mess.ThrownItems;
+            int total = items != null ? items.Count : 0;
+
+            float holdDuration = Mathf.Max(1.0f, messyShelfCleanHoldSeconds);
+            if (isHolding)
             {
-                if (mess.HiddenOriginals[i] != null)
+                if (!mess.ReturnOrderSorted && total > 1)
                 {
-                    mess.HiddenOriginals[i].SetActive(true);
+                    mess.ReturnOrderSorted = true;
+                    Camera cam = Camera.main;
+                    Vector3 refPos = cam != null ? cam.transform.position : mess.Position;
+                    items.Sort((a, b) =>
+                    {
+                        float da = (a.Position - refPos).sqrMagnitude;
+                        float db = (b.Position - refPos).sqrMagnitude;
+                        return da.CompareTo(db);
+                    });
+                }
+
+                mess.CleanProgress01 = Mathf.Clamp01(mess.CleanProgress01 + dt / holdDuration);
+            }
+
+            if (total == 0)
+            {
+                return mess.CleanProgress01 >= 1f;
+            }
+
+            const float ReturnFlightSeconds = 0.38f;
+            const float LaunchSpanProgress = 0.88f;
+            bool allReturned = true;
+            bool shouldPlayTickSfx = false;
+
+            for (int i = 0; i < total; i++)
+            {
+                ThrownShelfItem item = items[i];
+                if (item == null || item.Returned) continue;
+
+                // [E] 홀드 진행도에 맞춰 바닥의 물건들을 플레이어 가까운 쪽부터 하나씩 제자리로 출발시킨다.
+                if (isHolding && !item.Returning)
+                {
+                    float triggerProgress = total > 1
+                        ? (i / (float)(total - 1)) * LaunchSpanProgress
+                        : 0f;
+                    if (mess.CleanProgress01 >= triggerProgress)
+                    {
+                        item.Launched = true;
+                        item.Settled = true;
+                        item.Returning = true;
+                        item.ReturnProgress = 0f;
+                        item.ReturnStartPosition = item.Position;
+                        item.ReturnStartRotation = item.Rotation;
+                        shouldPlayTickSfx = true;
+                    }
+                }
+
+                if (item.Returning)
+                {
+                    item.ReturnProgress += dt / ReturnFlightSeconds;
+                    float t = Mathf.Clamp01(item.ReturnProgress);
+                    float ease = t * t * (3f - 2f * t);
+
+                    Vector3 pos = Vector3.Lerp(item.ReturnStartPosition, item.OriginalPosition, ease);
+                    pos.y += Mathf.Sin(t * Mathf.PI) * 0.34f;
+                    Quaternion rot = Quaternion.Slerp(item.ReturnStartRotation, item.OriginalRotation, ease);
+                    item.Position = pos;
+                    item.Rotation = rot;
+                    if (item.Transform != null)
+                    {
+                        item.Transform.SetPositionAndRotation(pos, rot);
+                    }
+
+                    if (t >= 1f)
+                    {
+                        item.Returning = false;
+                        item.Returned = true;
+                        if (item.OriginalObject != null)
+                        {
+                            item.OriginalObject.SetActive(true);
+                        }
+                        if (item.Transform != null)
+                        {
+                            item.Transform.gameObject.SetActive(false);
+                        }
+                        shouldPlayTickSfx = true;
+                    }
+                    else
+                    {
+                        allReturned = false;
+                    }
+                }
+                else
+                {
+                    allReturned = false;
                 }
             }
-            mess.HiddenOriginals.Clear();
+
+            if (shouldPlayTickSfx && Time.time >= mess.NextReturnSfxTime)
+            {
+                mess.NextReturnSfxTime = Time.time + 0.16f;
+                uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ItemPickupOrPlace, 0.42f);
+            }
+
+            return allReturned && mess.CleanProgress01 >= 1f;
+        }
+
+        private void RestoreMessyShelfOriginals(ActiveMessyShelf mess)
+        {
+            if (mess == null) return;
+            if (mess.HiddenOriginals != null)
+            {
+                for (int i = 0; i < mess.HiddenOriginals.Count; i++)
+                {
+                    if (mess.HiddenOriginals[i] != null)
+                    {
+                        mess.HiddenOriginals[i].SetActive(true);
+                    }
+                }
+                mess.HiddenOriginals.Clear();
+            }
+
+            if (!mess.StockRestored)
+            {
+                mess.StockRestored = true;
+                inventoryManager?.RestoreCategoryStockAfterMess(mess.ShelfCategory);
+            }
         }
 
         private void TickMessyShelves(float dt)
@@ -2609,12 +2789,21 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             float interval = DailyEventRules.ComputeEffectiveTimeLimitSeconds(messyShelfPenaltyIntervalSeconds, isAuditorActive);
-            for (int i = 0; i < activeMessyShelves.Count; i++)
+            for (int i = activeMessyShelves.Count - 1; i >= 0; i--)
             {
                 ActiveMessyShelf mess = activeMessyShelves[i];
+                bool isHoldingThis = playerHoldingMessyShelfId == mess.Id;
                 mess.AgeSeconds += dt;
                 TickThrownShelfItems(mess, dt);
-                if (mess.AgeSeconds < mess.NextPenaltyAt) continue;
+
+                if (TickMessyShelfReturnAnimation(mess, isHoldingThis, dt))
+                {
+                    if (playerHoldingMessyShelfId == mess.Id) playerHoldingMessyShelfId = -1;
+                    RemoveMessyShelf(mess.Id, byEmployee: false);
+                    continue;
+                }
+
+                if (isHoldingThis || mess.AgeSeconds < mess.NextPenaltyAt) continue;
 
                 mess.NextPenaltyAt += interval;
                 int penalty = ApplyEventPenalty(messyShelfPenaltyWon);
@@ -2632,6 +2821,7 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 if (activeMessyShelves[i].Id != id) continue;
                 string label = activeMessyShelves[i].ShelfLabel;
+                if (playerHoldingMessyShelfId == id) playerHoldingMessyShelfId = -1;
                 RestoreMessyShelfOriginals(activeMessyShelves[i]);
                 if (activeMessyShelves[i].Root != null) Destroy(activeMessyShelves[i].Root);
                 activeMessyShelves.RemoveAt(i);
@@ -3466,8 +3656,48 @@ namespace OpenSourceTeam6.UI.Unity
                     return true;
 
                 case DailyEventInteractKind.MessyShelf:
-                    prompt = "[E]  어질러진 매대 다시 정리하기";
+                {
+                    ActiveMessyShelf targetMess = null;
+                    for (int i = 0; i < activeMessyShelves.Count; i++)
+                    {
+                        if (activeMessyShelves[i].Id == subId)
+                        {
+                            targetMess = activeMessyShelves[i];
+                            break;
+                        }
+                    }
+                    if (targetMess == null) return false;
+
+                    int totalItems = targetMess.ThrownItems != null ? targetMess.ThrownItems.Count : 0;
+                    int returnedItems = 0;
+                    if (targetMess.ThrownItems != null)
+                    {
+                        for (int i = 0; i < targetMess.ThrownItems.Count; i++)
+                        {
+                            if (targetMess.ThrownItems[i] != null && targetMess.ThrownItems[i].Returned)
+                            {
+                                returnedItems++;
+                            }
+                        }
+                    }
+
+                    int pct = Mathf.Clamp(Mathf.RoundToInt(targetMess.CleanProgress01 * 100f), 0, 100);
+                    if (playerHoldingMessyShelfId == subId)
+                    {
+                        prompt = totalItems > 0
+                            ? $"[E]  {targetMess.ShelfLabel} 정리 중... {pct}% ({returnedItems}/{totalItems})"
+                            : $"[E]  {targetMess.ShelfLabel} 정리 중... {pct}%";
+                    }
+                    else if (pct > 0)
+                    {
+                        prompt = $"[E]  꾹 눌러 {targetMess.ShelfLabel} 마저 정리하기 ({pct}%)";
+                    }
+                    else
+                    {
+                        prompt = $"[E]  꾹 눌러 어질러진 {targetMess.ShelfLabel} 정리하기";
+                    }
                     return true;
+                }
 
                 case DailyEventInteractKind.FloorDrain:
                 {
@@ -3558,7 +3788,8 @@ namespace OpenSourceTeam6.UI.Unity
                     return RemoveDiningTrash(subId, byEmployee: false);
 
                 case DailyEventInteractKind.MessyShelf:
-                    return RemoveMessyShelf(subId, byEmployee: false);
+                    // 플레이어 매대 정리는 [E] 홀드로 순차 복구 처리 (SetPlayerHoldingMessyShelf)
+                    return false;
 
                 case DailyEventInteractKind.FloorDrain:
                     return DrainFloodWater(byEmployee: false);

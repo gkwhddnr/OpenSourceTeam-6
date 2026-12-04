@@ -283,6 +283,21 @@ namespace OpenSourceTeam6.UI.Unity
                 TryAddUniqueMaterial(floodResourceMat, seenVariantKeys, targetList);
             }
 
+            string[] endingResourceMats =
+            {
+                "Endings/PyroParticles/Materials/FireParticleFlameSheetMaterial",
+                "Endings/PyroParticles/Materials/FireParticalSmokeMaterial",
+                "Endings/Gold/Materials/Gold Coins Mat"
+            };
+            for (int i = 0; i < endingResourceMats.Length && targetList.Count < MaxNonCharacterProxyCount; i++)
+            {
+                Material endingMat = Resources.Load<Material>(endingResourceMats[i]);
+                if (endingMat != null)
+                {
+                    TryAddUniqueMaterial(endingMat, seenVariantKeys, targetList);
+                }
+            }
+
             Shader urpUnlit = Shader.Find("Universal Render Pipeline/Unlit");
             if (urpUnlit != null && targetList.Count < MaxNonCharacterProxyCount)
             {

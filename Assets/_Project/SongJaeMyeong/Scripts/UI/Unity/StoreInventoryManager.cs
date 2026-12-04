@@ -36,6 +36,25 @@ namespace OpenSourceTeam6.UI.Unity
             public int initialStock;
         }
 
+        /// <summary>
+        /// 추후 매장 평가 시스템 연동을 위한 손님 빈손 이탈 기록 (일반 품절 vs 진상 매대 난장판 구분).
+        /// </summary>
+        public readonly struct CustomerWalkoutRecord
+        {
+            public int CustomerId { get; }
+            public StoreItemCategory Category { get; }
+            public bool IsMessyShelf { get; }
+            public int PenaltyWon { get; }
+
+            public CustomerWalkoutRecord(int customerId, StoreItemCategory category, bool isMessyShelf, int penaltyWon)
+            {
+                CustomerId = customerId;
+                Category = category;
+                IsMessyShelf = isMessyShelf;
+                PenaltyWon = penaltyWon;
+            }
+        }
+
         [Header("연동 대상")]
         [SerializeField] private StoreUiSessionController uiController;
         [SerializeField] private NpcPopulationController npcPopulation;
@@ -43,6 +62,12 @@ namespace OpenSourceTeam6.UI.Unity
         [Header("포스기 상호작용 · 알바 자동 계산 설정")]
         [SerializeField] private float playerPosInteractDistance = 2.0f;
         [SerializeField] private float staffAutoCheckoutSeconds = 1.4f;
+
+        [Header("품절 · 매대 난장판 손님 이탈 패널티 (추후 평가 시스템 연동용)")]
+        [SerializeField, Min(0)] private int outOfStockWalkoutPenaltyWon = 500;
+        [SerializeField, Min(0)] private int messyShelfWalkoutPenaltyWon = 1500;
+        [SerializeField] private int todayOutOfStockWalkoutCount;
+        [SerializeField] private int todayMessyShelfWalkoutCount;
 
         [Header("초기 진열 재고 (맵 배치 개수 자동 기록)")]
         [SerializeField] private List<StockSeedEntry> initialStockSeeds = new List<StockSeedEntry>();
@@ -116,9 +141,12 @@ namespace OpenSourceTeam6.UI.Unity
             }
         }
         public int TotalRemainingStock => Ledger.TotalCurrentStock;
+        public int TodayOutOfStockWalkoutCount => todayOutOfStockWalkoutCount;
+        public int TodayMessyShelfWalkoutCount => todayMessyShelfWalkoutCount;
         public string SalesLogFilePath => Path.Combine(Application.persistentDataPath, DefaultSalesLogFileName);
 
         public event Action<StoreItemRecord, int> ItemSold;
+        public event Action<CustomerWalkoutRecord> CustomerWalkoutRecorded;
 
         private void Awake()
         {
@@ -206,6 +234,8 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (!isPlayableInGame)
             {
+                dailyEventsController?.SetPlayerHoldingDrain(false);
+                dailyEventsController?.SetPlayerHoldingMessyShelf(-1, false);
                 SetPosPromptVisible(false, string.Empty);
                 return;
             }
@@ -221,6 +251,8 @@ namespace OpenSourceTeam6.UI.Unity
             npcPopulation.CanTakeFromShelf = CanCustomerTakeTagFromShelf;
             npcPopulation.ProductPickedUp -= HandleCustomerProductPickedUp;
             npcPopulation.ProductPickedUp += HandleCustomerProductPickedUp;
+            npcPopulation.CustomerLeftWithoutStock -= HandleCustomerLeftWithoutStock;
+            npcPopulation.CustomerLeftWithoutStock += HandleCustomerLeftWithoutStock;
             isNpcSubscribed = true;
         }
 
@@ -233,6 +265,7 @@ namespace OpenSourceTeam6.UI.Unity
                 npcPopulation.CanTakeFromShelf = null;
             }
             npcPopulation.ProductPickedUp -= HandleCustomerProductPickedUp;
+            npcPopulation.CustomerLeftWithoutStock -= HandleCustomerLeftWithoutStock;
             isNpcSubscribed = false;
         }
 
@@ -240,6 +273,74 @@ namespace OpenSourceTeam6.UI.Unity
         {
             EnsureInitialized();
             return ledger.HasStockForTag(productTag);
+        }
+
+        private void HandleCustomerLeftWithoutStock(int customerId, string productTag)
+        {
+            EnsureInitialized();
+            if (!StoreInventoryCatalog.TryParseCategoryTag(productTag, out StoreItemCategory category))
+            {
+                return;
+            }
+
+            RecordCustomerWalkoutWithoutStock(customerId, category);
+        }
+
+        /// <summary>
+        /// 재고가 0(일반 품절 또는 진상 매대 난장판)이라 손님이 물건을 못 사고 빈손으로 퇴장할 때 호출.
+        /// 진상 매대 난장판인 경우 일반 품절보다 더 큰 매출 패널티를 적용하고 평가용 카운터/이벤트를 기록한다.
+        /// </summary>
+        public int RecordCustomerWalkoutWithoutStock(int customerId, StoreItemCategory category)
+        {
+            EnsureInitialized();
+            bool isMessy = ledger.IsCategorySuspendedByMess(category) ||
+                           (dailyEventsController != null && dailyEventsController.IsCategoryMessy(category));
+            string catLabel = StoreInventoryCatalog.GetCategoryLabelKorean(category);
+
+            int penaltyWon;
+            if (isMessy)
+            {
+                todayMessyShelfWalkoutCount++;
+                int basePenalty = Mathf.Max(outOfStockWalkoutPenaltyWon + 500, messyShelfWalkoutPenaltyWon);
+                penaltyWon = dailyEventsController != null
+                    ? dailyEventsController.ScalePenaltyForAuditor(basePenalty)
+                    : basePenalty;
+                if (penaltyWon > 0)
+                {
+                    ApplyCleanlinessPenaltyWon(penaltyWon);
+                }
+
+                CustomerWalkoutRecorded?.Invoke(new CustomerWalkoutRecord(customerId, category, isMessyShelf: true, penaltyWon));
+                uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionComplain);
+                uiController?.PushCommandFeedback(
+                    new VoiceCommandFeedback(
+                        CommandFeedbackKind.SystemOrMoveError,
+                        string.Empty,
+                        "MESSY_SHELF_WALKOUT",
+                        $"[매대 난장판 이탈] 어질러진 {catLabel} 매대를 보고 손님이 그냥 나갔습니다! (매출 -{penaltyWon:N0}원)"),
+                    playFeedbackSfx: false);
+            }
+            else
+            {
+                todayOutOfStockWalkoutCount++;
+                penaltyWon = outOfStockWalkoutPenaltyWon;
+                if (penaltyWon > 0)
+                {
+                    ApplyCleanlinessPenaltyWon(penaltyWon);
+                }
+
+                CustomerWalkoutRecorded?.Invoke(new CustomerWalkoutRecord(customerId, category, isMessyShelf: false, penaltyWon));
+                uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionComplain);
+                uiController?.PushCommandFeedback(
+                    new VoiceCommandFeedback(
+                        CommandFeedbackKind.SystemOrMoveError,
+                        string.Empty,
+                        "OUT_OF_STOCK_WALKOUT",
+                        $"[품절 이탈] {catLabel} 매대 재고가 0개라 손님이 빈손으로 나갔습니다. (매출 -{penaltyWon:N0}원)"),
+                    playFeedbackSfx: false);
+            }
+
+            return penaltyWon;
         }
 
         private void HandleCustomerProductPickedUp(int customerId, string productTag)
@@ -333,11 +434,12 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 cleanlinessController?.StopPlayerCleaningHold();
                 dailyEventsController?.SetPlayerHoldingDrain(false);
+                dailyEventsController?.SetPlayerHoldingMessyShelf(-1, false);
                 SetPosPromptVisible(false, string.Empty);
                 return;
             }
 
-            // 카운터 위 긴급 전화기·담배·도둑·배수구 등 일차별 이벤트 상호작용이 직접 조준된 경우 우선 처리
+            // 카운터 위 긴급 전화기·담배·도둑·배수구·어질러진 매대 등 일차별 이벤트 상호작용이 직접 조준된 경우 우선 처리
             if (dailyEventsController != null &&
                 dailyEventsController.TryGetLookedAtEventPrompt(
                     playerCamera,
@@ -349,6 +451,7 @@ namespace OpenSourceTeam6.UI.Unity
                 Keyboard kb = Keyboard.current;
                 if (eventKind == DailyEventInteractKind.FloorDrain)
                 {
+                    dailyEventsController.SetPlayerHoldingMessyShelf(-1, false);
                     bool holdingDrain = kb != null && kb.eKey.isPressed;
                     dailyEventsController.SetPlayerHoldingDrain(holdingDrain);
                     if (dailyEventsController.TryGetLookedAtEventPrompt(playerCamera, out string liveDrainPrompt, out _, out _))
@@ -357,9 +460,21 @@ namespace OpenSourceTeam6.UI.Unity
                     }
                     SetPosPromptVisible(true, eventPrompt);
                 }
+                else if (eventKind == DailyEventInteractKind.MessyShelf)
+                {
+                    dailyEventsController.SetPlayerHoldingDrain(false);
+                    bool holdingMessy = kb != null && kb.eKey.isPressed;
+                    dailyEventsController.SetPlayerHoldingMessyShelf(eventSubId, holdingMessy);
+                    if (dailyEventsController.TryGetLookedAtEventPrompt(playerCamera, out string liveMessyPrompt, out _, out _))
+                    {
+                        eventPrompt = liveMessyPrompt;
+                    }
+                    SetPosPromptVisible(true, eventPrompt);
+                }
                 else
                 {
                     dailyEventsController.SetPlayerHoldingDrain(false);
+                    dailyEventsController.SetPlayerHoldingMessyShelf(-1, false);
                     SetPosPromptVisible(true, eventPrompt);
                     if (kb != null && kb.eKey.wasPressedThisFrame)
                     {
@@ -370,6 +485,7 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             dailyEventsController?.SetPlayerHoldingDrain(false);
+            dailyEventsController?.SetPlayerHoldingMessyShelf(-1, false);
 
             bool lookingAtSharedPos = IsPlayerLookingAtCounter(cashRegisterTransform, counterMonitorTransform, hasWaitingCustomer);
             if (lookingAtSharedPos)
@@ -1083,6 +1199,8 @@ namespace OpenSourceTeam6.UI.Unity
             dailyEventsController?.ResetForDay(1);
             displayedTodayRevenueWon = 0;
             displayedTodayUnitsSold = 0;
+            todayOutOfStockWalkoutCount = 0;
+            todayMessyShelfWalkoutCount = 0;
             SyncInspectorMirror();
             SaveSalesLogToDisk();
         }
@@ -1109,6 +1227,8 @@ namespace OpenSourceTeam6.UI.Unity
             dailyEventsController?.ResetForDay(targetDay);
             displayedTodayRevenueWon = 0;
             displayedTodayUnitsSold = 0;
+            todayOutOfStockWalkoutCount = 0;
+            todayMessyShelfWalkoutCount = 0;
             SyncInspectorMirror();
             SaveSalesLogToDisk();
         }
@@ -1146,6 +1266,34 @@ namespace OpenSourceTeam6.UI.Unity
             SyncInspectorMirror();
             SaveSalesLogToDisk();
             uiController?.NotifyInventoryRevenueChanged();
+        }
+
+        public bool IsCategoryMessedUp(StoreItemCategory category)
+        {
+            EnsureInitialized();
+            return ledger.IsCategorySuspendedByMess(category);
+        }
+
+        public bool SuspendCategoryStockForMess(StoreItemCategory category)
+        {
+            EnsureInitialized();
+            bool changed = ledger.SuspendCategoryStockForMess(category);
+            if (changed)
+            {
+                SyncInspectorMirror();
+            }
+            return changed;
+        }
+
+        public bool RestoreCategoryStockAfterMess(StoreItemCategory category)
+        {
+            EnsureInitialized();
+            bool changed = ledger.RestoreCategoryStockAfterMess(category);
+            if (changed)
+            {
+                SyncInspectorMirror();
+            }
+            return changed;
         }
 
         public bool HasStockInCategory(StoreItemCategory category)
@@ -1300,6 +1448,7 @@ namespace OpenSourceTeam6.UI.Unity
             for (int c = 0; c < candidates.Length; c++)
             {
                 StoreItemCategory cat = candidates[c];
+                if (ledger.IsCategorySuspendedByMess(cat)) continue;
                 int curTotal = 0;
                 int maxTotal = 0;
                 int deficitTotal = 0;

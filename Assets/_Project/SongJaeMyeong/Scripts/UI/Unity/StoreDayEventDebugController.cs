@@ -251,12 +251,12 @@ namespace OpenSourceTeam6.UI.Unity
             uiController.CompleteDayAndShowSettlement(uiController.CurrentEmployeeStress);
         }
 
-        private void PreviewArsonistEnding()
+        private void PreviewEnding(StoreEndingType endingType)
         {
             ResolveDependencies();
             if (uiController == null) return;
             ClosePanel();
-            uiController.TriggerSpecialEnding(StoreEndingType.BadEnding3_Arsonist);
+            uiController.TriggerSpecialEnding(endingType);
         }
 
         private void ResolveDependencies()
@@ -361,7 +361,7 @@ namespace OpenSourceTeam6.UI.Unity
             panelRt.anchorMax = new Vector2(0.5f, 0.5f);
             panelRt.pivot = new Vector2(0.5f, 0.5f);
             panelRt.anchoredPosition = Vector2.zero;
-            panelRt.sizeDelta = new Vector2(880f, 520f);
+            panelRt.sizeDelta = new Vector2(880f, 592f);
 
             // Title bar
             Text title = CreateLabel("Title", panelRootObj.transform, uiFont, "일차 · 이벤트 디버그 컨트롤러  (F8 / Esc 닫기)", 22, new Color(0.32f, 0.94f, 0.80f, 1f), TextAnchor.MiddleLeft);
@@ -427,11 +427,17 @@ namespace OpenSourceTeam6.UI.Unity
             Button audBtn = CreatePanelButton(panelRootObj.transform, uiFont, "[7일] 감사관 켜기 (OFF)", new Vector2(24f + (evW + evGap) * 2f, -388f), new Vector2(evW, 48f), new Color(0.32f, 0.26f, 0.52f, 1f), () => TriggerEventSafe(DailyEventType.HqAuditor, autoClose: false));
             auditorToggleButtonText = audBtn.GetComponentInChildren<Text>(true);
 
-            // Bottom status strip + direct Arsonist ending button
-            statusText = CreateLabel("StatusText", panelRootObj.transform, uiFont, "", 15, new Color(0.86f, 0.92f, 0.98f, 1f), TextAnchor.MiddleLeft);
-            SetAnchoredRect(statusText.rectTransform, new Vector2(24f, -458f), new Vector2(640f, 38f));
+            // Section 4: 3D Ending Cinematics Quick Preview
+            Text sec3 = CreateLabel("Sec3", panelRootObj.transform, uiFont, "3) 3D 시네마틱 엔딩 즉시 미리보기  ([1/2/3] 카메라 전환 · [Space] 자동/수동 · [R] 폭탄 재폭파)", 16, new Color(0.98f, 0.86f, 0.56f, 1f), TextAnchor.MiddleLeft);
+            SetAnchoredRect(sec3.rectTransform, new Vector2(24f, -452f), new Vector2(832f, 24f));
 
-            CreatePanelButton(panelRootObj.transform, uiFont, "방화범 엔딩 미리보기", new Vector2(674f, -458f), new Vector2(182f, 38f), new Color(0.54f, 0.14f, 0.10f, 1f), PreviewArsonistEnding);
+            CreatePanelButton(panelRootObj.transform, uiFont, "진엔딩 (억만장자 · 7일차)", new Vector2(24f, -482f), new Vector2(evW, 44f), new Color(0.68f, 0.50f, 0.12f, 1f), () => PreviewEnding(StoreEndingType.NormalEnding1_SuccessLowStress));
+            CreatePanelButton(panelRootObj.transform, uiFont, "알바 폭주 (폭탄 · 스트레스100)", new Vector2(24f + (evW + evGap) * 1f, -482f), new Vector2(evW, 44f), new Color(0.72f, 0.16f, 0.16f, 1f), () => PreviewEnding(StoreEndingType.BadEnding2_StressOverflow));
+            CreatePanelButton(panelRootObj.transform, uiFont, "방화범 엔딩 (매장 전소)", new Vector2(24f + (evW + evGap) * 2f, -482f), new Vector2(evW, 44f), new Color(0.66f, 0.24f, 0.08f, 1f), () => PreviewEnding(StoreEndingType.BadEnding3_Arsonist));
+
+            // Bottom status strip
+            statusText = CreateLabel("StatusText", panelRootObj.transform, uiFont, "", 15, new Color(0.86f, 0.92f, 0.98f, 1f), TextAnchor.MiddleLeft);
+            SetAnchoredRect(statusText.rectTransform, new Vector2(24f, -538f), new Vector2(832f, 38f));
 
             panelRootObj.SetActive(false);
         }

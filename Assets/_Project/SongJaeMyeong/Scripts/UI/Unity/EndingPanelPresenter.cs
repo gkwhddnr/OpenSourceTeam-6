@@ -42,12 +42,15 @@ namespace OpenSourceTeam6.UI.Unity
         private RectTransform _narrativeContent;
         private Scrollbar _narrativeScrollbar;
         private float _lastViewportWidth;
+        private Button _viewCinematicButton;
 
         public bool IsVisible => (_panelRoot != null ? _panelRoot : gameObject).activeSelf;
         public StoreEndingType CurrentEndingType { get; private set; }
 
         public event Action RetryClicked;
         public event Action ReturnLobbyClicked;
+        public event Action ViewCinematicRequested;
+        public event Action<StoreEndingType, StoreEndingReport> PreviewEndingSelected;
 
         public void BindAudioPlayer(IStoreAudioPlayer audioPlayer)
         {
@@ -79,11 +82,17 @@ namespace OpenSourceTeam6.UI.Unity
             if (_retryGameButton != null)
             {
                 _retryGameButton.onClick.AddListener(HandleRetryClicked);
+                _retryGameButton.gameObject.SetActive(false);
             }
 
             if (_returnLobbyButton != null)
             {
                 _returnLobbyButton.onClick.AddListener(HandleReturnLobbyClicked);
+                Text lobbyLabel = _returnLobbyButton.GetComponentInChildren<Text>(true);
+                if (lobbyLabel != null)
+                {
+                    lobbyLabel.text = "메인 화면으로";
+                }
             }
 
             ApplyCrispTypography();
@@ -544,7 +553,19 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (_cutscenePlaceholderText != null)
             {
-                _cutscenePlaceholderText.text = report.CutscenePlaceholderLabel;
+                _cutscenePlaceholderText.text = StoreEndingCinematicDirector.SupportsCinematic(report.EndingType)
+                    ? BuildActiveCinematicSlotCaption(report.EndingType)
+                    : report.CutscenePlaceholderLabel;
+            }
+
+            EnsureViewCinematicButton();
+            if (_viewCinematicButton != null)
+            {
+                _viewCinematicButton.gameObject.SetActive(StoreEndingCinematicDirector.SupportsCinematic(report.EndingType));
+            }
+            if (_retryGameButton != null)
+            {
+                _retryGameButton.gameObject.SetActive(false);
             }
 
             if (_personaSummaryText != null)
@@ -571,6 +592,7 @@ namespace OpenSourceTeam6.UI.Unity
                 targetBalanceWon: _currentTargetBalanceWon,
                 isSalesTarget: _currentUsesSalesTarget);
             RenderReport(report);
+            PreviewEndingSelected?.Invoke(report.EndingType, report);
         }
 
         private void HandlePreviewNormal2Clicked()
@@ -584,6 +606,7 @@ namespace OpenSourceTeam6.UI.Unity
                 targetBalanceWon: _currentTargetBalanceWon,
                 isSalesTarget: _currentUsesSalesTarget);
             RenderReport(report);
+            PreviewEndingSelected?.Invoke(report.EndingType, report);
         }
 
         private void HandlePreviewBad1Clicked()
@@ -597,6 +620,7 @@ namespace OpenSourceTeam6.UI.Unity
                 targetBalanceWon: _currentTargetBalanceWon,
                 isSalesTarget: _currentUsesSalesTarget);
             RenderReport(report);
+            PreviewEndingSelected?.Invoke(report.EndingType, report);
         }
 
         private void HandlePreviewBad2Clicked()
@@ -610,6 +634,89 @@ namespace OpenSourceTeam6.UI.Unity
                 targetBalanceWon: _currentTargetBalanceWon,
                 isSalesTarget: _currentUsesSalesTarget);
             RenderReport(report);
+            PreviewEndingSelected?.Invoke(report.EndingType, report);
+        }
+
+        private void EnsureViewCinematicButton()
+        {
+            if (_viewCinematicButton != null || _cutscenePlaceholderText == null)
+            {
+                return;
+            }
+
+            Transform slotParent = _cutscenePlaceholderText.transform.parent;
+            if (slotParent == null)
+            {
+                return;
+            }
+
+            Transform existing = slotParent.Find("Btn_View3DCinematic");
+            if (existing != null)
+            {
+                _viewCinematicButton = existing.GetComponent<Button>();
+                return;
+            }
+
+            GameObject btnObj = new GameObject("Btn_View3DCinematic", typeof(RectTransform), typeof(Image), typeof(Button));
+            btnObj.transform.SetParent(slotParent, worldPositionStays: false);
+
+            RectTransform rt = btnObj.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(1f, 0f);
+            rt.anchorMax = new Vector2(1f, 0f);
+            rt.pivot = new Vector2(1f, 0f);
+            rt.anchoredPosition = new Vector2(-16f, 12f);
+            rt.sizeDelta = new Vector2(236f, 44f);
+
+            Image img = btnObj.GetComponent<Image>();
+            img.color = new Color(0.14f, 0.44f, 0.66f, 0.96f);
+
+            Button btn = btnObj.GetComponent<Button>();
+            btn.targetGraphic = img;
+            Navigation nav = btn.navigation;
+            nav.mode = Navigation.Mode.None;
+            btn.navigation = nav;
+            btn.onClick.AddListener(HandleViewCinematicClicked);
+
+            GameObject labelObj = new GameObject("Label", typeof(RectTransform), typeof(Text));
+            labelObj.transform.SetParent(btnObj.transform, worldPositionStays: false);
+            RectTransform labelRt = labelObj.GetComponent<RectTransform>();
+            labelRt.anchorMin = Vector2.zero;
+            labelRt.anchorMax = Vector2.one;
+            labelRt.offsetMin = new Vector2(8f, 2f);
+            labelRt.offsetMax = new Vector2(-8f, -2f);
+
+            Text label = labelObj.GetComponent<Text>();
+            label.font = _cutscenePlaceholderText.font != null
+                ? _cutscenePlaceholderText.font
+                : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            label.text = "▶ 3D 컷신 보기";
+            label.fontSize = 18;
+            label.color = Color.white;
+            label.alignment = TextAnchor.MiddleCenter;
+            label.raycastTarget = false;
+
+            _viewCinematicButton = btn;
+        }
+
+        private static string BuildActiveCinematicSlotCaption(StoreEndingType endingType)
+        {
+            switch (endingType)
+            {
+                case StoreEndingType.NormalEnding1_SuccessLowStress:
+                    return "[ 3D 시네마틱 재생 중 · 진엔딩 : 억만장자 펜트하우스 ]\n우측 하단 '▶ 3D 컷신 보기' 또는 [Esc]로 전체 화면 컷신으로 돌아갈 수 있습니다.";
+                case StoreEndingType.BadEnding2_StressOverflow:
+                    return "[ 3D 시네마틱 재생 중 · 알바 폭주 엔딩 : 시한폭탄 폭파 ]\n우측 하단 '▶ 3D 컷신 보기' 또는 [Esc]로 전체 화면 컷신으로 돌아갈 수 있습니다.";
+                case StoreEndingType.BadEnding3_Arsonist:
+                    return "[ 3D 시네마틱 재생 중 · 방화범 엔딩 : 편의점 전소 화재 ]\n우측 하단 '▶ 3D 컷신 보기' 또는 [Esc]로 전체 화면 컷신으로 돌아갈 수 있습니다.";
+                default:
+                    return string.Empty;
+            }
+        }
+
+        private void HandleViewCinematicClicked()
+        {
+            _audioPlayer?.PlaySfx(StoreSfxId.UiClick);
+            ViewCinematicRequested?.Invoke();
         }
 
         private void HandleRetryClicked()
