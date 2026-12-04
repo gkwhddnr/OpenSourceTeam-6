@@ -44,18 +44,31 @@ namespace OpenSourceTeam6.Customers.Unity
 
         private enum Role { Customer, Pedestrian }
         private enum ShoppingStyle { Direct, Deliberating, Indecisive, AskWhenMissing, LeaveWhenMissing, HesitateAndLeave, AskForLocation }
-        private enum Step { Enter, Consider, Browse, Queue, Checkout, Sit, Exit, Outside, WalkSidewalk }
+        private enum Step { Enter, Consider, Browse, Queue, Checkout, Sit, DisposeDiningWaste, Exit, Outside, WalkSidewalk }
+        private enum DiningPlan { Unassigned, LeaveImmediately, LeaveWaste, DisposeWaste }
 
         private static readonly Step[] CustomerSequence =
         {
-            Step.Enter, Step.Consider, Step.Browse, Step.Queue, Step.Checkout, Step.Sit, Step.Exit, Step.Outside
+            Step.Enter, Step.Consider, Step.Browse, Step.Queue, Step.Checkout, Step.Sit,
+            Step.DisposeDiningWaste, Step.Exit, Step.Outside
         };
 
-        [Header("손님 좌석")]
+        [Header("손님 취식 및 분리 배출")]
         [SerializeField] private Transform customerSeat;
         [SerializeField] private Transform customerSeatApproach;
         [SerializeField, Min(0f)] private float customerSeatedSeconds = 2f;
+        [SerializeField] private bool enableDiningOutcomes;
+        [SerializeField] private Vector2 customerDiningSeconds = new Vector2(3f, 6f);
+        [SerializeField] private Transform customerDiningTable;
+        [SerializeField] private Transform customerTrashAisleWaypoint;
+        [SerializeField] private Transform customerTrashBinApproach;
+        [SerializeField] private Transform customerTrashBinOpening;
+        [SerializeField] private NpcDiningWasteBin customerWasteBin;
+        [SerializeField] private GameObject customerDiningWastePrefab;
+        [SerializeField, Range(0f, 1f)] private float customerDiningChance = 0.65f;
+        [SerializeField, Range(0f, 1f)] private float customerDisposeWasteChance = 0.60f;
         private AgentRun seatedCustomer;
+        private readonly List<GameObject> tableWaste = new List<GameObject>(6);
 
         private static readonly Step[] PedestrianSequence = { Step.WalkSidewalk };
 
@@ -72,7 +85,17 @@ namespace OpenSourceTeam6.Customers.Unity
             public int StepIndex;
             public float BrowseSeconds;
             public float SitSeconds;
+            public float MealSeconds;
             public bool Sitting;
+            public NpcAnimationState MealAnimation;
+            public bool DiningStandUp;
+            public DiningPlan Dining;
+            public NpcDiningProp Meal;
+            public NpcDiningProp Waste;
+            public float TrashDisposalSeconds;
+            public bool ReachedTrashAisle;
+            public Vector3 WasteReleasePosition;
+            public bool WasteReleased;
             public ShoppingStyle ShoppingStyle;
             public int ProductIndex = -1;
             public int AisleIndex;
@@ -194,6 +217,11 @@ namespace OpenSourceTeam6.Customers.Unity
         private const float RunnerSpeedMultiplier = 1.65f;
         private const float PickupAnimationSeconds = 0.85f;
         private const float QuestionAnimationSeconds = 0.9f;
+        private const float DiningStandUpSeconds = 0.9f;
+        private const float TrashDisposalDuration = 1.05f;
+        private const float TrashReleaseProgress = 0.76f;
+        private static readonly Vector3 CarriedWasteOffset = new Vector3(0.26f, 0.94f, 0.36f);
+        private static readonly Vector3 HeldDrinkOffset = new Vector3(0.19f, 1.02f, 0.32f);
 
         public int Day { get; private set; } = 1;
         public int CustomerTarget { get; private set; }
@@ -206,6 +234,19 @@ namespace OpenSourceTeam6.Customers.Unity
         public int CompletedPedestrians { get; private set; }
         public int SuccessfulMockCheckouts { get; private set; }
         public int CompletedSeatVisits { get; private set; }
+        public int CompletedDiningDisposals { get; private set; }
+        public int CompletedDirectPurchaseExits { get; private set; }
+        public int ActiveDiningWasteCount
+        {
+            get
+            {
+                int count = 0;
+                foreach (GameObject waste in tableWaste)
+                    if (waste != null)
+                        count++;
+                return count;
+            }
+        }
         public int CompletedProductQuestions { get; private set; }
         public int SeatedCustomerId => seatedCustomer != null && seatedCustomer.Sitting ? seatedCustomer.Id : -1;
         public int RouteFailures { get; private set; }
@@ -213,6 +254,21 @@ namespace OpenSourceTeam6.Customers.Unity
         public float CustomerSpeed => customerSpeed;
         public float PedestrianSpeed => pedestrianSpeed;
         public event Action<int, string, Transform> CustomerAskedForProduct;
+        public event Action<int, GameObject> CustomerLeftDiningWaste;
+
+        public bool TryClearDiningWaste(GameObject waste)
+        {
+            if (waste == null)
+                return false;
+
+            int slot = tableWaste.IndexOf(waste);
+            if (slot < 0)
+                return false;
+
+            tableWaste[slot] = null;
+            NpcDiningProp.DestroyVisual(waste);
+            return true;
+        }
 
         public bool TryAnswerProductQuestion(int customerId, Transform productLocation)
         {
@@ -311,7 +367,7 @@ namespace OpenSourceTeam6.Customers.Unity
             currentSpeed = Mathf.Clamp(value, MinimumMoveSpeed, MaximumMoveSpeed);
             foreach (AgentRun run in group)
                 if (run.Agent != null)
-                    run.Agent.speed = GetTravelSpeed(currentSpeed, run.IsRunner);
+                    run.Agent.speed = GetTravelSpeed(currentSpeed, run.IsRunner && run.Waste == null);
         }
 
         public void SetDay(int day)
@@ -534,6 +590,8 @@ namespace OpenSourceTeam6.Customers.Unity
                 else if (run.Role == Role.Customer)
                 {
                     CompletedCustomers++;
+                    if (run.Dining == DiningPlan.LeaveImmediately)
+                        CompletedDirectPurchaseExits++;
                     // The spawn pass runs after this one, so start the delay before removing the customer.
                     ScheduleNextCustomerSpawn();
                 }
@@ -568,6 +626,8 @@ namespace OpenSourceTeam6.Customers.Unity
             {
                 if (step == Step.Sit && run.Sitting)
                     return;
+                if (step == Step.DisposeDiningWaste)
+                    return; // Carry and disposal each set the appropriate animation as they move or stop.
                 if (step == Step.Browse && run.BrowseSeconds > 0f)
                     return; // The pickup step updates the reach target and progress.
                 if (step == Step.Consider && run.SeekingHelp && run.QuestionAsked)
@@ -620,6 +680,8 @@ namespace OpenSourceTeam6.Customers.Unity
                     return CheckOut(run, elapsed);
                 case Step.Sit:
                     return SitAfterCheckout(run, elapsed);
+                case Step.DisposeDiningWaste:
+                    return DisposeDiningWaste(run, elapsed);
                 case Step.Exit:
                     return run.Navigation.MoveTo(run.Agent, exit, elapsed);
                 case Step.Outside:
@@ -632,12 +694,18 @@ namespace OpenSourceTeam6.Customers.Unity
 
         private Result SitAfterCheckout(AgentRun run, float elapsed)
         {
+            if (enableDiningOutcomes && run.Dining == DiningPlan.Unassigned)
+                run.Dining = ChooseDiningPlan(run);
+            if (run.Dining == DiningPlan.LeaveImmediately)
+                return Result.Success;
+
             if (!run.Sitting)
             {
-                if ((seatedCustomer != null && seatedCustomer != run) || customerSeat == null || customerSeatedSeconds <= 0f ||
+                if ((seatedCustomer != null && seatedCustomer != run) || customerSeat == null ||
+                    (run.Dining == DiningPlan.Unassigned && customerSeatedSeconds <= 0f) ||
                     run.Animation == null || !run.Animation.CanShow(NpcAnimationState.SitDown) ||
                     !run.Animation.CanShow(NpcAnimationState.Seated))
-                    return Result.Success;
+                    return SkipDining(run);
 
                 seatedCustomer = run;
                 Transform approach = customerSeatApproach != null ? customerSeatApproach : customerSeat;
@@ -646,35 +714,252 @@ namespace OpenSourceTeam6.Customers.Unity
                 if (arrival == Result.Failure)
                 {
                     seatedCustomer = null;
-                    return Result.Success;
+                    return SkipDining(run);
                 }
                 run.Agent.ResetPath();
                 run.Agent.isStopped = true;
                 run.Agent.updatePosition = false;
                 run.Agent.updateRotation = false;
                 run.Agent.transform.SetPositionAndRotation(customerSeat.position, customerSeat.rotation);
+                InitializeSeatedMeal(run);
                 run.Sitting = true;
             }
 
             run.SitSeconds += elapsed;
             float sitDownSeconds = NpcCharacterAnimation.SitDownSeconds;
-            if (run.SitSeconds >= sitDownSeconds + customerSeatedSeconds)
+            if (run.SitSeconds < sitDownSeconds)
             {
-                if (!run.Agent.isOnNavMesh) return Result.Failure;
-                run.Agent.transform.position = run.Agent.nextPosition;
-                run.Agent.updatePosition = true;
-                run.Agent.updateRotation = true;
-                run.Agent.isStopped = false;
-                run.Sitting = false;
-                seatedCustomer = null;
-                CompletedSeatVisits++;
+                run.Animation.Show(NpcAnimationState.SitDown);
+                return Result.Running;
+            }
+
+            float mealSeconds = run.SitSeconds - sitDownSeconds;
+            if (mealSeconds < run.MealSeconds)
+            {
+                ShowSeatedMeal(run, mealSeconds / run.MealSeconds);
+                return Result.Running;
+            }
+
+            if (run.DiningStandUp && mealSeconds < run.MealSeconds + DiningStandUpSeconds)
+            {
+                run.Meal?.Release();
+                run.Meal = null;
+                run.Animation.Show(NpcAnimationState.DiningStandUp);
+                return Result.Running;
+            }
+
+            if (!run.Agent.isOnNavMesh)
+                return Result.Failure;
+            run.Agent.transform.position = run.Agent.nextPosition;
+            run.Agent.updatePosition = true;
+            run.Agent.updateRotation = true;
+            run.Agent.isStopped = false;
+            run.Sitting = false;
+            seatedCustomer = null;
+            CompletedSeatVisits++;
+            FinishDining(run);
+            return Result.Success;
+        }
+
+        private DiningPlan ChooseDiningPlan(AgentRun run)
+        {
+            if (customerDiningTable == null || GetMealAnimation(run.Product.category) == NpcAnimationState.Seated ||
+                !RollChance(customerDiningChance))
+                return DiningPlan.LeaveImmediately;
+
+            return customerTrashBinApproach != null && customerTrashBinOpening != null &&
+                RollChance(customerDisposeWasteChance) ? DiningPlan.DisposeWaste : DiningPlan.LeaveWaste;
+        }
+
+        private static bool RollChance(float chance) =>
+            chance >= 1f || (chance > 0f && UnityEngine.Random.value < chance);
+
+        private static NpcAnimationState GetMealAnimation(ProductCategory category) => category switch
+        {
+            ProductCategory.Drink => NpcAnimationState.Drink,
+            ProductCategory.Ramen => NpcAnimationState.EatBowl,
+            ProductCategory.Snack or ProductCategory.FreshFood or ProductCategory.IceCream => NpcAnimationState.EatPlate,
+            _ => NpcAnimationState.Seated
+        };
+
+        private static Result SkipDining(AgentRun run)
+        {
+            if (run.Dining != DiningPlan.Unassigned)
+                run.Dining = DiningPlan.LeaveImmediately;
+            return Result.Success;
+        }
+
+        private void InitializeSeatedMeal(AgentRun run)
+        {
+            run.MealAnimation = NpcAnimationState.Seated;
+            run.MealSeconds = customerSeatedSeconds;
+            if (run.Dining == DiningPlan.Unassigned)
+                return;
+
+            float minimum = Mathf.Max(1f, customerDiningSeconds.x);
+            run.MealSeconds = UnityEngine.Random.Range(minimum, Mathf.Max(minimum, customerDiningSeconds.y));
+            NpcAnimationState mealAnimation = GetMealAnimation(run.Product.category);
+            if (run.Animation.CanShow(mealAnimation))
+                run.MealAnimation = mealAnimation;
+            run.DiningStandUp = run.Animation.CanShow(NpcAnimationState.DiningStandUp);
+        }
+
+        private void ShowSeatedMeal(AgentRun run, float progress)
+        {
+            if (run.Dining == DiningPlan.Unassigned || customerDiningTable == null)
+            {
+                run.Animation.Show(NpcAnimationState.Seated);
+                return;
+            }
+
+            if (run.Meal == null)
+            {
+                GameObject mealSource = run.Product.shelfItem != null ? run.Product.shelfItem : run.Product.visualPrefab;
+                if (mealSource == null)
+                    mealSource = productPrefab;
+                run.Meal = NpcDiningProp.Create("취식 중인 상품", mealSource, 0.21f, new Color(0.91f, 0.70f, 0.39f));
+                run.Meal.Place(customerDiningTable, customerDiningTable.position);
+            }
+
+            run.Animation.Show(run.MealAnimation, customerDiningTable.position, progress);
+            if (run.MealAnimation == NpcAnimationState.Drink)
+                run.Meal.Hold(run.Agent.transform, run.Animation, HeldDrinkOffset);
+        }
+
+        private void FinishDining(AgentRun run)
+        {
+            run.Meal?.Release();
+            run.Meal = null;
+            if (run.Dining == DiningPlan.Unassigned)
+                return;
+            if (run.Dining == DiningPlan.LeaveWaste)
+                LeaveWasteAtTable(run);
+            else
+            {
+                run.Waste = CreateWaste();
+                run.Waste.Hold(run.Agent.transform, run.Animation, CarriedWasteOffset);
+                run.Agent.speed = customerSpeed;
+            }
+        }
+
+        private Result DisposeDiningWaste(AgentRun run, float elapsed)
+        {
+            if (run.Dining != DiningPlan.DisposeWaste)
+                return Result.Success;
+
+            if (customerTrashBinOpening == null || !run.Agent.isOnNavMesh)
+            {
+                LeaveWasteAtTable(run);
+                ResumeTravelAfterDisposal(run);
                 return Result.Success;
             }
 
-            run.Animation.Show(run.SitSeconds < sitDownSeconds ? NpcAnimationState.SitDown : NpcAnimationState.Seated);
-            return Result.Running;
+            if (run.TrashDisposalSeconds <= 0f)
+            {
+                Result approach = MoveToDiningBin(run, elapsed);
+                if (approach == Result.Failure)
+                {
+                    LeaveWasteAtTable(run);
+                    ResumeTravelAfterDisposal(run);
+                    return Result.Success;
+                }
+                if (approach == Result.Running)
+                {
+                    run.Animation.Show(NpcAnimationState.CarryTrash);
+                    run.Waste?.Hold(run.Agent.transform, run.Animation, CarriedWasteOffset);
+                    return Result.Running;
+                }
+                run.Agent.isStopped = true;
+            }
+
+            FaceInteraction(run.Agent, customerTrashBinOpening.position, elapsed);
+            run.TrashDisposalSeconds += elapsed;
+            float progress = run.TrashDisposalSeconds / TrashDisposalDuration;
+            run.Animation.Show(NpcAnimationState.DiscardTrash, customerTrashBinOpening.position, progress);
+            MoveWasteIntoBin(run, progress);
+
+            if (progress < 1f)
+                return Result.Running;
+
+            run.Waste?.Release();
+            run.Waste = null;
+            if (customerWasteBin != null) customerWasteBin.AddWrapper();
+            ResumeTravelAfterDisposal(run);
+            CompletedDiningDisposals++;
+            return Result.Success;
         }
 
+        private Result MoveToDiningBin(AgentRun run, float elapsed)
+        {
+            if (!run.ReachedTrashAisle && customerTrashAisleWaypoint != null)
+            {
+                Result aisle = run.Navigation.MoveTo(run.Agent, customerTrashAisleWaypoint, elapsed);
+                if (aisle != Result.Success) return aisle;
+                run.ReachedTrashAisle = true;
+            }
+            return run.Navigation.MoveTo(run.Agent, customerTrashBinApproach, elapsed);
+        }
+
+        private void ResumeTravelAfterDisposal(AgentRun run)
+        {
+            if (run.TrashDisposalSeconds > 0f && run.Agent.isOnNavMesh)
+                run.Agent.isStopped = false;
+            run.TrashDisposalSeconds = 0f;
+            run.Agent.speed = GetTravelSpeed(customerSpeed, run.IsRunner);
+        }
+
+        private void MoveWasteIntoBin(AgentRun run, float progress)
+        {
+            if (run.Waste == null)
+                return;
+
+            if (progress < TrashReleaseProgress)
+            {
+                run.Waste.Hold(run.Agent.transform, run.Animation, CarriedWasteOffset);
+                return;
+            }
+
+            Transform waste = run.Waste.Visual.transform;
+            if (!run.WasteReleased)
+            {
+                run.WasteReleased = true;
+                run.WasteReleasePosition = waste.position;
+                waste.SetParent(customerTrashBinOpening, true);
+            }
+
+            float fall = Mathf.InverseLerp(TrashReleaseProgress, 1f, progress);
+            waste.position = Vector3.Lerp(run.WasteReleasePosition, customerTrashBinOpening.position -
+                customerTrashBinOpening.up * 0.26f, fall * fall);
+        }
+
+        private NpcDiningProp CreateWaste() =>
+            NpcDiningProp.Create("취식 쓰레기", customerDiningWastePrefab, 0.14f, new Color(0.88f, 0.81f, 0.66f),
+                foldedFallback: true);
+
+        private void LeaveWasteAtTable(AgentRun run)
+        {
+            if (customerDiningTable == null)
+                return;
+
+            int slot = tableWaste.FindIndex(waste => waste == null);
+            if (slot < 0)
+            {
+                slot = tableWaste.Count;
+                tableWaste.Add(null);
+            }
+
+            // Table waste stays in the scene after the associated customer is removed.
+            NpcDiningProp waste = run.Waste ?? CreateWaste();
+            run.Waste = null;
+            run.Dining = DiningPlan.LeaveWaste;
+            Vector3 side = customerSeat != null ? customerSeat.right : customerDiningTable.right;
+            Vector3 forward = customerSeat != null ? customerSeat.forward : customerDiningTable.forward;
+            Vector3 offset = forward * (0.18f + slot % 6 / 3 * 0.15f) + side * ((slot % 3 - 1) * 0.16f);
+            offset += customerDiningTable.up * (slot / 6 * 0.018f);
+            waste.Place(customerDiningTable, customerDiningTable.position + offset);
+            tableWaste[slot] = waste.Visual;
+            CustomerLeftDiningWaste?.Invoke(run.Id, waste.Visual);
+        }
 
         private Result ConsiderPurchase(AgentRun customer, float elapsed)
         {
@@ -1058,6 +1343,8 @@ namespace OpenSourceTeam6.Customers.Unity
         {
             AgentRun run = group[index];
             if (seatedCustomer == run) seatedCustomer = null;
+            run.Meal?.Release();
+            run.Waste?.Release();
             ClearCheckoutApproval(run.Id);
             ReleaseCarriedProduct(run);
             if (run.Role == Role.Customer)
@@ -1096,7 +1383,7 @@ namespace OpenSourceTeam6.Customers.Unity
             foreach (AgentRun run in group)
             {
                 if (run.Agent != null && run.Agent.isOnNavMesh)
-                    run.Agent.isStopped = stopped || run.Sitting;
+                    run.Agent.isStopped = stopped || run.Sitting || run.TrashDisposalSeconds > 0f;
                 if (run.Animation != null)
                     run.Animation.SetPaused(stopped);
             }
@@ -1106,6 +1393,9 @@ namespace OpenSourceTeam6.Customers.Unity
         {
             TrimPopulation(customers, 0);
             TrimPopulation(pedestrians, 0);
+            foreach (GameObject waste in tableWaste)
+                NpcDiningProp.DestroyVisual(waste);
+            tableWaste.Clear();
         }
     }
 }

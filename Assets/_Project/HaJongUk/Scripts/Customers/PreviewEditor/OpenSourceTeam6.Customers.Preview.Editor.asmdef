@@ -1,0 +1,6 @@
+{
+  "name": "OpenSourceTeam6.Customers.Preview.Editor",
+  "rootNamespace": "OpenSourceTeam6.Customers.Editor",
+  "references": ["OpenSourceTeam6.Customers.Unity"],
+  "includePlatforms": ["Editor"]
+}
