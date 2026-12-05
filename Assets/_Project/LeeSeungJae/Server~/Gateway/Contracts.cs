@@ -16,7 +16,7 @@ internal sealed record Decision(string Intent, string Target, string Tone, strin
 {
     internal static readonly string[] Intents = ["RESTOCK", "CLEAN", "CASHIER", "EVENT", "MOVE", "CANCEL", "TALK", "CLARIFY", "UNSUPPORTED"];
     internal static readonly string[] Products = ["SNACK", "RAMEN", "DAILY_GOODS", "ICE_CREAM", "WALK_IN", "HOT_FOOD"];
-    internal static readonly string[] EventTargets = ["CIGARETTE", "DINING_TRASH", "MESSY_SHELF", "DRAIN_FLOOD", "CATCH_THIEF", "CALL_POLICE"];
+    internal static readonly string[] EventTargets = ["CIGARETTE", "DINING_TRASH", "MESSY_SHELF", "DRAIN_FLOOD", "CATCH_THIEF", "CALL_POLICE", "GUIDE_CUSTOMER"];
     internal static readonly string[] Tones = ["NEUTRAL", "PRAISE", "APOLOGY", "URGENT", "INSULT"];
     internal static readonly string[] WorkReactions = ["ACCEPT_NORMAL", "ACCEPT_COMPLAIN", "SLACK_OFF", "REFUSE_EMOTION"];
 

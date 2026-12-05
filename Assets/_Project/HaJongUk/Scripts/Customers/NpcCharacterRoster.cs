@@ -102,8 +102,28 @@ namespace OpenSourceTeam6.Customers.Unity
             return null;
         }
 
+        private static readonly string[] ReservedSpecialPrefabNames =
+        {
+            "man_ninja",
+            "woman_ninja",
+            "man_hazard",
+            "woman_hazard",
+            "man_police",
+            "woman_police"
+        };
+
         private bool IsSpecialPrefab(GameObject prefab)
         {
+            if (prefab != null)
+            {
+                string prefabName = prefab.name;
+                for (int i = 0; i < ReservedSpecialPrefabNames.Length; i++)
+                {
+                    if (prefabName.IndexOf(ReservedSpecialPrefabNames[i], StringComparison.OrdinalIgnoreCase) >= 0)
+                        return true;
+                }
+            }
+
             foreach (var group in specialCharacters)
                 if (group.role != NpcSpecialRole.None && group.prefabs != null &&
                     Array.IndexOf(group.prefabs, prefab) >= 0)

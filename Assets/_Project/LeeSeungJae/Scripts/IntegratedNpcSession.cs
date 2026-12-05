@@ -113,6 +113,13 @@ namespace EmployeeVoice
             return false;
         }
 
+        public bool HasActiveCustomerQuestion()
+        {
+            if (EnsureInventory() == null) return false;
+            StoreCustomerQuestionController questionCtrl = inventory.CustomerQuestionController;
+            return questionCtrl != null && questionCtrl.HasPendingQuestion;
+        }
+
         /// <summary>
         /// LLM이 EVENT 인텐트로 분류한 대상(target)을 현재 매장에서 실제 활성화된 이벤트 좌표와 액션 ID로 변환한다.
         /// 키워드 매칭이 아니라 AI가 판단한 target을 받아 이동/처리할 대상만 연결한다.
@@ -129,18 +136,35 @@ namespace EmployeeVoice
             notActiveMessage = "현재 해당 돌발 이벤트가 발생해 있지 않습니다.";
             if (string.IsNullOrWhiteSpace(eventTarget) || EnsureInventory() == null) return false;
 
+            if (eventTarget == "GUIDE_CUSTOMER")
+            {
+                StoreCustomerQuestionController questionCtrl = inventory.CustomerQuestionController;
+                if (questionCtrl == null ||
+                    !questionCtrl.TryGetNearestPendingQuestionForEmployee(employeePos, out Vector3 approachPos, out int questionCustomerId))
+                {
+                    notActiveMessage = "현재 상품 위치를 물어보는 손님이 없습니다.";
+                    return false;
+                }
+                targetPos = approachPos;
+                encodedActionId = 70000 + questionCustomerId;
+                return true;
+            }
+
             StoreDailyEventsController events = inventory.DailyEventsController;
             if (events == null) return false;
 
             switch (eventTarget)
             {
                 case "CALL_POLICE":
-                    if (!events.HasArsonist)
+                    if (!events.CanReportArsonist)
                     {
-                        notActiveMessage = "현재 신고할 방화범이 없습니다.";
+                        notActiveMessage = events.IsPoliceHandlingArsonist
+                            ? "이미 112 신고가 접수되어 경찰이 출동 중입니다."
+                            : "현재 신고할 방화범이 없습니다.";
                         return false;
                     }
-                    targetPos = events.GetEmergencyPhoneEmployeePosition();
+                    // 알바는 카운터 전화기로 뛰어가지 않고 현재 자리에서 휴대폰으로 바로 112에 신고한다.
+                    targetPos = employeePos;
                     encodedActionId = 60000;
                     return true;
 
@@ -199,10 +223,25 @@ namespace EmployeeVoice
             }
         }
 
+        public bool TryGetActiveArsonistPosition(out Vector3 arsonistPos)
+        {
+            arsonistPos = Vector3.zero;
+            if (EnsureInventory() == null || inventory.DailyEventsController == null) return false;
+            return inventory.DailyEventsController.TryGetArsonistPosition(out arsonistPos);
+        }
+
         public bool TryCompleteClean(int spillId, Vector3 employeePosition, out int remainingSpills)
         {
             remainingSpills = 0;
             if (EnsureInventory() == null) return false;
+
+            if (spillId >= 70000)
+            {
+                StoreCustomerQuestionController questionCtrl = inventory.CustomerQuestionController;
+                NpcEmployeeAnimation empAnim = FindAnyObjectByType<NpcEmployeeAnimation>();
+                return questionCtrl != null &&
+                       questionCtrl.TryCompleteQuestionByEmployee(spillId - 70000, employeePosition, empAnim);
+            }
 
             StoreDailyEventsController events = inventory.DailyEventsController;
             if (events != null)

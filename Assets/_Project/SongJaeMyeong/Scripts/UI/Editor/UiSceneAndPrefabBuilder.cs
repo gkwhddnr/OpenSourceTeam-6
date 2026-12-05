@@ -3141,7 +3141,7 @@ namespace OpenSourceTeam6.UI.Editor
                 hintContent,
                 paperFont,
                 "[조작 가이드 · 음성/LLM 연동]\n" +
-                "• WASD : 이동 · E : 포스기 결제 / 설명서\n" +
+                "• WASD : 이동 · E : 포스기 결제 / 메뉴얼\n" +
                 "• R(홀드)/V : 실제 음성 지시 · Tab : 명령창\n" +
                 "• M : 매장 지도 · G : 상태창 · H : 대화기록\n" +
                 "• 좌클릭 : 이동 위치 지정 · P/Esc : 정지\n" +
@@ -3203,7 +3203,7 @@ namespace OpenSourceTeam6.UI.Editor
             promptInnerRt.sizeDelta = new Vector2(820f, 100f);
             promptInnerRt.localScale = new Vector3(0.5f, 0.5f, 1f);
 
-            Text promptTxt = CreatePaperText("PromptText", promptInner.transform, uiFont, "[E]  편의점 점장 설명서 보기", 38, FontStyle.Normal, new Color(1f, 0.95f, 0.72f, 1f), TextAnchor.MiddleCenter);
+            Text promptTxt = CreatePaperText("PromptText", promptInner.transform, uiFont, "[E]  편의점 점장 메뉴얼 보기", 38, FontStyle.Normal, new Color(1f, 0.95f, 0.72f, 1f), TextAnchor.MiddleCenter);
             StretchFull(promptTxt.rectTransform);
             promptObj.SetActive(false);
 
@@ -3232,7 +3232,7 @@ namespace OpenSourceTeam6.UI.Editor
             Color inkAccent = new Color(0.11f, 0.44f, 0.38f, 1f);
             Color inkRule = new Color(0.24f, 0.21f, 0.17f, 0.35f);
 
-            Text titleTxt = CreatePaperText("ManualTitle", manualContent.transform, paperFont, "편의점 점장 운영 설명서", 72, FontStyle.Normal, inkPrimary, TextAnchor.MiddleLeft);
+            Text titleTxt = CreatePaperText("ManualTitle", manualContent.transform, paperFont, "편의점 점장 운영 메뉴얼", 72, FontStyle.Normal, inkPrimary, TextAnchor.MiddleLeft);
             SetRect(titleTxt.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), new Vector2(0f, -8f), new Vector2(-340f, 92f));
 
             Button closeBtn = CreatePaperButton(
@@ -3254,7 +3254,7 @@ namespace OpenSourceTeam6.UI.Editor
             string manualBody =
                 "1. 매장 이동 및 시점 조작\n" +
                 "   • WASD : 편의점 내부 자유 이동 (계산대 왼쪽 통로로 출입 가능)\n" +
-                "   • 마우스 이동 : 1인칭 시점 회전  /  E 키 : 계산대 설명서 열기·닫기\n\n" +
+                "   • 마우스 이동 : 1인칭 시점 회전  /  E 키 : 계산대 메뉴얼 열기·닫기\n\n" +
                 "2. 알바생 업무 지시 방법\n" +
                 "   • R 키(누른 채 말하기) 또는 V 키 : 마이크로 알바생에게 직접 음성 지시\n" +
                 "   • Tab 키 : 보조 텍스트 명령창 열기 (계산·진열·휴식 지시 가능)\n\n" +
@@ -3270,7 +3270,7 @@ namespace OpenSourceTeam6.UI.Editor
             bodyTxt.lineSpacing = 1.20f;
             SetRect(bodyTxt.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -138f), new Vector2(0f, 1050f));
 
-            Text footerTxt = CreatePaperText("ManualFooterText", manualContent.transform, paperFont, "※ 카운터 위 운영 설명서 책을 화면 중앙 포인터로 조준하고 [E]를 누르면 언제든 다시 확인할 수 있습니다.", 32, FontStyle.Normal, inkAccent, TextAnchor.MiddleCenter);
+            Text footerTxt = CreatePaperText("ManualFooterText", manualContent.transform, paperFont, "※ 카운터 위 운영 메뉴얼 책을 화면 중앙 포인터로 조준하고 [E]를 누르면 언제든 다시 확인할 수 있습니다.", 32, FontStyle.Normal, inkAccent, TextAnchor.MiddleCenter);
             SetRect(footerTxt.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 14f), new Vector2(0f, 60f));
 
             dimBg.SetActive(false);

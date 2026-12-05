@@ -383,8 +383,10 @@ namespace OpenSourceTeam6.Customers.Unity
         private void ApplyInteractionRightHand(float reach)
         {
             HandTarget target = GetInteractionHandTarget(reach);
-            Vector3 requested = target.GuideElbow ? KeepWristClearOfTorso(target.Position, reach) : target.Position;
-            float blend = paused ? 0f : 1f - Mathf.Exp(-16f * Time.deltaTime);
+            bool isShelfSweep = shownState == NpcAnimationState.ShelfSweep;
+            Vector3 requested = target.GuideElbow && !isShelfSweep ? KeepWristClearOfTorso(target.Position, reach) : target.Position;
+            float blendRate = isShelfSweep ? 28f : 16f;
+            float blend = paused ? 0f : 1f - Mathf.Exp(-blendRate * Time.deltaTime);
             Vector3 localTarget = transform.InverseTransformPoint(requested);
             if (!hasSmoothedTarget)
             {
@@ -429,6 +431,15 @@ namespace OpenSourceTeam6.Customers.Unity
                     PoseRightHand(Quaternion.LookRotation(transform.up, -transform.forward),
                         HumanBodyBones.LastBone, smoothedWeight, openPalm: true);
                     break;
+                case NpcAnimationState.ShelfSweep:
+                {
+                    float dirSign = interactionProgress < 0.5f ? -1f : 1f;
+                    Vector3 sweepBlade = (transform.forward * 0.85f + transform.right * (dirSign * 0.45f)).normalized;
+                    Vector3 palmNormal = (transform.right * dirSign + transform.up * 0.25f).normalized;
+                    PoseRightHand(Quaternion.LookRotation(sweepBlade, palmNormal),
+                        HumanBodyBones.LastBone, smoothedWeight, openPalm: true);
+                    break;
+                }
                 case NpcAnimationState.StockSlip:
                     bool released = interactionProgress >= NpcMistakeMotion.StockReleaseProgress;
                     float recoil = StockSlipRecoil(interactionProgress);
@@ -505,6 +516,38 @@ namespace OpenSourceTeam6.Customers.Unity
                 return;
 
             animator.SetIKRotationWeight(AvatarIKGoal.LeftHand, 0f);
+            if (shownState == NpcAnimationState.ShelfSweep)
+            {
+                // 진상 손님 매대 쓸어버리기: 2연속 광폭 스윕(오른쪽→왼쪽, 왼쪽→오른쪽)에 맞춰 왼팔과 상체 비틀림을 함께 구동
+                float env = ShelfSweepEnvelope(progress);
+                float sweepAngle = ComputeShelfSweepPhase(progress);
+                float leftReach = (Vector3.Distance(leftUpperArm.position, leftForearm.position) +
+                                   Vector3.Distance(leftForearm.position, leftHand.position)) * 0.94f;
+                Vector3 leftShoulder = leftUpperArm.position;
+                float shelfHeightOffset = interactionTarget.HasValue
+                    ? Mathf.Clamp(interactionTarget.Value.y - leftShoulder.y, -0.32f, 0.08f)
+                    : -0.14f;
+                // 왼팔은 오른팔과 합세해 진열대 상품을 넓게 휩쓸며 옆으로 밀어냄
+                float leftLateral = Mathf.Lerp(-0.92f, 0.42f, 1f - sweepAngle) * leftReach;
+                float leftForward = (0.76f + 0.14f * Mathf.Sin(sweepAngle * Mathf.PI)) * leftReach;
+                Vector3 leftTarget = leftShoulder + transform.forward * leftForward +
+                                     transform.right * leftLateral + transform.up * shelfHeightOffset;
+                animator.SetIKPositionWeight(AvatarIKGoal.LeftHand, env * 0.94f);
+                animator.SetIKPosition(AvatarIKGoal.LeftHand, ClampArmReach(leftShoulder, leftTarget, leftReach));
+
+                Vector3 leftElbowHint = leftShoulder - transform.right * (leftReach * 0.58f) - transform.up * (leftReach * 0.22f);
+                animator.SetIKHintPositionWeight(AvatarIKHint.LeftElbow, env * 0.85f);
+                animator.SetIKHintPosition(AvatarIKHint.LeftElbow, leftElbowHint);
+
+                // 팔 스윕 방향으로 상체(Spine/Chest)를 강하게 비틀고 앞으로 숙여 확실한 쓸어버리기 역동감 부여
+                float torsoTwistDeg = Mathf.Lerp(26f, -26f, sweepAngle) * env;
+                BendTorso(HumanBodyBones.Spine, transform.up, torsoTwistDeg * 0.55f);
+                BendTorso(HumanBodyBones.Chest, transform.up, torsoTwistDeg * 0.45f);
+                BendTorso(HumanBodyBones.Spine, transform.right, 13f * env);
+                return;
+            }
+
+            animator.SetIKHintPositionWeight(AvatarIKHint.LeftElbow, 0f);
             float weight = handsUp || celebration ? RaisedHandWeight(handsUp, progress) : 0f;
             animator.SetIKPositionWeight(AvatarIKGoal.LeftHand, weight);
             if (weight <= 0f)
@@ -576,8 +619,19 @@ namespace OpenSourceTeam6.Customers.Unity
                 case NpcAnimationState.CrouchInteract:
                     return new HandTarget(contact, ReachEnvelope(progress), guideElbow: true);
                 case NpcAnimationState.ShelfSweep:
-                    float sweep = Mathf.Lerp(-0.2f, 0.2f, Mathf.SmoothStep(0f, 1f, progress));
-                    return new HandTarget(contact + transform.right * sweep, ReachEnvelope(progress), guideElbow: true);
+                {
+                    // 진열대 앞 평면(어깨 전방 0.78*reach)에서 오른쪽(+0.92*reach)↔왼쪽(-0.48*reach)을 2회 강하게 휩쓰는 궤적
+                    float env = ShelfSweepEnvelope(progress);
+                    float sweepPhase = ComputeShelfSweepPhase(progress);
+                    float shelfHeightOffset = interactionTarget.HasValue
+                        ? Mathf.Clamp(interactionTarget.Value.y - shoulder.y, -0.32f, 0.08f)
+                        : -0.14f;
+                    float lateral = Mathf.Lerp(0.92f, -0.48f, sweepPhase) * reach;
+                    float forwardDist = (0.76f + 0.16f * Mathf.Sin(sweepPhase * Mathf.PI)) * reach;
+                    Vector3 sweepPos = shoulder + transform.forward * forwardDist +
+                                       transform.right * lateral + transform.up * shelfHeightOffset;
+                    return new HandTarget(sweepPos, env, guideElbow: true);
+                }
                 case NpcAnimationState.StopGesture:
                     return new HandTarget(shoulder + reach * (transform.forward * 0.65f + transform.up * 0.2f),
                         ReachEnvelope(progress));
@@ -624,6 +678,27 @@ namespace OpenSourceTeam6.Customers.Unity
 
         private static float RaisedHandWeight(bool surrender, float progress) =>
             surrender ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, 0.35f, progress)) : ReachEnvelope(progress);
+
+        private static float ShelfSweepEnvelope(float progress) =>
+            Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, 0.10f, progress)) *
+            (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.88f, 1f, progress)));
+
+        // 0..0.5: 오른쪽에서 왼쪽으로 1차 휩쓸기, 0.5..1.0: 왼쪽에서 오른쪽으로 2차 되휩쓸기
+        private static float ComputeShelfSweepPhase(float progress)
+        {
+            if (progress < 0.5f)
+            {
+                return Mathf.SmoothStep(0f, 1f, progress / 0.5f);
+            }
+            return 1f - Mathf.SmoothStep(0f, 1f, (progress - 0.5f) / 0.5f);
+        }
+
+        private static Vector3 ClampArmReach(Vector3 shoulderPos, Vector3 targetPos, float reach)
+        {
+            Vector3 offset = targetPos - shoulderPos;
+            float mag = offset.magnitude;
+            return mag > reach && mag > 0.0001f ? shoulderPos + offset * (reach / mag) : targetPos;
+        }
 
         private static float StockSlipRecoil(float progress) =>
             Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(NpcMistakeMotion.StockReleaseProgress, 0.57f, progress)) *

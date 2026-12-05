@@ -71,6 +71,8 @@ namespace OpenSourceTeam6.UI.Unity
             public Material Material;
             public Color OriginalColor;
             public bool UsesBaseColor;
+            public Color OriginalEmissionColor;
+            public bool HasEmissionColor;
             public float OriginalSmoothness;
             public bool HasSmoothness;
             public float CharSpeedScale;
@@ -96,9 +98,25 @@ namespace OpenSourceTeam6.UI.Unity
             public List<SavedLightState> DirectionalLights;
             public List<SavedLightState> IndoorLights;
             public List<GameObject> HiddenSceneObjects;
+            public List<Renderer> HiddenRenderers;
             public List<SavedRendererMaterials> ModifiedRendererMaterials;
             public bool LobbyExteriorWasInactive;
             public GameObject LobbyExteriorObj;
+            public bool RoofSignWasInactive;
+            public GameObject RoofSignObj;
+        }
+
+        private struct ShortfallEnforcerActor
+        {
+            public Transform Root;
+            public NpcCharacterAnimation Anim;
+            public Animator Animator;
+            public Vector3[] EnterWaypoints;
+            public Vector3[] ExitWaypoints;
+            public float EnterDelay;
+            public float ExitDelay;
+            public GameObject MuzzleFlashObj;
+            public Light MuzzleFlashLight;
         }
 
         private struct StoreLayoutInfo
@@ -137,6 +155,31 @@ namespace OpenSourceTeam6.UI.Unity
         private bool autoPlayCinematic = true;
         private int manualShotIndex;
         private float cinematicElapsed;
+        private float cinematicRevealLeadRemaining;
+
+        private sealed class BillionairePerformer
+        {
+            public Transform Root;
+            public Vector3 BaseWorldPos;
+            public Quaternion BaseWorldRot;
+            public NpcCharacterAnimation Anim;
+            public Animator Animator;
+            public GameObject MoneyGunObj;
+            public Transform MoneyGunMuzzle;
+            public float NextBillEmitTime;
+            public float GrooveOffset;
+        }
+
+        private sealed class FlyingMoneyBill
+        {
+            public Transform Transform;
+            public Vector3 Velocity;
+            public Vector3 SpinEuler;
+            public float Age;
+            public float Lifetime;
+            public float FlutterSeed;
+            public bool Active;
+        }
 
         // Billionaire shot presets (relative to BillionaireRoomOrigin)
         private Vector3 bWideStart;
@@ -144,6 +187,11 @@ namespace OpenSourceTeam6.UI.Unity
         private Vector3 bLookTarget;
         private Vector3 bLowAnglePos;
         private Vector3 bCloseUpPos;
+        private readonly List<BillionairePerformer> billionairePerformers = new List<BillionairePerformer>(2);
+        private readonly List<FlyingMoneyBill> billionaireMoneyBills = new List<FlyingMoneyBill>(72);
+        private int billionaireNextBillPoolIdx;
+        private float billionaireAnimElapsed;
+        private int billionaireActivePerformanceMode; // 0=MoneyGun, 1=Dance1(Standing_Dancing), 2=Dance2(PartyHandsUp)
 
         // Arson shot presets & dynamic state (world space aligned to real store)
         private Vector3 aWideStart;
@@ -196,6 +244,54 @@ namespace OpenSourceTeam6.UI.Unity
         private float bombShakeMagnitude;
         private Coroutine bombSequenceCoroutine;
 
+        // Target Shortfall (매장 내부 양복 조직원 처형 엔딩) state & shots
+        [SerializeField] private GameObject customEnforcerHandgunPrefab;
+        private Vector3 sMainStaticCamPos;
+        private Vector3 sMainStaticLook;
+        private Vector3 sCloseStandoffCamPos;
+        private Vector3 sCloseStandoffLook;
+        private Vector3 sOverheadCamPos;
+        private Vector3 sOverheadLook;
+        private Transform shortfallBossRoot;
+        private Transform shortfallBossVisualRoot;
+        private float shortfallBossStandingVisualY;
+        private NpcCharacterAnimation shortfallBossAnim;
+        private Animator shortfallBossAnimator;
+        private Vector3 shortfallBossWorkPos;
+        private Quaternion shortfallBossWorkRot = Quaternion.identity;
+        private Vector3 shortfallBossWorkLookPos;
+        private Quaternion shortfallBossFaceEnforcersRot = Quaternion.identity;
+        private Vector3 shortfallBossFallForwardDir = Vector3.right;
+        private Vector3 shortfallFallenBodyCenter;
+        private Vector3 shortfallFallenTorsoCenter;
+        private float shortfallIndoorFloorY;
+        private float shortfallCeilingY = 3.15f;
+        private float shortfallOverheadHeight = 2.55f;
+        private Transform shortfallBloodPrimaryTr;
+        private Transform shortfallBloodSecondaryTr;
+        private Material shortfallBloodPrimaryMat;
+        private Material shortfallBloodSecondaryMat;
+        private bool shortfallUsesSpillBloodShader;
+        private Light shortfallOverheadBodyLight;
+        private bool shortfallBloodSpreading;
+        private float shortfallBloodElapsed;
+        private bool shortfallDoorEnterChimePlayed;
+        private bool shortfallDoorExitChimePlayed;
+        private bool shortfallOverheadCutApplied;
+        private float shortfallOverheadElapsed;
+        private Vector3 shortfallDoorPos;
+        private ShortfallEnforcerActor[] shortfallEnforcers = Array.Empty<ShortfallEnforcerActor>();
+        private AudioSource shortfallAudioSource;
+        private AudioClip shortfallGunshotClip;
+        private Image shortfallImpactFlashImg;
+        private float shortfallImpactFlashAlpha;
+        private float shortfallMuzzleFlashRemaining;
+        private float shortfallShakeTime;
+        private float shortfallShakeMagnitude;
+        private int shortfallPhase; // 0=lead, 1=walking in, 2=aiming, 3=shot&fallen, 4=enforcers exiting, 5=overhead body shot
+        private float shortfallPhaseElapsed;
+        private Coroutine shortfallSequenceCoroutine;
+
         // Cached Pyro prefabs
         private GameObject prefabWallOfFire;
         private GameObject prefabSmallFires;
@@ -209,6 +305,7 @@ namespace OpenSourceTeam6.UI.Unity
         public static bool SupportsCinematic(StoreEndingType endingType)
         {
             return endingType == StoreEndingType.NormalEnding1_SuccessLowStress ||
+                   endingType == StoreEndingType.BadEnding1_TargetShortfall ||
                    endingType == StoreEndingType.BadEnding2_StressOverflow ||
                    endingType == StoreEndingType.BadEnding3_Arsonist;
         }
@@ -230,7 +327,8 @@ namespace OpenSourceTeam6.UI.Unity
             string lastInGameEmployeeDialogue,
             Action onToggleReport,
             Action onReturnLobby,
-            Func<bool> reportVisibleProvider)
+            Func<bool> reportVisibleProvider,
+            float initialRevealDelaySeconds = 0f)
         {
             if (!SupportsCinematic(report.EndingType))
             {
@@ -249,6 +347,7 @@ namespace OpenSourceTeam6.UI.Unity
             autoPlayCinematic = true;
             manualShotIndex = 0;
             cinematicElapsed = 0f;
+            cinematicRevealLeadRemaining = Mathf.Max(0f, initialRevealDelaySeconds);
 
             // 진행 중이던 일차 이벤트(비·침수·오염·도둑·방화범 등) 정리
             StoreDailyEventsController dailyEvents = FindAnyObjectByType<StoreDailyEventsController>();
@@ -264,6 +363,10 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 case StoreEndingType.NormalEnding1_SuccessLowStress:
                     BuildBillionairePenthouseStage();
+                    break;
+
+                case StoreEndingType.BadEnding1_TargetShortfall:
+                    BuildTargetShortfallStage();
                     break;
 
                 case StoreEndingType.BadEnding2_StressOverflow:
@@ -288,6 +391,11 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 StopCoroutine(bombSequenceCoroutine);
                 bombSequenceCoroutine = null;
+            }
+            if (shortfallSequenceCoroutine != null)
+            {
+                StopCoroutine(shortfallSequenceCoroutine);
+                shortfallSequenceCoroutine = null;
             }
 
             ClearSpawnedTransientEffects();
@@ -324,6 +432,12 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             endingCamera = null;
+            cinematicRevealLeadRemaining = 0f;
+            billionairePerformers.Clear();
+            billionaireMoneyBills.Clear();
+            billionaireNextBillPoolIdx = 0;
+            billionaireAnimElapsed = 0f;
+            billionaireActivePerformanceMode = 0;
             arsonFlickerLights = Array.Empty<Light>();
             arsonistRoot = null;
             arsonistAnim = null;
@@ -346,6 +460,33 @@ namespace OpenSourceTeam6.UI.Unity
             bombPartTimerExited = false;
             bombPostBlastElapsed = 0f;
             bombShakeTime = 0f;
+
+            shortfallBossRoot = null;
+            shortfallBossVisualRoot = null;
+            shortfallBossStandingVisualY = 0f;
+            shortfallBossAnim = null;
+            shortfallBossAnimator = null;
+            shortfallBloodPrimaryTr = null;
+            shortfallBloodSecondaryTr = null;
+            shortfallBloodPrimaryMat = null;
+            shortfallBloodSecondaryMat = null;
+            shortfallUsesSpillBloodShader = false;
+            shortfallOverheadBodyLight = null;
+            shortfallBloodSpreading = false;
+            shortfallBloodElapsed = 0f;
+            shortfallDoorEnterChimePlayed = false;
+            shortfallDoorExitChimePlayed = false;
+            shortfallOverheadCutApplied = false;
+            shortfallOverheadElapsed = 0f;
+            shortfallEnforcers = Array.Empty<ShortfallEnforcerActor>();
+            shortfallAudioSource = null;
+            shortfallGunshotClip = null;
+            shortfallImpactFlashImg = null;
+            shortfallImpactFlashAlpha = 0f;
+            shortfallMuzzleFlashRemaining = 0f;
+            shortfallShakeTime = 0f;
+            shortfallPhase = 0;
+            shortfallPhaseElapsed = 0f;
 
             for (int i = 0; i < createdRuntimeAssets.Count; i++)
             {
@@ -381,10 +522,19 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             float dt = Time.unscaledDeltaTime;
+            if (cinematicRevealLeadRemaining > 0f)
+            {
+                cinematicRevealLeadRemaining = Mathf.Max(0f, cinematicRevealLeadRemaining - dt);
+            }
+
             switch (activeEndingType)
             {
                 case StoreEndingType.NormalEnding1_SuccessLowStress:
                     UpdateBillionaireCamera(dt);
+                    break;
+
+                case StoreEndingType.BadEnding1_TargetShortfall:
+                    UpdateTargetShortfall(dt);
                     break;
 
                 case StoreEndingType.BadEnding2_StressOverflow:
@@ -394,6 +544,25 @@ namespace OpenSourceTeam6.UI.Unity
                 case StoreEndingType.BadEnding3_Arsonist:
                     UpdateArsonFire(dt);
                     break;
+            }
+        }
+
+        private void LateUpdate()
+        {
+            if (!isPlaying) return;
+            if (activeEndingType == StoreEndingType.NormalEnding1_SuccessLowStress)
+            {
+                ApplyBillionaireDance2LateUpdatePose();
+                return;
+            }
+            if (activeEndingType == StoreEndingType.BadEnding1_TargetShortfall && shortfallPhase >= 3)
+            {
+                KeepShortfallFallenBossAboveFloor();
+                // 쓰러짐 애니메이션(Death_FallForwards, ~2.93초)이 완전히 정지할 때까지 실제 가슴/상체 본 좌표에 피와 카메라 앵커를 정확히 동기화
+                if (shortfallPhase == 3 || (shortfallPhase == 4 && shortfallPhaseElapsed < 1.5f))
+                {
+                    AnchorFallenBodyCenterFromBones();
+                }
             }
         }
 
@@ -424,7 +593,13 @@ namespace OpenSourceTeam6.UI.Unity
             }
             else if (activeEndingType == StoreEndingType.BadEnding2_StressOverflow && kb.rKey.wasPressedThisFrame)
             {
+                cinematicRevealLeadRemaining = 0f;
                 RestartBombSequence();
+            }
+            else if (activeEndingType == StoreEndingType.BadEnding1_TargetShortfall && kb.rKey.wasPressedThisFrame)
+            {
+                cinematicRevealLeadRemaining = 0f;
+                RestartShortfallSequence();
             }
         }
 
@@ -452,7 +627,6 @@ namespace OpenSourceTeam6.UI.Unity
             Material matCarpetGold = CreateRuntimeMat(urpLit, new Color(0.90f, 0.72f, 0.24f, 1f), 0.45f, 0.45f);
             Material matWindowGlow = CreateRuntimeMat(urpLit, new Color(1.00f, 0.97f, 0.88f, 1f), 0f, 0.4f, new Color(1.0f, 0.96f, 0.85f) * 1.85f);
             Material matChandelierGlow = CreateRuntimeMat(urpLit, new Color(1.00f, 0.95f, 0.80f, 1f), 0f, 0.4f, new Color(1.0f, 0.92f, 0.72f) * 2.5f);
-            Material matSunglass = CreateRuntimeMat(urpLit, new Color(0.05f, 0.05f, 0.07f, 1f), 0.6f, 0.92f);
 
             // 1. 밝은 럭셔리 대리석 룸 + 아치형 채광 창문 + 단상 + 레드 카펫 + 샹들리에
             Transform arch = MakeGroup("01_BrightLuxuryRoom", roomRoot).transform;
@@ -541,16 +715,53 @@ namespace OpenSourceTeam6.UI.Unity
                 MakeSphere("Bulb_" + b, chand, bp + new Vector3(0f, 0.07f, 0f), new Vector3(0.11f, 0.15f, 0.11f), matChandelierGlow);
             }
 
-            // 2. 황금 의자 2개 (사장님 & 알바생) + 축하 테이블
+            // 2. 황금 의자 2개(배경 배치) + 축하 테이블
             Transform thronesGroup = MakeGroup("02_GoldenThrones", roomRoot).transform;
-            BuildGoldenThrone(thronesGroup, "GoldenThrone_Player", new Vector3(-1.20f, daisTopY, 1.45f), 165f, matGold24K, matVelvetRed);
-            BuildGoldenThrone(thronesGroup, "GoldenThrone_Employee", new Vector3(1.20f, daisTopY, 1.45f), 195f, matGold24K, matVelvetRed);
-            BuildCelebrationTable(thronesGroup, new Vector3(0f, daisTopY, 1.25f), matGold24K, matMarbleWhite);
+            BuildGoldenThrone(thronesGroup, "GoldenThrone_Player", new Vector3(-1.32f, daisTopY, 2.02f), 168f, matGold24K, matVelvetRed);
+            BuildGoldenThrone(thronesGroup, "GoldenThrone_Employee", new Vector3(1.32f, daisTopY, 2.02f), 192f, matGold24K, matVelvetRed);
+            BuildCelebrationTable(thronesGroup, new Vector3(0f, daisTopY, 1.92f), matGold24K, matMarbleWhite);
 
-            // 3. 실제 프로젝트 캐릭터(man_casual 사장님 & man_paramedic 알바생) 황금 의자 착석 배치 (폴백 지원)
+            // 3. 실제 프로젝트 캐릭터(man_casual 사장님 & man_paramedic 알바생) 단상 앞 스탠딩 배치 — 머니건 쏘기 & 댄스 2종 교차 연출
             Transform charGroup = MakeGroup("03_Characters", roomRoot).transform;
-            SpawnBillionaireSeatedCharacter(charGroup, "Seated_Player", new Vector3(-1.20f, daisTopY, 1.45f), 165f, isEmployee: false, matGold24K, matSunglass, urpLit);
-            SpawnBillionaireSeatedCharacter(charGroup, "Seated_Employee", new Vector3(1.20f, daisTopY, 1.45f), 195f, isEmployee: true, matGold24K, matSunglass, urpLit);
+            billionairePerformers.Clear();
+            billionaireMoneyBills.Clear();
+            billionaireNextBillPoolIdx = 0;
+            billionaireAnimElapsed = 0f;
+            billionaireActivePerformanceMode = 0;
+
+            Material matMoneyGunRed = CreateRuntimeMat(urpLit, new Color(0.86f, 0.09f, 0.12f, 1f), 0.35f, 0.72f);
+            Material matMoneyGunGrip = CreateRuntimeMat(urpLit, new Color(0.11f, 0.12f, 0.14f, 1f), 0.25f, 0.45f);
+            Texture2D billTex = CreateProceduralGreenBillTopTexture();
+            Material matFlyingBill = CreateRuntimeMat(urpLit, new Color(0.84f, 0.98f, 0.78f, 1f), 0f, 0.18f);
+            matFlyingBill.SetTexture("_BaseMap", billTex);
+
+            SpawnBillionaireStandingPerformer(
+                charGroup,
+                "Billionaire_Player",
+                new Vector3(-0.92f, daisTopY + 0.015f, 0.88f),
+                172f,
+                isEmployee: false,
+                grooveOffset: 0f,
+                matMoneyGunRed,
+                matGold24K,
+                matMoneyGunGrip,
+                matFlyingBill,
+                urpLit);
+
+            SpawnBillionaireStandingPerformer(
+                charGroup,
+                "Billionaire_Employee",
+                new Vector3(0.92f, daisTopY + 0.015f, 0.88f),
+                188f,
+                isEmployee: true,
+                grooveOffset: 0.22f,
+                matMoneyGunRed,
+                matGold24K,
+                matMoneyGunGrip,
+                matFlyingBill,
+                urpLit);
+
+            BuildBillionaireMoneyBillPool(roomRoot, matFlyingBill);
 
             // 4. 금괴 피라미드 & 금화 더미 (임포트된 Medieval_Gold & Devtoid Gold Coins)
             BuildGoldMountains(roomRoot, daisTopY, matGold24K);
@@ -586,22 +797,26 @@ namespace OpenSourceTeam6.UI.Unity
             probe.resolution = 256;
             probe.RenderProbe();
 
-            // 7. 카메라 샷 좌표 설정
-            bWideStart = BillionaireRoomOrigin + new Vector3(-2.4f, 1.35f, -4.6f);
-            bWideEnd = BillionaireRoomOrigin + new Vector3(2.4f, 2.35f, -4.4f);
-            bLookTarget = BillionaireRoomOrigin + new Vector3(0f, 1.25f, 1.25f);
-            bLowAnglePos = BillionaireRoomOrigin + new Vector3(0.0f, 0.72f, -3.55f);
-            bCloseUpPos = BillionaireRoomOrigin + new Vector3(0.0f, 1.65f, -1.65f);
+            // 7. 카메라 샷 좌표 설정 (스탠딩 머니건 + 댄스 2종 전신과 흩날리는 지폐 폭포가 한눈에 들어오는 구도)
+            bWideStart = BillionaireRoomOrigin + new Vector3(-2.15f, 1.55f, -4.45f);
+            bWideEnd = BillionaireRoomOrigin + new Vector3(2.15f, 2.25f, -4.25f);
+            bLookTarget = BillionaireRoomOrigin + new Vector3(0f, 1.38f, 0.95f);
+            bLowAnglePos = BillionaireRoomOrigin + new Vector3(0.0f, 0.85f, -3.45f);
+            bCloseUpPos = BillionaireRoomOrigin + new Vector3(0.0f, 1.65f, -2.15f);
 
             endingCamera.clearFlags = CameraClearFlags.SolidColor;
             endingCamera.backgroundColor = new Color(0.95f, 0.92f, 0.84f, 1f);
-            endingCamera.fieldOfView = 44f;
+            endingCamera.fieldOfView = 46f;
             endingCamera.transform.position = bWideStart;
             endingCamera.transform.LookAt(bLookTarget);
         }
 
         private void UpdateBillionaireCamera(float dt)
         {
+            billionaireAnimElapsed += dt;
+            UpdateBillionairePerformances(dt);
+            UpdateBillionaireFlyingBills(dt);
+
             if (autoPlayCinematic)
             {
                 cinematicElapsed += dt;
@@ -618,18 +833,18 @@ namespace OpenSourceTeam6.UI.Unity
                 Vector3 targetLook = bLookTarget;
                 if (manualShotIndex == 1)
                 {
-                    targetPos = BillionaireRoomOrigin + new Vector3(0f, 2.25f, -4.85f);
-                    targetLook = BillionaireRoomOrigin + new Vector3(0f, 1.20f, 1.25f);
+                    targetPos = BillionaireRoomOrigin + new Vector3(0f, 2.15f, -4.65f);
+                    targetLook = BillionaireRoomOrigin + new Vector3(0f, 1.35f, 0.95f);
                 }
                 else if (manualShotIndex == 2)
                 {
                     targetPos = bLowAnglePos;
-                    targetLook = BillionaireRoomOrigin + new Vector3(0f, 1.35f, 1.30f);
+                    targetLook = BillionaireRoomOrigin + new Vector3(0f, 1.42f, 0.95f);
                 }
                 else if (manualShotIndex == 3)
                 {
                     targetPos = bCloseUpPos;
-                    targetLook = BillionaireRoomOrigin + new Vector3(0f, 1.38f, 1.35f);
+                    targetLook = BillionaireRoomOrigin + new Vector3(0f, 1.48f, 0.95f);
                 }
 
                 endingCamera.transform.position = Vector3.Lerp(endingCamera.transform.position, targetPos, dt * 4.5f);
@@ -639,7 +854,1498 @@ namespace OpenSourceTeam6.UI.Unity
         }
 
         // =========================================================================
-        // 2. 알바 폭주 엔딩: 시한폭탄 테러 대폭발 (BadEnding2_StressOverflow)
+        // 2. 매출 실패 엔딩: 매장 내부 양복 조직원 처형 (BadEnding1_TargetShortfall)
+        // =========================================================================
+
+        private void BuildTargetShortfallStage()
+        {
+            // 매출 실패 엔딩에서는 긴장된 정적과 출입문 벨·총성이 돋보이도록 BGM을 확실히 끈다.
+            FindAnyObjectByType<StoreAudioManager>()?.StopBgm();
+
+            StoreLayoutInfo layout = ResolveStoreLayout();
+            shortfallIndoorFloorY = ResolveIndoorFloorSurfaceY(new Vector3(-2.8f, 0f, -1.4f), layout);
+            shortfallCeilingY = ResolveStoreCeilingBottomY(shortfallIndoorFloorY);
+            shortfallOverheadHeight = Mathf.Clamp(shortfallCeilingY - shortfallIndoorFloorY - 0.36f, 2.25f, 2.68f);
+
+            // 늦은 밤 한적하고 선명하게 잘 보이는 편의점 내부 느와르 조명
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = new Color(0.18f, 0.21f, 0.28f);
+            RenderSettings.ambientEquatorColor = new Color(0.20f, 0.22f, 0.26f);
+            RenderSettings.ambientGroundColor = new Color(0.10f, 0.11f, 0.14f);
+            RenderSettings.ambientIntensity = 0.92f;
+            RenderSettings.fog = false;
+
+            endingCamera.clearFlags = CameraClearFlags.SolidColor;
+            endingCamera.backgroundColor = new Color(0.03f, 0.04f, 0.07f, 1f);
+            SetSceneDirectionalLights(new Vector3(32f, -145f, 0f), new Color(0.46f, 0.56f, 0.76f), 0.26f, LightShadows.Soft);
+            DimStoreIndoorLights(0.58f);
+            EnsureExteriorVisible();
+
+            Shader urpLit = ResolveUrpLitShader();
+            Material matGunMetal = CreateRuntimeMat(urpLit, new Color(0.10f, 0.11f, 0.13f, 1f), 0.75f, 0.52f);
+            Material matMuzzleFlash = CreateRuntimeMat(urpLit, new Color(1.00f, 0.86f, 0.36f, 1f), 0f, 0.2f, new Color(1.00f, 0.62f, 0.12f) * 6.5f);
+
+            // 1. 실제 편의점 출입문(Door_Threshold) 및 안쪽/바깥쪽 경로 앵커 계산
+            GameObject mapRoot = GameObject.Find("ConvenienceStore_Map");
+            Vector3 doorPos = new Vector3(layout.DoorX, shortfallIndoorFloorY, layout.FrontZ - 0.55f);
+            if (mapRoot != null)
+            {
+                Transform doorTr = mapRoot.transform.Find("Storefront/Door_Threshold");
+                if (doorTr != null)
+                {
+                    doorPos = new Vector3(doorTr.position.x, shortfallIndoorFloorY, doorTr.position.z);
+                }
+            }
+            shortfallDoorPos = doorPos;
+
+            Vector3 outward = (doorPos.z - layout.FloorBounds.center.z) >= 0f ? Vector3.forward : Vector3.back;
+            Vector3 doorInside = SampleShortfallNavMesh(doorPos - outward * 1.35f, shortfallIndoorFloorY);
+            Vector3 doorOutside = doorPos + outward * 2.45f;
+            doorOutside.y = shortfallIndoorFloorY;
+
+            // 2. 검증된 넓고 트인 중앙 통로(결제 대기열 라인 z=-1.55 근방)에 사장님 배치
+            //    매대/진열장 가림 없이 계산대 앞~중앙 통로와 다가오는 조직원 3명이 한눈에 잘 보이도록 배치
+            Vector3 bossDesired = new Vector3(-3.00f, shortfallIndoorFloorY, -1.18f);
+            shortfallBossWorkPos = SampleShortfallNavMesh(bossDesired, shortfallIndoorFloorY);
+            shortfallIndoorFloorY = ResolveIndoorFloorSurfaceY(shortfallBossWorkPos, layout);
+            shortfallBossWorkPos.y = shortfallIndoorFloorY;
+
+            // 초반에는 북쪽 매대(Snack_Shelf) 쪽을 보며 정리 동작 수행
+            shortfallBossWorkLookPos = shortfallBossWorkPos + new Vector3(0.05f, 1.15f, 0.95f);
+            if (mapRoot != null)
+            {
+                Transform targetShelf = mapRoot.transform.Find("Snack_Shelf") ?? mapRoot.transform.Find("Ramen_Shelf");
+                if (targetShelf != null)
+                {
+                    Bounds sb = CalculateWorldBounds(targetShelf.gameObject);
+                    shortfallBossWorkLookPos = new Vector3(
+                        Mathf.Clamp(shortfallBossWorkPos.x, sb.min.x, sb.max.x),
+                        shortfallIndoorFloorY + 1.15f,
+                        sb.min.z + 0.12f);
+                }
+            }
+
+            Vector3 toShelf = shortfallBossWorkLookPos - shortfallBossWorkPos;
+            toShelf.y = 0f;
+            shortfallBossWorkRot = toShelf.sqrMagnitude > 0.001f
+                ? Quaternion.LookRotation(toShelf.normalized, Vector3.up)
+                : Quaternion.identity;
+
+            // 3. 같은 트인 중앙 통로 동쪽(+X)에 양복 조직원 3명 정지 대형 배치 (카메라 시야에서 서로 겹치지 않게 좌우 전개)
+            Vector3 leaderStop = SampleShortfallNavMesh(new Vector3(-0.55f, shortfallIndoorFloorY, -1.58f), shortfallIndoorFloorY);
+            Vector3 leftStop = SampleShortfallNavMesh(new Vector3(0.20f, shortfallIndoorFloorY, -0.95f), shortfallIndoorFloorY);
+            Vector3 rightStop = SampleShortfallNavMesh(new Vector3(0.15f, shortfallIndoorFloorY, -2.05f), shortfallIndoorFloorY);
+
+            Vector3 bossToLeader = leaderStop - shortfallBossWorkPos;
+            bossToLeader.y = 0f;
+            shortfallBossFallForwardDir = bossToLeader.sqrMagnitude > 0.001f ? bossToLeader.normalized : Vector3.right;
+            shortfallBossFaceEnforcersRot = Quaternion.LookRotation(shortfallBossFallForwardDir, Vector3.up);
+
+            shortfallFallenBodyCenter = shortfallBossWorkPos + shortfallBossFallForwardDir * 0.72f;
+            shortfallFallenBodyCenter.y = shortfallIndoorFloorY;
+            shortfallFallenTorsoCenter = shortfallFallenBodyCenter;
+
+            // 부드러운 실내 천장 조명 (시체와 번지는 피를 또렷이 비추되 과도한 흰 반사광 방지)
+            shortfallOverheadBodyLight = CreateWorldPointLight(
+                stageRoot.transform,
+                "NoirIndoorLight_OverheadBody",
+                new Vector3(shortfallFallenBodyCenter.x, shortfallCeilingY - 0.25f, shortfallFallenBodyCenter.z),
+                new Color(0.92f, 0.92f, 0.96f),
+                9.5f,
+                2.5f);
+            CreateWorldPointLight(
+                stageRoot.transform,
+                "NoirIndoorLight_DoorCorridor",
+                new Vector3(doorInside.x, shortfallCeilingY - 0.25f, doorInside.z),
+                new Color(0.70f, 0.80f, 0.98f),
+                11.0f,
+                2.4f);
+
+            // 4. 사장님 캐릭터 스폰 및 발바닥 지면 정확 접지
+            SpawnShortfallBossCharacter(
+                stageRoot.transform,
+                shortfallBossWorkPos,
+                shortfallBossWorkRot,
+                urpLit,
+                out shortfallBossRoot,
+                out shortfallBossAnim,
+                out shortfallBossAnimator);
+            shortfallBossVisualRoot = shortfallBossRoot != null && shortfallBossRoot.childCount > 0
+                ? shortfallBossRoot.GetChild(0)
+                : null;
+            shortfallBossStandingVisualY = GroundStandingCharacterToFloor(
+                shortfallBossRoot,
+                shortfallBossVisualRoot,
+                shortfallBossAnimator,
+                shortfallIndoorFloorY);
+
+            // 5. 바깥에서 출입문으로 천천히 걸어 들어와 쏘고 다시 문으로 나가는 양복 조직원 3명
+            (string objName, string[] prefabs, Vector3 stopPos, float enterDelay, float exitDelay, float lateralExit)[] specs =
+            {
+                ("Enforcer_Leader", new[] { "man_business", "man_butler", "woman_business" }, leaderStop, 0.00f, 0.00f,  0.00f),
+                ("Enforcer_Left",   new[] { "man_butler", "man_business", "woman_business" }, leftStop,   0.55f, 0.45f, -1.25f),
+                ("Enforcer_Right",  new[] { "woman_business", "man_business", "man_butler" }, rightStop,  1.05f, 0.85f,  1.25f)
+            };
+
+            shortfallEnforcers = new ShortfallEnforcerActor[specs.Length];
+            for (int i = 0; i < specs.Length; i++)
+            {
+                Vector3 enterStart = doorOutside + outward * (i * 0.82f) + new Vector3((i - 1) * 0.28f, 0f, 0f);
+                enterStart.y = shortfallIndoorFloorY;
+                Vector3 exitEnd = doorOutside + outward * (1.75f + i * 0.55f) + new Vector3(specs[i].lateralExit, 0f, 0f);
+                exitEnd.y = shortfallIndoorFloorY;
+
+                Vector3[] enterPath = BuildIndoorDoorEnterPath(enterStart, doorPos, doorInside, specs[i].stopPos, shortfallIndoorFloorY);
+                Vector3[] exitPath = BuildIndoorDoorExitPath(specs[i].stopPos, doorInside, doorPos, exitEnd, shortfallIndoorFloorY);
+
+                Vector3 initialForward = enterPath.Length >= 2 ? (enterPath[1] - enterPath[0]) : -outward;
+                initialForward.y = 0f;
+                Quaternion startRot = initialForward.sqrMagnitude > 0.001f
+                    ? Quaternion.LookRotation(initialForward.normalized, Vector3.up)
+                    : Quaternion.LookRotation(-outward, Vector3.up);
+
+                SpawnSuitedEnforcerCharacter(
+                    stageRoot.transform,
+                    specs[i].objName,
+                    enterPath[0],
+                    startRot,
+                    specs[i].prefabs,
+                    true,
+                    matGunMetal,
+                    matMuzzleFlash,
+                    urpLit,
+                    out Transform actorRoot,
+                    out NpcCharacterAnimation anim,
+                    out Animator enforcerAnimator,
+                    out GameObject muzzleObj,
+                    out Light muzzleLight);
+
+                Transform enforcerVisual = actorRoot != null && actorRoot.childCount > 0 ? actorRoot.GetChild(0) : null;
+                GroundStandingCharacterToFloor(actorRoot, enforcerVisual, enforcerAnimator, shortfallIndoorFloorY);
+
+                shortfallEnforcers[i] = new ShortfallEnforcerActor
+                {
+                    Root = actorRoot,
+                    Anim = anim,
+                    Animator = enforcerAnimator,
+                    EnterWaypoints = enterPath,
+                    ExitWaypoints = exitPath,
+                    EnterDelay = specs[i].enterDelay,
+                    ExitDelay = specs[i].exitDelay,
+                    MuzzleFlashObj = muzzleObj,
+                    MuzzleFlashLight = muzzleLight
+                };
+            }
+
+            // 6. 바닥에 서서히 번져나가는 선명한 검붉은 핏자국 데칼 (URP_DirtyWaterSpill SDF 셰이더 활용)
+            BuildShortfallBloodPoolVisuals(stageRoot.transform, shortfallFallenBodyCenter);
+
+            // 7. 총성 프로시저럴 오디오 준비
+            shortfallAudioSource = stageRoot.AddComponent<AudioSource>();
+            shortfallAudioSource.spatialBlend = 0f;
+            shortfallAudioSource.playOnAwake = false;
+            shortfallGunshotClip = CreateProceduralGunshotClip();
+
+            // 8. 군더더기 무빙 없이 한눈에 또렷하게 잘 보이는 고정 카메라 프리셋 (검증된 계산대 앞 통로 x=-5.45, z=-1.80)
+            sMainStaticLook = new Vector3(-1.75f, shortfallIndoorFloorY + 0.96f, -1.42f);
+            sMainStaticCamPos = ResolveClearIndoorCameraPosition(
+                new Vector3(-5.45f, shortfallIndoorFloorY + 1.66f, -1.80f),
+                sMainStaticLook,
+                layout.FloorBounds,
+                shortfallCeilingY);
+
+            sCloseStandoffLook = Vector3.Lerp(shortfallBossWorkPos, leaderStop, 0.45f) + Vector3.up * 1.05f;
+            sCloseStandoffCamPos = ResolveClearIndoorCameraPosition(
+                new Vector3(-4.15f, shortfallIndoorFloorY + 1.52f, -1.95f),
+                sCloseStandoffLook,
+                layout.FloorBounds,
+                shortfallCeilingY);
+
+            RefreshShortfallOverheadCameraPreset();
+
+            endingCamera.fieldOfView = 55f;
+            RestartShortfallSequence();
+        }
+
+        public void RestartShortfallSequence()
+        {
+            if (shortfallSequenceCoroutine != null)
+            {
+                StopCoroutine(shortfallSequenceCoroutine);
+                shortfallSequenceCoroutine = null;
+            }
+
+            ClearSpawnedTransientEffects();
+            cinematicElapsed = 0f;
+            shortfallPhase = 0;
+            shortfallPhaseElapsed = 0f;
+            shortfallImpactFlashAlpha = 0f;
+            shortfallMuzzleFlashRemaining = 0f;
+            shortfallShakeTime = 0f;
+            shortfallBloodSpreading = false;
+            shortfallBloodElapsed = 0f;
+            shortfallDoorEnterChimePlayed = false;
+            shortfallDoorExitChimePlayed = false;
+            shortfallOverheadCutApplied = false;
+            shortfallOverheadElapsed = 0f;
+
+            shortfallFallenBodyCenter = shortfallBossWorkPos + shortfallBossFallForwardDir * 0.72f;
+            shortfallFallenBodyCenter.y = shortfallIndoorFloorY;
+            shortfallFallenTorsoCenter = shortfallFallenBodyCenter;
+            ResetShortfallBloodPoolVisuals();
+            RefreshShortfallOverheadCameraPreset();
+
+            if (shortfallImpactFlashImg != null)
+            {
+                shortfallImpactFlashImg.color = new Color(0.75f, 0.04f, 0.04f, 0f);
+            }
+
+            if (shortfallBossRoot != null)
+            {
+                shortfallBossRoot.SetPositionAndRotation(shortfallBossWorkPos, shortfallBossWorkRot);
+            }
+            if (shortfallBossVisualRoot != null)
+            {
+                shortfallBossVisualRoot.localPosition = new Vector3(0f, shortfallBossStandingVisualY, 0f);
+            }
+            if (shortfallBossAnimator != null)
+            {
+                shortfallBossAnimator.speed = 1f;
+            }
+            if (shortfallBossAnim != null && shortfallBossAnim.CanShow(NpcAnimationState.Stock))
+            {
+                shortfallBossAnim.Show(NpcAnimationState.Stock, shortfallBossWorkLookPos, 0.25f);
+            }
+            else
+            {
+                ShowPreferredAnimation(shortfallBossAnim, NpcAnimationState.Wait, NpcAnimationState.Idle);
+            }
+
+            for (int i = 0; i < shortfallEnforcers.Length; i++)
+            {
+                ShortfallEnforcerActor enforcer = shortfallEnforcers[i];
+                if (enforcer.Root != null && enforcer.EnterWaypoints != null && enforcer.EnterWaypoints.Length > 0)
+                {
+                    enforcer.Root.gameObject.SetActive(true);
+                    Vector3 dir = enforcer.EnterWaypoints.Length >= 2
+                        ? (enforcer.EnterWaypoints[1] - enforcer.EnterWaypoints[0])
+                        : Vector3.back;
+                    dir.y = 0f;
+                    Quaternion initRot = dir.sqrMagnitude > 0.001f
+                        ? Quaternion.LookRotation(dir.normalized, Vector3.up)
+                        : Quaternion.identity;
+                    enforcer.Root.SetPositionAndRotation(enforcer.EnterWaypoints[0], initRot);
+                }
+                if (enforcer.MuzzleFlashObj != null) enforcer.MuzzleFlashObj.SetActive(false);
+                if (enforcer.MuzzleFlashLight != null) enforcer.MuzzleFlashLight.intensity = 0f;
+                if (enforcer.Animator != null) enforcer.Animator.speed = 1f;
+                ShowPreferredAnimation(enforcer.Anim, NpcAnimationState.Idle, NpcAnimationState.Wait);
+            }
+
+            if (manualShotIndex == 0 && endingCamera != null)
+            {
+                endingCamera.fieldOfView = 55f;
+                endingCamera.transform.position = sMainStaticCamPos;
+                endingCamera.transform.LookAt(sMainStaticLook);
+            }
+
+            shortfallSequenceCoroutine = StartCoroutine(ShortfallSequenceRoutine());
+        }
+
+        private IEnumerator ShortfallSequenceRoutine()
+        {
+            // Phase 0: 페이드 인 동안 매장 안에서 매대를 정리하는 사장님
+            shortfallPhase = 0;
+            shortfallPhaseElapsed = 0f;
+            while (cinematicRevealLeadRemaining > 0f)
+            {
+                shortfallPhaseElapsed += Time.unscaledDeltaTime;
+                DriveBossShelfStockingPose(shortfallPhaseElapsed);
+                yield return null;
+            }
+
+            // Phase 1: 양복 조직원 3명이 편의점 출입문으로 묵직하고 천천히 걸어들어와 통로를 따라 접근
+            shortfallPhase = 1;
+            shortfallPhaseElapsed = 0f;
+            const float walkInDuration = 6.80f;
+            const float noticeDelay = 3.10f;
+
+            for (int i = 0; i < shortfallEnforcers.Length; i++)
+            {
+                if (shortfallEnforcers[i].Animator != null) shortfallEnforcers[i].Animator.speed = 0.80f;
+                ShowPreferredAnimation(shortfallEnforcers[i].Anim, NpcAnimationState.Walk, NpcAnimationState.Idle);
+            }
+
+            while (shortfallPhaseElapsed < walkInDuration)
+            {
+                float dt = Time.unscaledDeltaTime;
+                shortfallPhaseElapsed += dt;
+
+                // 사장님: 처음에는 매대 정리(Stock), 문 벨소리와 발소리를 듣고 놀라며 조직원 쪽으로 돌아봄
+                if (shortfallPhaseElapsed < noticeDelay)
+                {
+                    DriveBossShelfStockingPose(shortfallPhaseElapsed + 0.6f);
+                }
+                else
+                {
+                    if (shortfallBossRoot != null)
+                    {
+                        shortfallBossRoot.rotation = Quaternion.Slerp(
+                            shortfallBossRoot.rotation,
+                            shortfallBossFaceEnforcersRot,
+                            dt * 6.5f);
+                    }
+                    ShowPreferredAnimation(shortfallBossAnim, NpcAnimationState.Wait, NpcAnimationState.Idle);
+                }
+
+                for (int i = 0; i < shortfallEnforcers.Length; i++)
+                {
+                    ShortfallEnforcerActor enforcer = shortfallEnforcers[i];
+                    if (enforcer.Root == null || enforcer.EnterWaypoints == null || enforcer.EnterWaypoints.Length == 0) continue;
+
+                    float actorDuration = Mathf.Max(0.8f, walkInDuration - enforcer.EnterDelay);
+                    float rawT = Mathf.Clamp01((shortfallPhaseElapsed - enforcer.EnterDelay) / actorDuration);
+                    float smoothT = rawT * rawT * (3f - 2f * rawT);
+
+                    Vector3 pos = EvaluatePolyline(enforcer.EnterWaypoints, smoothT, out Vector3 tangent);
+                    enforcer.Root.position = pos;
+
+                    Vector3 faceDir = rawT > 0.88f
+                        ? (shortfallBossWorkPos - pos)
+                        : tangent;
+                    faceDir.y = 0f;
+                    if (faceDir.sqrMagnitude > 0.001f)
+                    {
+                        Quaternion targetRot = Quaternion.LookRotation(faceDir.normalized, Vector3.up);
+                        enforcer.Root.rotation = Quaternion.Slerp(enforcer.Root.rotation, targetRot, dt * 8.5f);
+                    }
+
+                    // 선두 조직원이 출입문 문지방을 통과할 때 편의점 출입 벨소리 재생
+                    if (i == 0 && !shortfallDoorEnterChimePlayed &&
+                        Vector3.Distance(new Vector3(pos.x, 0f, pos.z), new Vector3(shortfallDoorPos.x, 0f, shortfallDoorPos.z)) < 1.15f)
+                    {
+                        shortfallDoorEnterChimePlayed = true;
+                        PlayShortfallDoorChime(0.95f);
+                    }
+                }
+
+                yield return null;
+            }
+
+            // 정지 위치 및 사장님 정면 방향 확정
+            for (int i = 0; i < shortfallEnforcers.Length; i++)
+            {
+                ShortfallEnforcerActor enforcer = shortfallEnforcers[i];
+                if (enforcer.Animator != null) enforcer.Animator.speed = 1f;
+                if (enforcer.Root == null || enforcer.EnterWaypoints == null || enforcer.EnterWaypoints.Length == 0) continue;
+                Vector3 endPos = enforcer.EnterWaypoints[enforcer.EnterWaypoints.Length - 1];
+                enforcer.Root.position = endPos;
+                Vector3 toBoss = shortfallBossWorkPos - endPos;
+                toBoss.y = 0f;
+                if (toBoss.sqrMagnitude > 0.001f)
+                {
+                    enforcer.Root.rotation = Quaternion.LookRotation(toBoss.normalized, Vector3.up);
+                }
+            }
+
+            // Phase 2: 양복 조직원 3명 권총 겨누기 + 사장님 두 손 들고 항복
+            shortfallPhase = 2;
+            shortfallPhaseElapsed = 0f;
+            const float aimDuration = 1.25f;
+
+            while (shortfallPhaseElapsed < aimDuration)
+            {
+                float dt = Time.unscaledDeltaTime;
+                shortfallPhaseElapsed += dt;
+                float p = Mathf.Clamp01(shortfallPhaseElapsed / aimDuration);
+
+                if (shortfallBossRoot != null)
+                {
+                    shortfallBossRoot.rotation = Quaternion.Slerp(
+                        shortfallBossRoot.rotation,
+                        shortfallBossFaceEnforcersRot,
+                        dt * 9.0f);
+                }
+                if (shortfallBossAnim != null)
+                {
+                    if (shortfallBossAnim.CanShow(NpcAnimationState.Surrender))
+                    {
+                        shortfallBossAnim.Show(NpcAnimationState.Surrender, progress: p);
+                    }
+                    else
+                    {
+                        ShowPreferredAnimation(shortfallBossAnim, NpcAnimationState.Wait, NpcAnimationState.Idle);
+                    }
+                }
+
+                Vector3 bossChest = (shortfallBossRoot != null ? shortfallBossRoot.position : shortfallBossWorkPos) + Vector3.up * 1.22f;
+                for (int i = 0; i < shortfallEnforcers.Length; i++)
+                {
+                    NpcCharacterAnimation anim = shortfallEnforcers[i].Anim;
+                    if (anim != null && anim.CanShow(NpcAnimationState.Point))
+                    {
+                        anim.Show(NpcAnimationState.Point, bossChest, p);
+                    }
+                    else
+                    {
+                        ShowPreferredAnimation(anim, NpcAnimationState.Idle, NpcAnimationState.Wait);
+                    }
+                }
+
+                yield return null;
+            }
+
+            // Phase 3: 총성 발사!! (섬광 + 굉음 + 붉은 피격 플래시 + 사장님 쓰러짐 + 피 번짐 시작)
+            shortfallPhase = 3;
+            shortfallPhaseElapsed = 0f;
+
+            if (shortfallAudioSource != null && shortfallGunshotClip != null)
+            {
+                shortfallAudioSource.PlayOneShot(shortfallGunshotClip, 0.98f);
+            }
+
+            shortfallMuzzleFlashRemaining = 0.15f;
+            shortfallImpactFlashAlpha = 0.44f;
+            shortfallShakeTime = 0.40f;
+            shortfallShakeMagnitude = 0.22f;
+
+            if (shortfallEnforcers.Length > 0)
+            {
+                if (shortfallEnforcers[0].MuzzleFlashObj != null) shortfallEnforcers[0].MuzzleFlashObj.SetActive(true);
+                if (shortfallEnforcers[0].MuzzleFlashLight != null) shortfallEnforcers[0].MuzzleFlashLight.intensity = 28f;
+            }
+
+            // 사장님 피격 쓰러짐 모션 재생 (Death_FallForwards, loopTime=0)
+            if (shortfallBossAnim != null)
+            {
+                ShowPreferredAnimation(shortfallBossAnim, NpcAnimationState.FallReaction, NpcAnimationState.Idle);
+            }
+
+            // Death_FallForwards 클립 전체 길이(88프레임 ≈ 2.93초) 동안 완전히 바닥에 쓰러질 때까지 유지
+            const float aftermathHold = 3.15f;
+            while (shortfallPhaseElapsed < aftermathHold)
+            {
+                shortfallPhaseElapsed += Time.unscaledDeltaTime;
+
+                // 실제로 가슴/상체가 바닥에 닿아 완전히 쓰러진 뒤 한 박자 뒤부터 상체 아래로 피가 천천히 배어 나오기 시작
+                bool bodyOnFloor = IsShortfallBossOnFloor();
+                if (!shortfallBloodSpreading &&
+                    ((bodyOnFloor && shortfallPhaseElapsed >= 1.90f) || shortfallPhaseElapsed >= 2.55f))
+                {
+                    AnchorFallenBodyCenterFromBones();
+                    shortfallBloodSpreading = true;
+                    shortfallBloodElapsed = 0f;
+                }
+
+                Vector3 fallenTarget = shortfallFallenTorsoCenter + Vector3.up * 0.30f;
+                if (shortfallEnforcers.Length > 0 && shortfallEnforcers[0].Anim != null &&
+                    shortfallEnforcers[0].Anim.CanShow(NpcAnimationState.Point))
+                {
+                    shortfallEnforcers[0].Anim.Show(NpcAnimationState.Point, fallenTarget, 1f);
+                }
+                yield return null;
+            }
+
+            // 몸이 완전히 쓰러진 최종 좌표로 핏자국·오버헤드 카메라 앵커 확정
+            AnchorFallenBodyCenterFromBones();
+            RefreshShortfallOverheadCameraPreset();
+
+            // Phase 4: 양복 조직원들이 뒤돌아 편의점 출입문으로 유유히 천천히 퇴장
+            shortfallPhase = 4;
+            shortfallPhaseElapsed = 0f;
+            const float exitWalkDuration = 6.40f;
+
+            for (int i = 0; i < shortfallEnforcers.Length; i++)
+            {
+                if (shortfallEnforcers[i].Animator != null) shortfallEnforcers[i].Animator.speed = 0.80f;
+                ShowPreferredAnimation(shortfallEnforcers[i].Anim, NpcAnimationState.Walk, NpcAnimationState.Idle);
+            }
+
+            while (shortfallPhaseElapsed < exitWalkDuration)
+            {
+                float dt = Time.unscaledDeltaTime;
+                shortfallPhaseElapsed += dt;
+
+                for (int i = 0; i < shortfallEnforcers.Length; i++)
+                {
+                    ShortfallEnforcerActor enforcer = shortfallEnforcers[i];
+                    if (enforcer.Root == null || enforcer.ExitWaypoints == null || enforcer.ExitWaypoints.Length == 0) continue;
+
+                    float actorDuration = Mathf.Max(0.8f, exitWalkDuration - enforcer.ExitDelay);
+                    float rawT = Mathf.Clamp01((shortfallPhaseElapsed - enforcer.ExitDelay) / actorDuration);
+                    Vector3 pos = EvaluatePolyline(enforcer.ExitWaypoints, rawT, out Vector3 tangent);
+                    enforcer.Root.position = pos;
+
+                    tangent.y = 0f;
+                    if (tangent.sqrMagnitude > 0.001f)
+                    {
+                        Quaternion targetRot = Quaternion.LookRotation(tangent.normalized, Vector3.up);
+                        enforcer.Root.rotation = Quaternion.Slerp(enforcer.Root.rotation, targetRot, dt * 8.0f);
+                    }
+
+                    // 마지막 조직원이 문지방을 통과할 때 차가운 퇴장 벨소리 1회 재생
+                    if (i == shortfallEnforcers.Length - 1 && !shortfallDoorExitChimePlayed &&
+                        rawT > 0.35f &&
+                        Vector3.Distance(new Vector3(pos.x, 0f, pos.z), new Vector3(shortfallDoorPos.x, 0f, shortfallDoorPos.z)) < 1.15f)
+                    {
+                        shortfallDoorExitChimePlayed = true;
+                        PlayShortfallDoorChime(0.65f);
+                    }
+                }
+
+                yield return null;
+            }
+
+            for (int i = 0; i < shortfallEnforcers.Length; i++)
+            {
+                if (shortfallEnforcers[i].Root != null)
+                {
+                    shortfallEnforcers[i].Root.gameObject.SetActive(false);
+                }
+            }
+
+            // Phase 5: 조직원 퇴장 완료 → 내 시체 바로 위 탑다운(오버헤드) 시점으로 전환해 천천히 위로 올라가며 시체와 번지는 피를 조명
+            AnchorFallenBodyCenterFromBones();
+            shortfallPhase = 5;
+            shortfallPhaseElapsed = 0f;
+            shortfallOverheadCutApplied = false;
+            shortfallOverheadElapsed = 0f;
+            RefreshShortfallOverheadCameraPreset();
+
+            shortfallSequenceCoroutine = null;
+        }
+
+        private void UpdateTargetShortfall(float dt)
+        {
+            // 총구 섬광 감쇠
+            if (shortfallMuzzleFlashRemaining > 0f)
+            {
+                shortfallMuzzleFlashRemaining = Mathf.Max(0f, shortfallMuzzleFlashRemaining - dt);
+                bool flashOn = shortfallMuzzleFlashRemaining > 0f;
+                float flashIntensity = flashOn ? (shortfallMuzzleFlashRemaining / 0.15f) * 28f : 0f;
+                if (shortfallEnforcers.Length > 0)
+                {
+                    if (shortfallEnforcers[0].MuzzleFlashObj != null) shortfallEnforcers[0].MuzzleFlashObj.SetActive(flashOn);
+                    if (shortfallEnforcers[0].MuzzleFlashLight != null) shortfallEnforcers[0].MuzzleFlashLight.intensity = flashIntensity;
+                }
+            }
+
+            // 붉은 피격 화면 플래시 감쇠
+            if (shortfallImpactFlashAlpha > 0f)
+            {
+                shortfallImpactFlashAlpha = Mathf.Max(0f, shortfallImpactFlashAlpha - dt * 0.90f);
+                if (shortfallImpactFlashImg != null)
+                {
+                    shortfallImpactFlashImg.color = new Color(0.75f, 0.04f, 0.04f, shortfallImpactFlashAlpha);
+                }
+            }
+
+            // 쓰러진 뒤 바닥 핏자국 지속 번짐 업데이트
+            UpdateShortfallBloodSpread(dt);
+
+            if (autoPlayCinematic)
+            {
+                if (shortfallPhase < 5)
+                {
+                    // Phase 0~4: 불필요한 카메라 이동 없이 사장님 + 들어오고 쏘고 나가는 조직원 전체가 또렷이 보이는 고정 시점
+                    endingCamera.fieldOfView = 55f;
+                    endingCamera.transform.position = sMainStaticCamPos;
+                    endingCamera.transform.LookAt(sMainStaticLook);
+                }
+                else
+                {
+                    // Phase 5: 조직원 퇴장 직후 시체 위에서 천천히 약간 위로 상승하며 내가 점점 조금씩 작아지는 탑다운 컷
+                    if (!shortfallOverheadCutApplied)
+                    {
+                        shortfallOverheadCutApplied = true;
+                        shortfallOverheadElapsed = 0f;
+                        RefreshShortfallOverheadCameraPreset();
+                    }
+
+                    shortfallOverheadElapsed += dt;
+                    float riseT = Mathf.Clamp01(shortfallOverheadElapsed / 12.0f);
+                    float riseEase = riseT * riseT * (3f - 2f * riseT);
+
+                    float startHeight = Mathf.Clamp(shortfallOverheadHeight - 0.56f, 1.80f, 2.18f);
+                    float endHeight = Mathf.Min(shortfallCeilingY - shortfallIndoorFloorY - 0.20f, startHeight + 0.56f);
+                    float currentHeight = Mathf.Lerp(startHeight, endHeight, riseEase);
+
+                    Vector3 camPos = new Vector3(
+                        sOverheadCamPos.x,
+                        shortfallIndoorFloorY + currentHeight,
+                        sOverheadCamPos.z);
+
+                    endingCamera.fieldOfView = Mathf.Lerp(48f, 54f, riseEase);
+                    endingCamera.transform.position = camPos;
+                    endingCamera.transform.LookAt(sOverheadLook);
+                }
+            }
+            else if (manualShotIndex > 0)
+            {
+                Vector3 targetPos = sOverheadCamPos;
+                Vector3 targetLook = sOverheadLook;
+                float targetFov = 52f;
+                if (manualShotIndex == 2)
+                {
+                    targetPos = sMainStaticCamPos;
+                    targetLook = sMainStaticLook;
+                    targetFov = 55f;
+                }
+                else if (manualShotIndex == 3)
+                {
+                    targetPos = sCloseStandoffCamPos;
+                    targetLook = sCloseStandoffLook;
+                    targetFov = 50f;
+                }
+
+                endingCamera.fieldOfView = targetFov;
+                endingCamera.transform.position = targetPos;
+                endingCamera.transform.LookAt(targetLook);
+            }
+
+            if (shortfallShakeTime > 0f)
+            {
+                shortfallShakeTime = Mathf.Max(0f, shortfallShakeTime - dt);
+                float amp = shortfallShakeMagnitude * Mathf.Clamp01(shortfallShakeTime / 0.40f);
+                endingCamera.transform.position += Random.insideUnitSphere * amp;
+            }
+        }
+
+        private void KeepShortfallFallenBossAboveFloor()
+        {
+            if (shortfallBossVisualRoot == null || shortfallBossAnimator == null || !shortfallBossAnimator.isHuman)
+            {
+                return;
+            }
+
+            // 매 프레임 기본 서있던 높이 기준으로 복원 후 현재 본들의 바닥 침투 깊이를 정확히 보정 (누적 드리프트 방지)
+            Vector3 baseLocal = shortfallBossVisualRoot.localPosition;
+            baseLocal.y = shortfallBossStandingVisualY;
+            shortfallBossVisualRoot.localPosition = baseLocal;
+
+            float scale = Mathf.Clamp(shortfallBossAnimator.humanScale, 0.7f, 1.4f);
+            float floorClearanceY = shortfallIndoorFloorY + 0.022f;
+            float lift = 0f;
+
+            (HumanBodyBones bone, float radius)[] supports =
+            {
+                (HumanBodyBones.Head, 0.14f),
+                (HumanBodyBones.Chest, 0.13f),
+                (HumanBodyBones.Spine, 0.12f),
+                (HumanBodyBones.Hips, 0.11f),
+                (HumanBodyBones.LeftUpperArm, 0.070f),
+                (HumanBodyBones.RightUpperArm, 0.070f),
+                (HumanBodyBones.LeftLowerArm, 0.052f),
+                (HumanBodyBones.RightLowerArm, 0.052f),
+                (HumanBodyBones.LeftHand, 0.042f),
+                (HumanBodyBones.RightHand, 0.042f),
+                (HumanBodyBones.LeftLowerLeg, 0.065f),
+                (HumanBodyBones.RightLowerLeg, 0.065f),
+                (HumanBodyBones.LeftFoot, 0.052f),
+                (HumanBodyBones.RightFoot, 0.052f),
+                (HumanBodyBones.LeftToes, 0.036f),
+                (HumanBodyBones.RightToes, 0.036f)
+            };
+
+            for (int i = 0; i < supports.Length; i++)
+            {
+                Transform b = shortfallBossAnimator.GetBoneTransform(supports[i].bone);
+                if (b == null) continue;
+                float needed = (floorClearanceY + supports[i].radius * scale) - b.position.y;
+                if (needed > lift) lift = needed;
+            }
+
+            if (lift > 0.001f)
+            {
+                shortfallBossVisualRoot.localPosition = new Vector3(
+                    baseLocal.x,
+                    shortfallBossStandingVisualY + Mathf.Min(lift, 0.35f),
+                    baseLocal.z);
+            }
+        }
+
+        private static float GroundStandingCharacterToFloor(
+            Transform root,
+            Transform visualRoot,
+            Animator animator,
+            float floorY)
+        {
+            if (root == null || visualRoot == null) return 0f;
+
+            float lowestY = float.MaxValue;
+            if (animator != null && animator.isHuman)
+            {
+                Transform leftToe = animator.GetBoneTransform(HumanBodyBones.LeftToes);
+                Transform rightToe = animator.GetBoneTransform(HumanBodyBones.RightToes);
+                Transform leftFoot = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
+                Transform rightFoot = animator.GetBoneTransform(HumanBodyBones.RightFoot);
+                float scale = Mathf.Clamp(animator.humanScale, 0.7f, 1.4f);
+
+                if (leftToe != null) lowestY = Mathf.Min(lowestY, leftToe.position.y - 0.032f * scale);
+                if (rightToe != null) lowestY = Mathf.Min(lowestY, rightToe.position.y - 0.032f * scale);
+                if (leftFoot != null) lowestY = Mathf.Min(lowestY, leftFoot.position.y - 0.065f * scale);
+                if (rightFoot != null) lowestY = Mathf.Min(lowestY, rightFoot.position.y - 0.065f * scale);
+            }
+
+            if (lowestY >= float.MaxValue * 0.5f)
+            {
+                Bounds b = CalculateWorldBounds(visualRoot.gameObject);
+                if (b.size.sqrMagnitude > 0.001f)
+                {
+                    lowestY = b.min.y;
+                }
+            }
+
+            if (lowestY >= float.MaxValue * 0.5f) return 0f;
+
+            float offsetY = Mathf.Clamp(floorY - lowestY, -0.22f, 0.22f);
+            Vector3 lp = visualRoot.localPosition;
+            visualRoot.localPosition = new Vector3(lp.x, lp.y + offsetY, lp.z);
+            return visualRoot.localPosition.y;
+        }
+
+        private static float ResolveIndoorFloorSurfaceY(Vector3 samplePos, StoreLayoutInfo layout)
+        {
+            GameObject mapRoot = GameObject.Find("ConvenienceStore_Map");
+            if (mapRoot != null)
+            {
+                Transform floorTr = mapRoot.transform.Find("Architecture/Floor");
+                if (floorTr != null)
+                {
+                    Collider floorCol = floorTr.GetComponentInChildren<Collider>();
+                    if (floorCol != null)
+                    {
+                        Ray ray = new Ray(new Vector3(samplePos.x, 2.0f, samplePos.z), Vector3.down);
+                        if (floorCol.Raycast(ray, out RaycastHit hit, 4.0f))
+                        {
+                            return hit.point.y;
+                        }
+                    }
+
+                    Renderer floorRend = floorTr.GetComponentInChildren<Renderer>();
+                    if (floorRend != null)
+                    {
+                        return Mathf.Clamp(floorRend.bounds.max.y, -0.05f, 0.15f);
+                    }
+                }
+            }
+
+            return Mathf.Clamp(layout.FloorBounds.max.y, -0.05f, 0.15f);
+        }
+
+        private void DriveBossShelfStockingPose(float elapsed)
+        {
+            if (shortfallBossRoot != null)
+            {
+                shortfallBossRoot.rotation = shortfallBossWorkRot;
+            }
+            if (shortfallBossAnim == null) return;
+            if (shortfallBossAnim.CanShow(NpcAnimationState.Stock))
+            {
+                float progress = Mathf.Repeat(elapsed * 0.62f, 1f);
+                shortfallBossAnim.Show(NpcAnimationState.Stock, shortfallBossWorkLookPos, progress);
+            }
+            else
+            {
+                ShowPreferredAnimation(shortfallBossAnim, NpcAnimationState.Wait, NpcAnimationState.Idle);
+            }
+        }
+
+        private bool IsShortfallBossOnFloor()
+        {
+            if (shortfallBossAnimator == null || !shortfallBossAnimator.isHuman) return false;
+            Transform chest = shortfallBossAnimator.GetBoneTransform(HumanBodyBones.Chest)
+                ?? shortfallBossAnimator.GetBoneTransform(HumanBodyBones.Spine);
+            return chest != null && chest.position.y <= shortfallIndoorFloorY + 0.42f;
+        }
+
+        private void AnchorFallenBodyCenterFromBones()
+        {
+            if (shortfallBossRoot == null) return;
+
+            Vector3 torsoPos = shortfallBossWorkPos + shortfallBossFallForwardDir * 0.85f;
+            Vector3 bodyMidPos = shortfallBossWorkPos + shortfallBossFallForwardDir * 0.68f;
+
+            if (shortfallBossAnimator != null && shortfallBossAnimator.isHuman)
+            {
+                Transform chest = shortfallBossAnimator.GetBoneTransform(HumanBodyBones.Chest);
+                Transform spine = shortfallBossAnimator.GetBoneTransform(HumanBodyBones.Spine);
+                Transform hips = shortfallBossAnimator.GetBoneTransform(HumanBodyBones.Hips);
+                Transform head = shortfallBossAnimator.GetBoneTransform(HumanBodyBones.Head);
+
+                // 피 웅덩이 중심: 총을 맞은 가슴/상체 바로 아래 (Chest ~ Spine 중간, Head 쪽으로 소량 치우침)
+                if (chest != null)
+                {
+                    torsoPos = chest.position;
+                    if (spine != null)
+                    {
+                        torsoPos = Vector3.Lerp(spine.position, chest.position, 0.72f);
+                    }
+                    if (head != null)
+                    {
+                        torsoPos = Vector3.Lerp(torsoPos, head.position, 0.14f);
+                    }
+                }
+                else if (spine != null)
+                {
+                    torsoPos = spine.position;
+                }
+                else if (hips != null)
+                {
+                    torsoPos = hips.position;
+                }
+
+                // 오버헤드 카메라 프레이밍 중심: 머리~상체~골반이 화면 한가운데 균형 있게 잡히도록 계산
+                if (hips != null && chest != null)
+                {
+                    bodyMidPos = Vector3.Lerp(hips.position, chest.position, 0.58f);
+                }
+                else
+                {
+                    bodyMidPos = torsoPos;
+                }
+            }
+
+            torsoPos.y = shortfallIndoorFloorY;
+            bodyMidPos.y = shortfallIndoorFloorY;
+            shortfallFallenTorsoCenter = torsoPos;
+            shortfallFallenBodyCenter = bodyMidPos;
+
+            if (shortfallBloodPrimaryTr != null)
+            {
+                shortfallBloodPrimaryTr.position = new Vector3(torsoPos.x, shortfallIndoorFloorY + 0.010f, torsoPos.z);
+            }
+            if (shortfallBloodSecondaryTr != null)
+            {
+                Vector3 rightDir = new Vector3(-shortfallBossFallForwardDir.z, 0f, shortfallBossFallForwardDir.x);
+                Vector3 lobeOffset = shortfallBossFallForwardDir * 0.10f + rightDir * 0.13f;
+                shortfallBloodSecondaryTr.position = new Vector3(torsoPos.x + lobeOffset.x, shortfallIndoorFloorY + 0.013f, torsoPos.z + lobeOffset.z);
+            }
+            if (shortfallOverheadBodyLight != null)
+            {
+                shortfallOverheadBodyLight.transform.position = new Vector3(bodyMidPos.x, shortfallCeilingY - 0.25f, bodyMidPos.z);
+            }
+        }
+
+        private void RefreshShortfallOverheadCameraPreset()
+        {
+            sOverheadLook = shortfallFallenBodyCenter + Vector3.up * 0.06f;
+            sOverheadCamPos = shortfallFallenBodyCenter + new Vector3(0.05f, shortfallOverheadHeight, -0.14f);
+        }
+
+        private void BuildShortfallBloodPoolVisuals(Transform parent, Vector3 bodyCenter)
+        {
+            shortfallUsesSpillBloodShader = false;
+            Material baseSpillMat = Resources.Load<Material>("Spills/Mat_DirtyWaterSpill");
+            Shader spillShader = (baseSpillMat != null ? baseSpillMat.shader : null)
+                ?? Resources.Load<Shader>("Spills/URP_DirtyWaterSpill")
+                ?? Shader.Find("ConvenienceStore/URP_DirtyWaterSpill");
+            Texture2D spillAtlas = (baseSpillMat != null && baseSpillMat.HasProperty("_SplatterAtlas")
+                ? baseSpillMat.GetTexture("_SplatterAtlas") as Texture2D
+                : null)
+                ?? Resources.Load<Texture2D>("Spills/Tex_FloorSpillSplatterAtlas");
+
+            if (spillShader != null && spillAtlas != null)
+            {
+                shortfallUsesSpillBloodShader = true;
+                // Variant 1(우상단 타일)은 UV 정중앙(0.5, 0.5)에 원형으로 정렬되어 상체 바로 아래에서 정확히 동심원 형태로 번짐
+                shortfallBloodPrimaryMat = CreateSpillBloodMaterial(spillShader, spillAtlas, variantIndex: 1f, mirrorFlip: 1f, seed: 1.37f);
+                shortfallBloodSecondaryMat = CreateSpillBloodMaterial(spillShader, spillAtlas, variantIndex: 1f, mirrorFlip: -1f, seed: 4.91f);
+            }
+            else
+            {
+                Texture2D bloodTex = CreateProceduralBloodPoolTexture();
+                shortfallBloodPrimaryMat = CreateBloodPoolMaterial(bloodTex, new Color(1f, 1f, 1f, 0f));
+                shortfallBloodSecondaryMat = CreateBloodPoolMaterial(bloodTex, new Color(0.92f, 0.92f, 0.92f, 0f));
+            }
+
+            GameObject primary = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            primary.name = "Shortfall_BloodPool_Primary";
+            primary.transform.SetParent(parent, false);
+            primary.transform.position = new Vector3(bodyCenter.x, shortfallIndoorFloorY + 0.010f, bodyCenter.z);
+            primary.transform.rotation = Quaternion.Euler(90f, 18f, 0f);
+            primary.transform.localScale = new Vector3(0.42f, 0.42f, 1f);
+            Collider pCol = primary.GetComponent<Collider>();
+            if (pCol != null) Destroy(pCol);
+            Renderer pRend = primary.GetComponent<Renderer>();
+            if (pRend != null)
+            {
+                pRend.sharedMaterial = shortfallBloodPrimaryMat;
+                pRend.shadowCastingMode = ShadowCastingMode.Off;
+            }
+            primary.SetActive(false);
+            shortfallBloodPrimaryTr = primary.transform;
+
+            GameObject secondary = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            secondary.name = "Shortfall_BloodPool_Secondary";
+            secondary.transform.SetParent(parent, false);
+            secondary.transform.position = new Vector3(bodyCenter.x + 0.12f, shortfallIndoorFloorY + 0.013f, bodyCenter.z + 0.10f);
+            secondary.transform.rotation = Quaternion.Euler(90f, 128f, 0f);
+            secondary.transform.localScale = new Vector3(0.32f, 0.32f, 1f);
+            Collider sCol = secondary.GetComponent<Collider>();
+            if (sCol != null) Destroy(sCol);
+            Renderer sRend = secondary.GetComponent<Renderer>();
+            if (sRend != null)
+            {
+                sRend.sharedMaterial = shortfallBloodSecondaryMat;
+                sRend.shadowCastingMode = ShadowCastingMode.Off;
+            }
+            secondary.SetActive(false);
+            shortfallBloodSecondaryTr = secondary.transform;
+        }
+
+        private void ResetShortfallBloodPoolVisuals()
+        {
+            if (shortfallBloodPrimaryTr != null)
+            {
+                shortfallBloodPrimaryTr.position = new Vector3(shortfallFallenTorsoCenter.x, shortfallIndoorFloorY + 0.010f, shortfallFallenTorsoCenter.z);
+                shortfallBloodPrimaryTr.localScale = new Vector3(0.20f, 0.20f, 1f);
+                shortfallBloodPrimaryTr.gameObject.SetActive(false);
+            }
+            if (shortfallBloodSecondaryTr != null)
+            {
+                shortfallBloodSecondaryTr.position = new Vector3(shortfallFallenTorsoCenter.x + 0.12f, shortfallIndoorFloorY + 0.013f, shortfallFallenTorsoCenter.z + 0.10f);
+                shortfallBloodSecondaryTr.localScale = new Vector3(0.16f, 0.16f, 1f);
+                shortfallBloodSecondaryTr.gameObject.SetActive(false);
+            }
+
+            if (shortfallUsesSpillBloodShader)
+            {
+                if (shortfallBloodPrimaryMat != null) shortfallBloodPrimaryMat.SetFloat("_SpreadProgress", 0.01f);
+                if (shortfallBloodSecondaryMat != null) shortfallBloodSecondaryMat.SetFloat("_SpreadProgress", 0.01f);
+            }
+            else
+            {
+                SetBloodMaterialAlpha(shortfallBloodPrimaryMat, 1f, 0f);
+                SetBloodMaterialAlpha(shortfallBloodSecondaryMat, 0.92f, 0f);
+            }
+        }
+
+        private void UpdateShortfallBloodSpread(float dt)
+        {
+            if (!shortfallBloodSpreading) return;
+            shortfallBloodElapsed += dt;
+
+            // 1차 메인 핏자국: 쓰러진 뒤 16.5초에 걸쳐 아주 천천히, 점성 있게 상체 아래에서 바닥으로 배어 번져나감
+            float u1 = Mathf.Clamp01(shortfallBloodElapsed / 16.5f);
+            float ease1 = 1f - Mathf.Pow(1f - u1, 1.85f);
+            float size1 = Mathf.Lerp(0.20f, 1.95f, ease1);
+            if (shortfallBloodPrimaryTr != null)
+            {
+                if (!shortfallBloodPrimaryTr.gameObject.activeSelf) shortfallBloodPrimaryTr.gameObject.SetActive(true);
+                shortfallBloodPrimaryTr.localScale = new Vector3(size1, size1 * 0.94f, 1f);
+            }
+
+            if (shortfallUsesSpillBloodShader)
+            {
+                if (shortfallBloodPrimaryMat != null)
+                {
+                    float spread1 = Mathf.Lerp(0.02f, 1.0f, Mathf.Clamp01(shortfallBloodElapsed / 12.5f));
+                    shortfallBloodPrimaryMat.SetFloat("_SpreadProgress", spread1);
+                }
+            }
+            else
+            {
+                float alpha1 = Mathf.Clamp01(shortfallBloodElapsed / 1.8f) * 0.96f;
+                SetBloodMaterialAlpha(shortfallBloodPrimaryMat, 1f, alpha1);
+            }
+
+            // 2차 보조 혈흔 엽(lobe): 2.8초 뒤부터 서서히 비대칭으로 번짐
+            float t2 = Mathf.Max(0f, shortfallBloodElapsed - 2.8f);
+            if (t2 > 0f && shortfallBloodSecondaryTr != null)
+            {
+                if (!shortfallBloodSecondaryTr.gameObject.activeSelf) shortfallBloodSecondaryTr.gameObject.SetActive(true);
+                float u2 = Mathf.Clamp01(t2 / 15.0f);
+                float ease2 = 1f - Mathf.Pow(1f - u2, 1.80f);
+                float size2 = Mathf.Lerp(0.16f, 1.42f, ease2);
+                shortfallBloodSecondaryTr.localScale = new Vector3(size2, size2 * 0.88f, 1f);
+
+                if (shortfallUsesSpillBloodShader)
+                {
+                    if (shortfallBloodSecondaryMat != null)
+                    {
+                        float spread2 = Mathf.Lerp(0.02f, 1.0f, Mathf.Clamp01(t2 / 12.0f));
+                        shortfallBloodSecondaryMat.SetFloat("_SpreadProgress", spread2);
+                    }
+                }
+                else
+                {
+                    float alpha2 = Mathf.Clamp01(t2 / 2.2f) * 0.90f;
+                    SetBloodMaterialAlpha(shortfallBloodSecondaryMat, 0.92f, alpha2);
+                }
+            }
+        }
+
+        private Material CreateSpillBloodMaterial(Shader spillShader, Texture2D splatterAtlas, float variantIndex, float mirrorFlip, float seed)
+        {
+            Material mat = new Material(spillShader) { name = $"Runtime_ShortfallBlood_{variantIndex}" };
+            mat.SetTexture("_SplatterAtlas", splatterAtlas);
+            mat.SetFloat("_VariantIndex", variantIndex);
+            mat.SetFloat("_MirrorFlip", mirrorFlip);
+            mat.SetFloat("_Seed", seed);
+            // 실내 천장 조명 아래에서도 분홍빛이 아닌 묵직한 검붉은 선혈로 표현
+            mat.SetColor("_MainColor", new Color(0.42f, 0.012f, 0.016f, 0.96f));
+            mat.SetColor("_DeepColor", new Color(0.18f, 0.004f, 0.006f, 0.99f));
+            mat.SetColor("_EdgeColor", new Color(0.28f, 0.008f, 0.012f, 0.98f));
+            mat.SetColor("_ScumColor", new Color(0.84f, 0.24f, 0.24f, 0.44f));
+            mat.SetFloat("_EdgeIrregularity", 0.016f);
+            mat.SetFloat("_EdgeSoftness", 0.006f);
+            mat.SetFloat("_MeniscusStrength", 0.62f);
+            mat.SetFloat("_SpecularStrength", 0.42f);
+            mat.SetFloat("_FresnelStrength", 0.14f);
+            mat.SetFloat("_SpreadProgress", 0.02f);
+            mat.SetFloat("_CleanProgress", 0f);
+            mat.renderQueue = (int)RenderQueue.Transparent;
+            createdRuntimeAssets.Add(mat);
+            return mat;
+        }
+
+        private static void SetBloodMaterialAlpha(Material mat, float rgbScale, float alpha)
+        {
+            if (mat == null) return;
+            Color c = new Color(rgbScale, rgbScale, rgbScale, alpha);
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", c);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", c);
+        }
+
+        private Texture2D CreateProceduralBloodPoolTexture()
+        {
+            const int sz = 256;
+            Texture2D tex = new Texture2D(sz, sz, TextureFormat.RGBA32, false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+            Color[] pixels = new Color[sz * sz];
+
+            Color coreDark = new Color(0.34f, 0.014f, 0.018f, 1f);
+            Color midCrimson = new Color(0.64f, 0.026f, 0.034f, 1f);
+            Color edgeRich = new Color(0.46f, 0.018f, 0.024f, 1f);
+
+            for (int y = 0; y < sz; y++)
+            {
+                float ny = (y / (float)(sz - 1)) * 2f - 1f;
+                for (int x = 0; x < sz; x++)
+                {
+                    float nx = (x / (float)(sz - 1)) * 2f - 1f;
+                    float dist = Mathf.Sqrt(nx * nx + ny * ny);
+                    float angle = Mathf.Atan2(ny, nx);
+
+                    float lobe =
+                        0.09f * Mathf.Sin(angle * 3f + 0.6f) +
+                        0.06f * Mathf.Cos(angle * 5f - 1.2f) +
+                        0.035f * Mathf.Sin(angle * 7f + 2.1f);
+                    float n1 = Mathf.PerlinNoise(nx * 2.4f + 4.1f, ny * 2.4f + 1.7f) - 0.5f;
+                    float n2 = Mathf.PerlinNoise(nx * 6.2f + 9.3f, ny * 6.2f + 5.8f) - 0.5f;
+
+                    float edgeRadius = 0.68f + lobe + n1 * 0.22f + n2 * 0.08f;
+                    float alpha = 1f - Mathf.SmoothStep(edgeRadius - 0.075f, edgeRadius + 0.018f, dist);
+
+                    if (alpha < 0.1f)
+                    {
+                        float d1 = Vector2.Distance(new Vector2(nx, ny), new Vector2(0.76f, 0.24f));
+                        float d2 = Vector2.Distance(new Vector2(nx, ny), new Vector2(-0.68f, -0.44f));
+                        float d3 = Vector2.Distance(new Vector2(nx, ny), new Vector2(0.32f, -0.78f));
+                        float drop = Mathf.Max(
+                            1f - Mathf.SmoothStep(0.025f, 0.055f, d1),
+                            Mathf.Max(
+                                1f - Mathf.SmoothStep(0.022f, 0.048f, d2),
+                                1f - Mathf.SmoothStep(0.018f, 0.042f, d3)));
+                        alpha = Mathf.Max(alpha, drop * 0.85f);
+                    }
+
+                    float radial01 = Mathf.Clamp01(dist / Mathf.Max(0.15f, edgeRadius));
+                    Color col = radial01 < 0.55f
+                        ? Color.Lerp(coreDark, midCrimson, radial01 / 0.55f)
+                        : Color.Lerp(midCrimson, edgeRich, (radial01 - 0.55f) / 0.45f);
+                    col.a = Mathf.Clamp01(alpha);
+                    pixels[y * sz + x] = col;
+                }
+            }
+
+            tex.SetPixels(pixels);
+            tex.Apply();
+            createdRuntimeAssets.Add(tex);
+            return tex;
+        }
+
+        private Material CreateBloodPoolMaterial(Texture2D bloodTex, Color baseColor)
+        {
+            // URP Lit 대신 픽셀 알파를 정확히 반영하는 Sprites/Default 폴백 사용 (사각 테두리 방지)
+            Shader shader = Shader.Find("Sprites/Default")
+                            ?? Shader.Find("Universal Render Pipeline/Unlit")
+                            ?? Shader.Find("Standard");
+            Material mat = new Material(shader);
+            if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", bloodTex);
+            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", bloodTex);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", baseColor);
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", baseColor);
+            mat.renderQueue = (int)RenderQueue.Transparent;
+            createdRuntimeAssets.Add(mat);
+            return mat;
+        }
+
+        private void PlayShortfallDoorChime(float volumeScale)
+        {
+            StoreAudioManager audio = FindAnyObjectByType<StoreAudioManager>();
+            audio?.PlaySfx(StoreSfxId.StoreDoorChime, volumeScale);
+        }
+
+        private static float ResolveStoreCeilingBottomY(float floorY)
+        {
+            GameObject mapRoot = GameObject.Find("ConvenienceStore_Map");
+            if (mapRoot != null)
+            {
+                Transform arch = mapRoot.transform.Find("Architecture");
+                if (arch != null)
+                {
+                    float bestBottomY = float.MaxValue;
+                    for (int i = 0; i < arch.childCount; i++)
+                    {
+                        Transform child = arch.GetChild(i);
+                        if (child == null) continue;
+                        if (child.name.IndexOf("Ceiling", StringComparison.OrdinalIgnoreCase) < 0 &&
+                            child.name.IndexOf("Roof", StringComparison.OrdinalIgnoreCase) < 0)
+                        {
+                            continue;
+                        }
+                        Renderer rend = child.GetComponentInChildren<Renderer>();
+                        if (rend != null && rend.bounds.min.y > floorY + 2.2f && rend.bounds.min.y < bestBottomY)
+                        {
+                            bestBottomY = rend.bounds.min.y;
+                        }
+                    }
+                    if (bestBottomY < float.MaxValue)
+                    {
+                        return Mathf.Clamp(bestBottomY, floorY + 2.75f, floorY + 4.20f);
+                    }
+                }
+            }
+            return floorY + 3.15f;
+        }
+
+        private static Vector3 SampleShortfallNavMesh(Vector3 desired, float floorY)
+        {
+            Vector3 probe = new Vector3(desired.x, floorY, desired.z);
+            if (NavMesh.SamplePosition(probe, out NavMeshHit hit, 2.8f, NavMesh.AllAreas))
+            {
+                return new Vector3(hit.position.x, floorY, hit.position.z);
+            }
+            return probe;
+        }
+
+        private static Vector3[] BuildIndoorDoorEnterPath(
+            Vector3 startOutside,
+            Vector3 doorThreshold,
+            Vector3 doorInside,
+            Vector3 finalIndoorStop,
+            float floorY)
+        {
+            List<Vector3> pts = new List<Vector3>(10);
+            AppendUniqueWaypoint(pts, new Vector3(startOutside.x, floorY, startOutside.z));
+            AppendUniqueWaypoint(pts, new Vector3(doorThreshold.x, floorY, doorThreshold.z));
+            AppendUniqueWaypoint(pts, new Vector3(doorInside.x, floorY, doorInside.z));
+            AppendNavMeshSegment(pts, doorInside, finalIndoorStop, floorY);
+            AppendUniqueWaypoint(pts, new Vector3(finalIndoorStop.x, floorY, finalIndoorStop.z));
+            return pts.ToArray();
+        }
+
+        private static Vector3[] BuildIndoorDoorExitPath(
+            Vector3 startIndoor,
+            Vector3 doorInside,
+            Vector3 doorThreshold,
+            Vector3 exitOutside,
+            float floorY)
+        {
+            List<Vector3> pts = new List<Vector3>(10);
+            AppendUniqueWaypoint(pts, new Vector3(startIndoor.x, floorY, startIndoor.z));
+            AppendNavMeshSegment(pts, startIndoor, doorInside, floorY);
+            AppendUniqueWaypoint(pts, new Vector3(doorInside.x, floorY, doorInside.z));
+            AppendUniqueWaypoint(pts, new Vector3(doorThreshold.x, floorY, doorThreshold.z));
+            AppendUniqueWaypoint(pts, new Vector3(exitOutside.x, floorY, exitOutside.z));
+            return pts.ToArray();
+        }
+
+        private static void AppendNavMeshSegment(List<Vector3> dest, Vector3 from, Vector3 to, float floorY)
+        {
+            NavMeshPath path = new NavMeshPath();
+            Vector3 fromSample = SampleShortfallNavMesh(from, floorY);
+            Vector3 toSample = SampleShortfallNavMesh(to, floorY);
+            if (NavMesh.CalculatePath(fromSample, toSample, NavMesh.AllAreas, path) &&
+                path.corners != null &&
+                path.corners.Length >= 2)
+            {
+                for (int i = 0; i < path.corners.Length; i++)
+                {
+                    AppendUniqueWaypoint(dest, new Vector3(path.corners[i].x, floorY, path.corners[i].z));
+                }
+            }
+        }
+
+        private static void AppendUniqueWaypoint(List<Vector3> list, Vector3 pt)
+        {
+            if (list.Count > 0 && Vector3.SqrMagnitude(list[list.Count - 1] - pt) < 0.02f)
+            {
+                return;
+            }
+            list.Add(pt);
+        }
+
+        private static Vector3 EvaluatePolyline(Vector3[] points, float normalizedT, out Vector3 forward)
+        {
+            forward = Vector3.forward;
+            if (points == null || points.Length == 0) return Vector3.zero;
+            if (points.Length == 1) return points[0];
+
+            float totalLen = 0f;
+            for (int i = 0; i < points.Length - 1; i++)
+            {
+                totalLen += Vector3.Distance(points[i], points[i + 1]);
+            }
+
+            if (totalLen < 0.001f)
+            {
+                return points[points.Length - 1];
+            }
+
+            float targetDist = Mathf.Clamp01(normalizedT) * totalLen;
+            float accum = 0f;
+            for (int i = 0; i < points.Length - 1; i++)
+            {
+                Vector3 a = points[i];
+                Vector3 b = points[i + 1];
+                float segLen = Vector3.Distance(a, b);
+                if (segLen < 0.0001f) continue;
+
+                if (accum + segLen >= targetDist || i == points.Length - 2)
+                {
+                    float localT = Mathf.Clamp01((targetDist - accum) / segLen);
+                    forward = (b - a).normalized;
+                    return Vector3.Lerp(a, b, localT);
+                }
+                accum += segLen;
+            }
+
+            Vector3 tail = points[points.Length - 1] - points[points.Length - 2];
+            if (tail.sqrMagnitude > 0.0001f) forward = tail.normalized;
+            return points[points.Length - 1];
+        }
+
+        private Vector3 ResolveClearIndoorCameraPosition(
+            Vector3 desiredPos,
+            Vector3 focusPoint,
+            Bounds floorBounds,
+            float ceilingY)
+        {
+            Vector3 clamped = new Vector3(
+                Mathf.Clamp(desiredPos.x, floorBounds.min.x + 0.45f, floorBounds.max.x - 0.45f),
+                Mathf.Clamp(desiredPos.y, shortfallIndoorFloorY + 0.55f, ceilingY - 0.28f),
+                Mathf.Clamp(desiredPos.z, floorBounds.min.z + 0.45f, floorBounds.max.z - 0.45f));
+
+            Vector3 dir = clamped - focusPoint;
+            float dist = dir.magnitude;
+            if (dist < 0.35f) return clamped;
+
+            RaycastHit[] hits = Physics.RaycastAll(focusPoint, dir / dist, dist, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            float nearestObstruction = dist;
+            for (int i = 0; i < hits.Length; i++)
+            {
+                Transform hitTr = hits[i].transform;
+                if (hitTr == null) continue;
+                if (stageRoot != null && hitTr.IsChildOf(stageRoot.transform)) continue;
+                if (hits[i].distance > 0.20f && hits[i].distance < nearestObstruction)
+                {
+                    nearestObstruction = hits[i].distance;
+                }
+            }
+
+            if (nearestObstruction < dist - 0.05f)
+            {
+                float safeDist = Mathf.Max(0.85f, nearestObstruction - 0.28f);
+                clamped = focusPoint + (dir / dist) * safeDist;
+            }
+
+            return clamped;
+        }
+
+        private void SpawnShortfallBossCharacter(
+            Transform parent,
+            Vector3 worldPos,
+            Quaternion worldRot,
+            Shader urpLit,
+            out Transform actorRoot,
+            out NpcCharacterAnimation anim,
+            out Animator animator)
+        {
+            if (TrySpawnRosterCharacter(parent, "Ending_ShortfallBoss", worldPos, worldRot,
+                new[] { "man_casual", "man_astronaut", "man_skate" },
+                out GameObject rootObj, out anim, out animator))
+            {
+                actorRoot = rootObj.transform;
+                ShowPreferredAnimation(anim, NpcAnimationState.Wait, NpcAnimationState.Idle);
+                return;
+            }
+
+            Material matShirt = CreateRuntimeMat(urpLit, new Color(0.90f, 0.92f, 0.95f, 1f), 0f, 0.24f);
+            Material matPants = CreateRuntimeMat(urpLit, new Color(0.18f, 0.20f, 0.26f, 1f), 0f, 0.22f);
+            Material matSkin = CreateRuntimeMat(urpLit, new Color(0.95f, 0.80f, 0.67f, 1f), 0f, 0.26f);
+
+            Transform ch = MakeGroup("Ending_ShortfallBoss_Fallback", parent).transform;
+            ch.SetPositionAndRotation(worldPos, worldRot);
+            actorRoot = ch;
+            anim = null;
+            animator = null;
+            MakeCyl("Leg_L", ch, new Vector3(-0.11f, 0.44f, 0f), new Vector3(0.13f, 0.44f, 0.13f), matPants);
+            MakeCyl("Leg_R", ch, new Vector3( 0.11f, 0.44f, 0f), new Vector3(0.13f, 0.44f, 0.13f), matPants);
+            MakeBox("Torso", ch, new Vector3(0f, 1.12f, 0f), new Vector3(0.42f, 0.54f, 0.24f), matShirt);
+            MakeSphere("Head", ch, new Vector3(0f, 1.56f, 0f), new Vector3(0.26f, 0.28f, 0.26f), matSkin);
+        }
+
+        private void SpawnSuitedEnforcerCharacter(
+            Transform parent,
+            string objName,
+            Vector3 worldPos,
+            Quaternion worldRot,
+            string[] preferredPrefabs,
+            bool attachHandgun,
+            Material matGunMetal,
+            Material matMuzzleFlash,
+            Shader urpLit,
+            out Transform actorRoot,
+            out NpcCharacterAnimation anim,
+            out Animator animator,
+            out GameObject muzzleFlashObj,
+            out Light muzzleFlashLight)
+        {
+            muzzleFlashObj = null;
+            muzzleFlashLight = null;
+            animator = null;
+
+            if (TrySpawnRosterCharacter(parent, objName, worldPos, worldRot, preferredPrefabs,
+                out GameObject rootObj, out anim, out animator))
+            {
+                actorRoot = rootObj.transform;
+                ShowPreferredAnimation(anim, NpcAnimationState.Idle, NpcAnimationState.Wait);
+
+                Transform rightHand = animator != null ? animator.GetBoneTransform(HumanBodyBones.RightHand) : null;
+                if (attachHandgun && rightHand != null)
+                {
+                    // NpcCharacterAnimation.PoseRightHand(Point)와 동일한 손가락/손등 기저로 HandgunSocket 생성:
+                    // 소켓 +Z = 총구(조준 방향), +Y = 슬라이드 상단, -Y = 손바닥 그립 (추후 총 프리팹 그대로 교체 가능)
+                    Transform socket = CreateRightHandWeaponSocket(animator, rightHand);
+
+                    GameObject externalGunPrefab = customEnforcerHandgunPrefab ?? Resources.Load<GameObject>("Endings/Weapons/Handgun");
+                    if (externalGunPrefab != null)
+                    {
+                        GameObject gunInst = Instantiate(externalGunPrefab, socket, false);
+                        gunInst.name = "HandgunAsset";
+                        gunInst.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+                        Collider[] cols = gunInst.GetComponentsInChildren<Collider>(true);
+                        for (int c = 0; c < cols.Length; c++)
+                        {
+                            if (cols[c] != null) Destroy(cols[c]);
+                        }
+                    }
+                    else
+                    {
+                        Transform gun = MakeGroup("HandgunProp", socket).transform;
+                        gun.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+
+                        GameObject grip = MakeBox("PistolGrip", gun, new Vector3(0f, -0.022f, -0.008f), new Vector3(0.028f, 0.095f, 0.042f), matGunMetal);
+                        grip.transform.localEulerAngles = new Vector3(-14f, 0f, 0f);
+                        MakeBox("PistolTriggerGuard", gun, new Vector3(0f, 0.006f, 0.032f), new Vector3(0.018f, 0.024f, 0.042f), matGunMetal);
+                        MakeBox("PistolSlide", gun, new Vector3(0f, 0.032f, 0.058f), new Vector3(0.032f, 0.038f, 0.192f), matGunMetal);
+                        MakeCyl("PistolBarrel", gun, new Vector3(0f, 0.033f, 0.158f), new Vector3(0.016f, 0.026f, 0.016f), matGunMetal).transform.localEulerAngles = new Vector3(90f, 0f, 0f);
+                    }
+
+                    muzzleFlashObj = MakeSphere("MuzzleFlash", socket, new Vector3(0f, 0.033f, 0.205f), new Vector3(0.15f, 0.15f, 0.21f), matMuzzleFlash);
+                    muzzleFlashObj.SetActive(false);
+                    muzzleFlashLight = CreateLocalPointLight(socket, "MuzzleFlashLight", new Vector3(0f, 0.033f, 0.235f), new Color(1.00f, 0.72f, 0.26f), 12f, 0f);
+                }
+                return;
+            }
+
+            Material matSuit = CreateRuntimeMat(urpLit, new Color(0.07f, 0.08f, 0.10f, 1f), 0.10f, 0.30f);
+            Material matSkin = CreateRuntimeMat(urpLit, new Color(0.93f, 0.78f, 0.65f, 1f), 0f, 0.25f);
+            Transform ch = MakeGroup(objName + "_Fallback", parent).transform;
+            ch.SetPositionAndRotation(worldPos, worldRot);
+            actorRoot = ch;
+            anim = null;
+            MakeCyl("Leg_L", ch, new Vector3(-0.11f, 0.44f, 0f), new Vector3(0.13f, 0.44f, 0.13f), matSuit);
+            MakeCyl("Leg_R", ch, new Vector3( 0.11f, 0.44f, 0f), new Vector3(0.13f, 0.44f, 0.13f), matSuit);
+            MakeBox("SuitTorso", ch, new Vector3(0f, 1.12f, 0f), new Vector3(0.44f, 0.56f, 0.25f), matSuit);
+            MakeSphere("Head", ch, new Vector3(0f, 1.56f, 0f), new Vector3(0.25f, 0.27f, 0.25f), matSkin);
+        }
+
+        private static Transform CreateRightHandWeaponSocket(Animator animator, Transform rightHand)
+        {
+            GameObject socketObj = new GameObject("HandgunSocket");
+            Transform socket = socketObj.transform;
+
+            Transform indexBase = animator != null ? animator.GetBoneTransform(HumanBodyBones.RightIndexProximal) : null;
+            Transform middleBase = animator != null ? animator.GetBoneTransform(HumanBodyBones.RightMiddleProximal) : null;
+            Transform littleBase = animator != null ? animator.GetBoneTransform(HumanBodyBones.RightLittleProximal) : null;
+
+            if (indexBase != null && middleBase != null && littleBase != null)
+            {
+                Vector3 fingersWorld = middleBase.position - rightHand.position;
+                Vector3 acrossWorld = littleBase.position - indexBase.position;
+                if (fingersWorld.sqrMagnitude > 0.00001f && acrossWorld.sqrMagnitude > 0.00001f)
+                {
+                    fingersWorld.Normalize();
+                    Vector3 backWorld = Vector3.Cross(fingersWorld, acrossWorld);
+                    if (backWorld.sqrMagnitude > 0.00001f)
+                    {
+                        backWorld.Normalize();
+                        // 손바닥 중앙 안쪽으로 그립 중심 배치
+                        Vector3 gripWorldPos = Vector3.Lerp(rightHand.position, middleBase.position, 0.62f) - backWorld * 0.026f;
+                        Quaternion gripWorldRot = Quaternion.LookRotation(fingersWorld, backWorld);
+                        socket.SetPositionAndRotation(gripWorldPos, gripWorldRot);
+                        socket.SetParent(rightHand, true);
+                        return socket;
+                    }
+                }
+            }
+
+            // 손가락 본이 없는 리깅용 폴백
+            socket.SetParent(rightHand, false);
+            socket.localPosition = new Vector3(0f, 0.06f, 0.02f);
+            socket.localRotation = Quaternion.identity;
+            return socket;
+        }
+
+        private AudioClip CreateProceduralGunshotClip()
+        {
+            const int sampleRate = 44100;
+            const float duration = 0.85f;
+            int totalSamples = Mathf.CeilToInt(sampleRate * duration);
+            float[] data = new float[totalSamples];
+
+            System.Random rng = new System.Random(1337);
+            float lp = 0f;
+            for (int i = 0; i < totalSamples; i++)
+            {
+                float t = i / (float)sampleRate;
+                float white = (float)(rng.NextDouble() * 2.0 - 1.0);
+                // 초기 18ms 날카로운 격발 파열음 + 140ms 저역 펀치 + 거리 잔향 테일
+                float crackEnv = Mathf.Exp(-t * 95f);
+                float boomEnv = Mathf.Exp(-t * 18f);
+                float tailEnv = Mathf.Exp(-t * 5.2f) * 0.28f;
+                float sub = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(135f, 42f, Mathf.Clamp01(t * 7f)) * t) * boomEnv;
+
+                lp = Mathf.Lerp(lp, white, 0.18f);
+                float sample = white * crackEnv * 0.95f + sub * 0.72f + lp * tailEnv;
+                data[i] = Mathf.Clamp(sample * 1.15f, -1f, 1f);
+            }
+
+            AudioClip clip = AudioClip.Create("ProceduralGunshot_ShortfallEnding", totalSamples, 1, sampleRate, false);
+            clip.SetData(data, 0);
+            createdRuntimeAssets.Add(clip);
+            return clip;
+        }
+
+        // =========================================================================
+        // 3. 알바 폭주 엔딩: 시한폭탄 테러 대폭발 (BadEnding2_StressOverflow)
         // =========================================================================
 
         private void BuildBombTerrorStage()
@@ -720,6 +2426,11 @@ namespace OpenSourceTeam6.UI.Unity
                 StopCoroutine(bombSequenceCoroutine);
                 bombSequenceCoroutine = null;
             }
+            if (shortfallSequenceCoroutine != null)
+            {
+                StopCoroutine(shortfallSequenceCoroutine);
+                shortfallSequenceCoroutine = null;
+            }
 
             ClearSpawnedTransientEffects();
             RestoreCollapsedBombBuilding();
@@ -738,7 +2449,7 @@ namespace OpenSourceTeam6.UI.Unity
                 bombPartTimerRoot.SetPositionAndRotation(bombPartTimerInitialPos, bombPartTimerInitialRot);
             }
             if (bombDetonatorArm != null) bombDetonatorArm.localRotation = bombDetonatorInitialRot;
-            if (bombPartTimerAnim != null) bombPartTimerAnim.Show(NpcAnimationState.Idle);
+            ShowPreferredAnimation(bombPartTimerAnim, NpcAnimationState.Warn, NpcAnimationState.Idle);
             if (bombPropObj != null) bombPropObj.SetActive(true);
             if (bombFlashLight != null) bombFlashLight.intensity = 0f;
 
@@ -767,6 +2478,18 @@ namespace OpenSourceTeam6.UI.Unity
         {
             const float countdownSeconds = 2.2f;
             float t = 0f;
+
+            // 페이드 인 중에는 시한폭탄 LED만 천천히 점멸하며 화면이 밝아진 뒤 카운트다운을 시작한다.
+            float leadBlinkElapsed = 0f;
+            while (cinematicRevealLeadRemaining > 0f)
+            {
+                leadBlinkElapsed += Time.unscaledDeltaTime;
+                if (bombBlinkLight != null)
+                {
+                    bombBlinkLight.intensity = Mathf.Sin(leadBlinkElapsed * 4f * Mathf.PI) > 0f ? 6.5f : 0.2f;
+                }
+                yield return null;
+            }
 
             // Phase 1: 시한폭탄 빨간 LED 가속 점멸 + 기폭 직전 알바생 기폭장치 들어올림
             while (t < countdownSeconds)
@@ -1088,14 +2811,11 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             // 외부 옥상 간판("24H 블랙 기업 편의점")도 폭파시켜 바닥의 부서진 간판으로 대체
-            if (savedEnv.LobbyExteriorObj != null)
+            GameObject roofSignObj = ResolveRoofSignObject();
+            if (roofSignObj != null && roofSignObj.activeSelf)
             {
-                Transform roofSign = savedEnv.LobbyExteriorObj.transform.Find("Storefront_RoofSign");
-                if (roofSign != null && roofSign.gameObject.activeSelf)
-                {
-                    roofSign.gameObject.SetActive(false);
-                    bombCollapsedSceneObjects.Add(roofSign.gameObject);
-                }
+                roofSignObj.SetActive(false);
+                bombCollapsedSceneObjects.Add(roofSignObj);
             }
 
             // 매대 상품 오브젝트들도 함께 숨김
@@ -1148,6 +2868,14 @@ namespace OpenSourceTeam6.UI.Unity
             SetSceneDirectionalLights(new Vector3(28f, -150f, 0f), new Color(0.45f, 0.38f, 0.55f), 0.30f, LightShadows.None);
             DimStoreIndoorLights(0.22f);
             EnsureExteriorVisible();
+
+            // 전소 화재 연출 중에는 멀쩡하게 빛나는 옥상 간판("24H 블랙 기업 편의점")을 숨겨 불길과 그을린 외관만 남긴다.
+            GameObject arsonRoofSign = ResolveRoofSignObject();
+            if (arsonRoofSign != null && arsonRoofSign.activeSelf)
+            {
+                arsonRoofSign.SetActive(false);
+                savedEnv.HiddenSceneObjects.Add(arsonRoofSign);
+            }
 
             // 1. PyroParticles 대형 화염 배치 (전면 유리창·출입구·내부 통로·지붕 전소·기름 불길 흔적!)
             SpawnPyroTransient(prefabWallOfFire, new Vector3(cx - halfW * 0.38f, groundY + 0.10f, frontZ + 0.05f), Vector3.zero, 1.00f);
@@ -1209,7 +2937,10 @@ namespace OpenSourceTeam6.UI.Unity
 
         private void UpdateArsonFire(float dt)
         {
-            arsonSceneElapsed += dt;
+            if (cinematicRevealLeadRemaining <= 0f)
+            {
+                arsonSceneElapsed += dt;
+            }
 
             for (int i = 0; i < arsonFlickerLights.Length; i++)
             {
@@ -1227,9 +2958,12 @@ namespace OpenSourceTeam6.UI.Unity
                     arsonistFleeing = true;
                     if (arsonistAnim != null)
                     {
-                        arsonistAnim.Show(arsonistAnim.CanShow(NpcAnimationState.Run)
-                            ? NpcAnimationState.Run
-                            : NpcAnimationState.Walk);
+                        NpcAnimationState fleeState = arsonistAnim.CanShow(NpcAnimationState.NinjaSprint)
+                            ? NpcAnimationState.NinjaSprint
+                            : (arsonistAnim.CanShow(NpcAnimationState.Run)
+                                ? NpcAnimationState.Run
+                                : NpcAnimationState.Walk);
+                        arsonistAnim.Show(fleeState);
                     }
                 }
 
@@ -1341,6 +3075,8 @@ namespace OpenSourceTeam6.UI.Unity
                         Color origCol = usesBaseColor
                             ? clone.GetColor("_BaseColor")
                             : (clone.HasProperty("_Color") ? clone.GetColor("_Color") : Color.white);
+                        bool hasEmission = clone.HasProperty("_EmissionColor");
+                        Color origEmission = hasEmission ? clone.GetColor("_EmissionColor") : Color.black;
                         bool hasSmooth = clone.HasProperty("_Smoothness");
                         float origSmooth = hasSmooth ? clone.GetFloat("_Smoothness") : 0.3f;
 
@@ -1349,6 +3085,8 @@ namespace OpenSourceTeam6.UI.Unity
                             Material = clone,
                             OriginalColor = origCol,
                             UsesBaseColor = usesBaseColor,
+                            OriginalEmissionColor = origEmission,
+                            HasEmissionColor = hasEmission,
                             OriginalSmoothness = origSmooth,
                             HasSmoothness = hasSmooth,
                             CharSpeedScale = 0.85f + (arsonCharMaterials.Count % 5) * 0.10f
@@ -1385,6 +3123,11 @@ namespace OpenSourceTeam6.UI.Unity
                 else if (entry.Material.HasProperty("_Color"))
                 {
                     entry.Material.SetColor("_Color", c);
+                }
+
+                if (entry.HasEmissionColor)
+                {
+                    entry.Material.SetColor("_EmissionColor", Color.Lerp(entry.OriginalEmissionColor, Color.black, smoothT));
                 }
 
                 if (entry.HasSmoothness)
@@ -1719,103 +3462,365 @@ namespace OpenSourceTeam6.UI.Unity
         // Real Store Character Spawners (with Stylized Fallbacks)
         // =========================================================================
 
-        private void SpawnBillionaireSeatedCharacter(
+        private static void ShowPreferredAnimation(
+            NpcCharacterAnimation anim,
+            NpcAnimationState primary,
+            NpcAnimationState fallback)
+        {
+            if (anim == null) return;
+            if (anim.CanShow(primary))
+            {
+                anim.Show(primary);
+            }
+            else if (anim.CanShow(fallback))
+            {
+                anim.Show(fallback);
+            }
+            else
+            {
+                anim.Show(NpcAnimationState.Idle);
+            }
+        }
+
+        private void UpdateBillionairePerformances(float dt)
+        {
+            // 4구간 반복 사이클 (각 3.8초 = 총 15.2초):
+            // 0: 머니건 쏘기 → 1: 댄스 1 (Standing_Dancing) → 2: 머니건 쏘기 → 3: 댄스 2 (양손 하이파이브/루프펌프 파티 댄스)
+            const float segmentSeconds = 3.8f;
+            int step = Mathf.FloorToInt(Mathf.Repeat(billionaireAnimElapsed, segmentSeconds * 4f) / segmentSeconds);
+            int mode = step == 1 ? 1 : (step == 3 ? 2 : 0);
+            billionaireActivePerformanceMode = mode;
+
+            for (int i = 0; i < billionairePerformers.Count; i++)
+            {
+                BillionairePerformer p = billionairePerformers[i];
+                if (p == null || p.Root == null) continue;
+
+                float t = billionaireAnimElapsed + p.GrooveOffset;
+                bool showGun = mode == 0;
+                if (p.MoneyGunObj != null && p.MoneyGunObj.activeSelf != showGun)
+                {
+                    p.MoneyGunObj.SetActive(showGun);
+                }
+
+                if (mode == 0)
+                {
+                    // 머니건 쏘기: 좌우·상향으로 스윕하며 화려하게 지폐 발사
+                    if (p.Animator != null) p.Animator.speed = 1f;
+                    float sway = Mathf.Sin(t * 2.4f);
+                    float bob = Mathf.Abs(Mathf.Sin(t * 4.8f)) * 0.025f;
+                    Vector3 fwd = p.BaseWorldRot * Vector3.forward;
+                    Vector3 right = p.BaseWorldRot * Vector3.right;
+                    p.Root.position = p.BaseWorldPos + right * (sway * 0.06f) + Vector3.up * bob;
+                    p.Root.rotation = p.BaseWorldRot * Quaternion.Euler(0f, sway * 16f, 0f);
+
+                    Vector3 aimTarget = p.Root.position + fwd * 1.95f +
+                                        Vector3.up * (1.58f + Mathf.Sin(t * 4.2f) * 0.22f) +
+                                        right * (sway * 0.65f);
+                    if (p.Anim != null)
+                    {
+                        if (p.Anim.CanShow(NpcAnimationState.Point))
+                        {
+                            p.Anim.Show(NpcAnimationState.Point, aimTarget, 1f);
+                        }
+                        else
+                        {
+                            ShowPreferredAnimation(p.Anim, NpcAnimationState.Celebrate, NpcAnimationState.Idle);
+                        }
+                    }
+
+                    if (billionaireAnimElapsed >= p.NextBillEmitTime && p.MoneyGunMuzzle != null)
+                    {
+                        p.NextBillEmitTime = billionaireAnimElapsed + 0.065f;
+                        EmitBillionaireMoneyBill(p.MoneyGunMuzzle);
+                    }
+                }
+                else if (mode == 1)
+                {
+                    // 댄스 1: PolyPerfect 네이티브 클럽 그루브 댄스 (Standing_Dancing)
+                    if (p.Animator != null) p.Animator.speed = 1.08f;
+                    p.Root.position = Vector3.Lerp(p.Root.position, p.BaseWorldPos, dt * 8f);
+                    p.Root.rotation = Quaternion.Slerp(p.Root.rotation, p.BaseWorldRot, dt * 8f);
+                    ShowPreferredAnimation(p.Anim, NpcAnimationState.Celebrate, NpcAnimationState.Confetti);
+                }
+                else
+                {
+                    // 댄스 2: 에너지 넘치는 양손 업 파티 바운스 댄스 (Confetti + LateUpdate 리듬 스텝/암펌프/바운스)
+                    if (p.Animator != null) p.Animator.speed = 1.0f;
+                    float beat = t * 6.8f; // ~130 BPM
+                    float sideStep = Mathf.Sin(beat * 0.5f) * 0.16f;
+                    float hop = Mathf.Pow(Mathf.Max(0f, Mathf.Sin(beat)), 1.6f) * 0.085f;
+                    float yawGroove = Mathf.Sin(beat * 0.5f) * 18f;
+                    Vector3 right = p.BaseWorldRot * Vector3.right;
+                    p.Root.position = p.BaseWorldPos + right * sideStep + Vector3.up * hop;
+                    p.Root.rotation = p.BaseWorldRot * Quaternion.Euler(0f, yawGroove, 0f);
+
+                    if (p.Anim != null)
+                    {
+                        if (p.Anim.CanShow(NpcAnimationState.Confetti))
+                        {
+                            p.Anim.Show(NpcAnimationState.Confetti, progress: 0.5f);
+                        }
+                        else
+                        {
+                            ShowPreferredAnimation(p.Anim, NpcAnimationState.Celebrate, NpcAnimationState.Idle);
+                        }
+                    }
+                }
+            }
+        }
+
+        private void ApplyBillionaireDance2LateUpdatePose()
+        {
+            if (billionaireActivePerformanceMode != 2) return;
+
+            for (int i = 0; i < billionairePerformers.Count; i++)
+            {
+                BillionairePerformer p = billionairePerformers[i];
+                if (p == null || p.Animator == null || !p.Animator.isHuman) continue;
+
+                float t = billionaireAnimElapsed + p.GrooveOffset;
+                float beat = t * 6.8f;
+
+                // 리드미컬한 상체 좌우 흔들기 + 헤드 바운스 + 양팔 번갈아 루프 펌프
+                Transform spine = p.Animator.GetBoneTransform(HumanBodyBones.Spine);
+                Transform chest = p.Animator.GetBoneTransform(HumanBodyBones.Chest);
+                Transform head = p.Animator.GetBoneTransform(HumanBodyBones.Head);
+                Transform rUpperArm = p.Animator.GetBoneTransform(HumanBodyBones.RightUpperArm);
+                Transform lUpperArm = p.Animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+                Transform rLowerArm = p.Animator.GetBoneTransform(HumanBodyBones.RightLowerArm);
+                Transform lLowerArm = p.Animator.GetBoneTransform(HumanBodyBones.LeftLowerArm);
+
+                float lean = Mathf.Sin(beat * 0.5f) * 11f;
+                float twist = Mathf.Cos(beat * 0.5f) * 14f;
+                if (spine != null) spine.localRotation *= Quaternion.Euler(Mathf.Sin(beat) * 6f, twist * 0.5f, lean * 0.6f);
+                if (chest != null) chest.localRotation *= Quaternion.Euler(Mathf.Sin(beat) * 5f, twist * 0.5f, lean * 0.4f);
+                if (head != null) head.localRotation *= Quaternion.Euler(Mathf.Sin(beat * 2f) * 8f, -twist * 0.35f, -lean * 0.3f);
+
+                // 양팔 번갈아 하늘로 펌핑(Raise-the-Roof / Victory Pump)
+                float pumpR = Mathf.Sin(beat) * 26f;
+                float pumpL = Mathf.Sin(beat + Mathf.PI) * 26f;
+                if (rUpperArm != null) rUpperArm.localRotation *= Quaternion.Euler(0f, 0f, pumpR);
+                if (lUpperArm != null) lUpperArm.localRotation *= Quaternion.Euler(0f, 0f, -pumpL);
+                if (rLowerArm != null) rLowerArm.localRotation *= Quaternion.Euler(Mathf.Abs(Mathf.Sin(beat)) * 22f, 0f, 0f);
+                if (lLowerArm != null) lLowerArm.localRotation *= Quaternion.Euler(Mathf.Abs(Mathf.Sin(beat + Mathf.PI)) * 22f, 0f, 0f);
+            }
+        }
+
+        private void BuildBillionaireMoneyBillPool(Transform roomRoot, Material billMat)
+        {
+            Transform poolRoot = MakeGroup("05B_FlyingMoneyBills", roomRoot).transform;
+            const int poolCount = 72;
+            for (int i = 0; i < poolCount; i++)
+            {
+                GameObject bill = MakeBox($"FlyingBill_{i}", poolRoot, Vector3.zero, new Vector3(0.155f, 0.0028f, 0.072f), billMat);
+                bill.SetActive(false);
+                billionaireMoneyBills.Add(new FlyingMoneyBill
+                {
+                    Transform = bill.transform,
+                    Active = false
+                });
+            }
+        }
+
+        private void EmitBillionaireMoneyBill(Transform muzzle)
+        {
+            if (billionaireMoneyBills.Count == 0 || muzzle == null) return;
+
+            FlyingMoneyBill bill = billionaireMoneyBills[billionaireNextBillPoolIdx];
+            billionaireNextBillPoolIdx = (billionaireNextBillPoolIdx + 1) % billionaireMoneyBills.Count;
+            if (bill.Transform == null) return;
+
+            Vector3 dir = (muzzle.forward + Vector3.up * Random.Range(0.28f, 0.72f) +
+                           muzzle.right * Random.Range(-0.42f, 0.42f)).normalized;
+            float speed = Random.Range(2.25f, 3.75f);
+
+            bill.Transform.position = muzzle.position + muzzle.forward * 0.05f;
+            bill.Transform.rotation = Quaternion.LookRotation(dir, Vector3.up) *
+                                      Quaternion.Euler(Random.Range(-35f, 35f), Random.Range(0f, 360f), Random.Range(-35f, 35f));
+            bill.Transform.gameObject.SetActive(true);
+            bill.Velocity = dir * speed;
+            bill.SpinEuler = new Vector3(
+                Random.Range(-290f, 290f),
+                Random.Range(-240f, 240f),
+                Random.Range(-320f, 320f));
+            bill.Age = 0f;
+            bill.Lifetime = Random.Range(3.2f, 4.4f);
+            bill.FlutterSeed = Random.Range(0f, 10f);
+            bill.Active = true;
+        }
+
+        private void UpdateBillionaireFlyingBills(float dt)
+        {
+            float floorY = BillionaireRoomOrigin.y + 0.024f;
+            for (int i = 0; i < billionaireMoneyBills.Count; i++)
+            {
+                FlyingMoneyBill bill = billionaireMoneyBills[i];
+                if (!bill.Active || bill.Transform == null) continue;
+
+                bill.Age += dt;
+                if (bill.Age >= bill.Lifetime)
+                {
+                    bill.Active = false;
+                    bill.Transform.gameObject.SetActive(false);
+                    continue;
+                }
+
+                Vector3 pos = bill.Transform.position;
+                if (pos.y > floorY)
+                {
+                    // 공기 저항으로 빠르게 감속한 뒤 지폐 특유의 좌우 팔랑거림으로 천천히 낙하
+                    float drag = Mathf.Exp(-2.35f * dt);
+                    bill.Velocity.x *= drag;
+                    bill.Velocity.z *= drag;
+                    bill.Velocity.y = Mathf.Max(-0.85f, bill.Velocity.y - 2.65f * dt);
+
+                    float flutter = Mathf.Sin(bill.Age * 7.5f + bill.FlutterSeed);
+                    Vector3 drift = new Vector3(flutter * 0.55f, 0f, Mathf.Cos(bill.Age * 5.8f + bill.FlutterSeed) * 0.42f);
+                    pos += (bill.Velocity + drift) * dt;
+                    if (pos.y <= floorY)
+                    {
+                        pos.y = floorY;
+                        bill.Velocity = Vector3.zero;
+                        Vector3 e = bill.Transform.eulerAngles;
+                        bill.Transform.eulerAngles = new Vector3(0f, e.y, 0f);
+                    }
+                    else
+                    {
+                        bill.Transform.Rotate(bill.SpinEuler * dt, Space.Self);
+                    }
+                    bill.Transform.position = pos;
+                }
+            }
+        }
+
+        private void SpawnBillionaireStandingPerformer(
             Transform parent,
             string name,
-            Vector3 throneLocalPos,
+            Vector3 daisLocalPos,
             float rotY,
             bool isEmployee,
+            float grooveOffset,
+            Material matGunRed,
             Material matGold,
-            Material matSunglass,
+            Material matGunGrip,
+            Material matBillStack,
             Shader urpLit)
         {
             string[] prefNames = isEmployee
                 ? new[] { "man_paramedic", "woman_paramedic", "man_casual" }
                 : new[] { "man_casual", "man_business", "man_astronaut" };
 
-            Quaternion throneRot = Quaternion.Euler(0f, rotY, 0f);
-            Vector3 throneWorldBase = parent.TransformPoint(throneLocalPos);
-            // 의자 등받이(z = -0.34)에 등이 닿고 무릎이 쿠션 앞쪽으로 자연스럽게 나오도록 전방 오프셋 적용
-            Vector3 seatedWorldPos = throneWorldBase + (throneRot * Vector3.forward) * 0.16f;
+            Quaternion baseRot = Quaternion.Euler(0f, rotY, 0f);
+            Vector3 worldBase = parent.TransformPoint(daisLocalPos);
 
-            if (TrySpawnRosterCharacter(parent, name, seatedWorldPos, throneRot, prefNames, out GameObject root, out NpcCharacterAnimation anim, out Animator animator))
+            if (TrySpawnRosterCharacter(parent, name, worldBase, baseRot, prefNames, out GameObject root, out NpcCharacterAnimation anim, out Animator animator))
             {
-                // 황금 의자 좌판 상단(y = +0.495)에 허벅지 하단이 깔끔하게 올라앉도록 착석 높이 보정 (얼굴 장식 없음!)
-                if (anim != null && anim.CanShow(NpcAnimationState.Seated))
+                if (anim != null)
                 {
-                    anim.Show(NpcAnimationState.Seated);
+                    ShowPreferredAnimation(anim, NpcAnimationState.Idle, NpcAnimationState.Wait);
                 }
                 if (animator != null)
                 {
-                    animator.Update(0.20f);
-                    Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
-                    if (hips != null)
-                    {
-                        // Hips 피벗은 골반 중심이므로 좌판 상단(+0.495)보다 약 +0.22m 위에 두어야 쿠션을 뚫지 않는다.
-                        float targetHipsWorldY = throneWorldBase.y + 0.72f;
-                        float dy = targetHipsWorldY - hips.position.y;
-                        if (Mathf.Abs(dy) < 1.4f)
-                        {
-                            root.transform.position += Vector3.up * dy;
-                        }
-                    }
-
-                    // 발이 단상 카펫 아래로 파묻히지 않도록 하한 보정
-                    animator.Update(0.01f);
-                    Transform footL = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
-                    Transform footR = animator.GetBoneTransform(HumanBodyBones.RightFoot);
-                    float lowestFootY = float.MaxValue;
-                    if (footL != null) lowestFootY = Mathf.Min(lowestFootY, footL.position.y);
-                    if (footR != null) lowestFootY = Mathf.Min(lowestFootY, footR.position.y);
-                    float minAllowedFootY = throneWorldBase.y + 0.04f;
-                    if (lowestFootY < minAllowedFootY && lowestFootY > throneWorldBase.y - 1.0f)
-                    {
-                        root.transform.position += Vector3.up * (minAllowedFootY - lowestFootY);
-                    }
+                    animator.Update(0.05f);
+                    Transform visualRoot = root.transform.childCount > 0 ? root.transform.GetChild(0) : null;
+                    GroundStandingCharacterToFloor(root.transform, visualRoot, animator, worldBase.y);
                 }
+
+                AttachBillionaireMoneyGun(animator, matGunRed, matGold, matGunGrip, matBillStack, out GameObject gunObj, out Transform muzzleTr);
+
+                billionairePerformers.Add(new BillionairePerformer
+                {
+                    Root = root.transform,
+                    BaseWorldPos = root.transform.position,
+                    BaseWorldRot = baseRot,
+                    Anim = anim,
+                    Animator = animator,
+                    MoneyGunObj = gunObj,
+                    MoneyGunMuzzle = muzzleTr,
+                    NextBillEmitTime = grooveOffset * 0.3f,
+                    GrooveOffset = grooveOffset
+                });
                 return;
             }
 
-            // 폴백: 프리팹 로스터가 없는 단독 씬에서는 스타일라이즈드 착석 캐릭터 생성
+            // 폴백: 프리팹 로스터가 없는 단독 씬용 스타일라이즈드 스탠딩 캐릭터
             Material matSuit = CreateRuntimeMat(urpLit, new Color(0.14f, 0.17f, 0.24f, 1f), 0.05f, 0.32f);
             Material matSkin = CreateRuntimeMat(urpLit, new Color(0.96f, 0.81f, 0.68f, 1f), 0f, 0.28f);
-            Material matHair = CreateRuntimeMat(urpLit, new Color(0.16f, 0.13f, 0.11f, 1f), 0f, 0.35f);
             Material matVest = CreateRuntimeMat(urpLit, new Color(0.18f, 0.56f, 0.86f, 1f), 0f, 0.30f);
-            Material matShirt = CreateRuntimeMat(urpLit, new Color(0.96f, 0.97f, 0.99f, 1f), 0f, 0.22f);
 
             Transform ch = MakeGroup(name, parent).transform;
-            ch.localPosition = throneLocalPos;
-            ch.localEulerAngles = new Vector3(0f, rotY, 0f);
-            Material torsoMat = isEmployee ? matVest : matSuit;
-            Material armMat = isEmployee ? matShirt : matSuit;
+            ch.SetPositionAndRotation(worldBase, baseRot);
+            MakeCyl("Leg_L", ch, new Vector3(-0.11f, 0.44f, 0f), new Vector3(0.13f, 0.44f, 0.13f), matSuit);
+            MakeCyl("Leg_R", ch, new Vector3( 0.11f, 0.44f, 0f), new Vector3(0.13f, 0.44f, 0.13f), matSuit);
+            MakeBox("Torso", ch, new Vector3(0f, 1.12f, 0f), new Vector3(0.42f, 0.54f, 0.24f), isEmployee ? matVest : matSuit);
+            MakeSphere("Head", ch, new Vector3(0f, 1.56f, 0f), new Vector3(0.26f, 0.28f, 0.26f), matSkin);
 
-            MakeBox("Pelvis", ch, new Vector3(0f, 0.66f, 0.04f), new Vector3(0.36f, 0.16f, 0.28f), matSuit);
-            foreach (float side in new[] { -0.12f, 0.12f })
+            Transform fallbackGun = BuildMoneyGunGeometry(ch, matGunRed, matGold, matGunGrip, matBillStack, out Transform fallbackMuzzle);
+            fallbackGun.localPosition = new Vector3(0.28f, 1.24f, 0.36f);
+
+            billionairePerformers.Add(new BillionairePerformer
             {
-                GameObject thigh = MakeCyl("Thigh", ch, new Vector3(side, 0.66f, 0.24f), new Vector3(0.13f, 0.20f, 0.13f), matSuit);
-                thigh.transform.localEulerAngles = new Vector3(86f, side * 35f, 0f);
-                GameObject shin = MakeCyl("Shin", ch, new Vector3(side * 1.15f, 0.34f, 0.42f), new Vector3(0.11f, 0.26f, 0.11f), matSuit);
-                shin.transform.localEulerAngles = new Vector3(-8f, 0f, 0f);
-                MakeBox("Shoe", ch, new Vector3(side * 1.15f, 0.05f, 0.48f), new Vector3(0.12f, 0.08f, 0.22f), matSunglass);
-            }
+                Root = ch,
+                BaseWorldPos = worldBase,
+                BaseWorldRot = baseRot,
+                Anim = null,
+                Animator = null,
+                MoneyGunObj = fallbackGun.gameObject,
+                MoneyGunMuzzle = fallbackMuzzle,
+                NextBillEmitTime = grooveOffset * 0.3f,
+                GrooveOffset = grooveOffset
+            });
+        }
 
-            Transform upper = MakeGroup("UpperBody", ch).transform;
-            upper.localPosition = new Vector3(0f, 0.74f, -0.02f);
-            upper.localEulerAngles = new Vector3(-10f, 0f, 0f);
-            MakeBox("Torso", upper, new Vector3(0f, 0.26f, 0f), new Vector3(0.40f, 0.48f, 0.24f), torsoMat);
-            foreach (float side in new[] { -1f, 1f })
-            {
-                GameObject uArm = MakeCyl("UArm", upper, new Vector3(side * 0.29f, 0.28f, 0.02f), new Vector3(0.095f, 0.17f, 0.095f), armMat);
-                uArm.transform.localEulerAngles = new Vector3(16f, 0f, side * 18f);
-                GameObject fArm = MakeCyl("FArm", upper, new Vector3(side * 0.42f, 0.14f, 0.18f), new Vector3(0.085f, 0.16f, 0.085f), armMat);
-                fArm.transform.localEulerAngles = new Vector3(86f, 0f, side * 6f);
-                MakeSphere("Hand", upper, new Vector3(side * 0.44f, 0.13f, 0.34f), new Vector3(0.09f, 0.08f, 0.10f), matSkin);
-            }
+        private void AttachBillionaireMoneyGun(
+            Animator animator,
+            Material matGunRed,
+            Material matGold,
+            Material matGunGrip,
+            Material matBillStack,
+            out GameObject gunObj,
+            out Transform muzzleTr)
+        {
+            gunObj = null;
+            muzzleTr = null;
+            if (animator == null) return;
 
-            Transform head = MakeGroup("Head", upper).transform;
-            head.localPosition = new Vector3(0f, 0.69f, 0.01f);
-            MakeSphere("Skull", head, Vector3.zero, new Vector3(0.26f, 0.28f, 0.26f), matSkin);
-            MakeSphere("Hair", head, new Vector3(0f, 0.04f, -0.02f), new Vector3(0.27f, 0.24f, 0.27f), matHair);
+            Transform rightHand = animator.GetBoneTransform(HumanBodyBones.RightHand);
+            if (rightHand == null) return;
+
+            Transform socket = CreateRightHandWeaponSocket(animator, rightHand);
+            socket.name = "MoneyGunSocket";
+            Transform gun = BuildMoneyGunGeometry(socket, matGunRed, matGold, matGunGrip, matBillStack, out muzzleTr);
+            gun.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+            gunObj = gun.gameObject;
+        }
+
+        private Transform BuildMoneyGunGeometry(
+            Transform parent,
+            Material matGunRed,
+            Material matGold,
+            Material matGunGrip,
+            Material matBillStack,
+            out Transform muzzleTr)
+        {
+            Transform gun = MakeGroup("MoneyGunProp", parent).transform;
+
+            // 손잡이 (손바닥 중심에 맞춰 그립)
+            GameObject grip = MakeBox("GunGrip", gun, new Vector3(0f, -0.022f, -0.008f), new Vector3(0.032f, 0.098f, 0.044f), matGunGrip);
+            grip.transform.localEulerAngles = new Vector3(-14f, 0f, 0f);
+            // 레드 캐시건 본체 + 24K 골드 상단 뚜껑/트리밍 + 상단 지폐 뭉치
+            MakeBox("GunBody", gun, new Vector3(0f, 0.042f, 0.068f), new Vector3(0.064f, 0.088f, 0.215f), matGunRed);
+            MakeBox("GunGoldTopLid", gun, new Vector3(0f, 0.090f, 0.062f), new Vector3(0.068f, 0.016f, 0.175f), matGold);
+            MakeBox("GunGoldMuzzleTrim", gun, new Vector3(0f, 0.056f, 0.178f), new Vector3(0.070f, 0.036f, 0.014f), matGold);
+            MakeBox("GunLoadedBills", gun, new Vector3(0f, 0.094f, 0.055f), new Vector3(0.054f, 0.026f, 0.118f), matBillStack);
+
+            GameObject muzzleObj = new GameObject("MoneyGunMuzzle");
+            muzzleObj.transform.SetParent(gun, false);
+            muzzleObj.transform.localPosition = new Vector3(0f, 0.058f, 0.195f);
+            muzzleObj.transform.localRotation = Quaternion.identity;
+            muzzleTr = muzzleObj.transform;
+            return gun;
         }
 
         private void SpawnAngryPartTimerForBomb(
@@ -1834,7 +3839,7 @@ namespace OpenSourceTeam6.UI.Unity
                 out GameObject rootObj, out anim, out Animator animator))
             {
                 actorRoot = rootObj.transform;
-                if (anim != null) anim.Show(NpcAnimationState.Idle);
+                ShowPreferredAnimation(anim, NpcAnimationState.Warn, NpcAnimationState.Idle);
 
                 Transform rightHand = animator != null ? animator.GetBoneTransform(HumanBodyBones.RightHand) : null;
                 if (rightHand != null)
@@ -1901,11 +3906,11 @@ namespace OpenSourceTeam6.UI.Unity
             Quaternion rot = dir.sqrMagnitude > 0.01f ? Quaternion.LookRotation(dir.normalized, Vector3.up) : Quaternion.Euler(0f, 180f, 0f);
 
             if (TrySpawnRosterCharacter(parent, "Ending_Arsonist", worldPos, rot,
-                new[] { "man_punk", "man_pirate", "woman_punk", "man_ninja" },
+                new[] { "man_hazard", "woman_hazard", "man_punk" },
                 out GameObject rootObj, out anim, out Animator animator))
             {
                 actorRoot = rootObj.transform;
-                if (anim != null) anim.Show(NpcAnimationState.Idle);
+                ShowPreferredAnimation(anim, NpcAnimationState.Warn, NpcAnimationState.Idle);
                 Transform rightHand = animator != null ? animator.GetBoneTransform(HumanBodyBones.RightHand) : null;
                 if (rightHand != null)
                 {
@@ -2237,12 +4242,22 @@ namespace OpenSourceTeam6.UI.Unity
 
             string shortTitle = activeEndingType == StoreEndingType.NormalEnding1_SuccessLowStress
                 ? "★  진엔딩  ·  억만장자 편의점 신화 달성!"
-                : (activeEndingType == StoreEndingType.BadEnding2_StressOverflow
-                    ? "폭발 엔딩  ·  알바생 스트레스 100 폭주 — 편의점 폭탄 테러"
-                    : "화재 엔딩  ·  방화범 신고 실패 — 편의점 전소");
+                : (activeEndingType == StoreEndingType.BadEnding1_TargetShortfall
+                    ? "매출 실패 엔딩  ·  목표 금액 미달 — 본사 추심원 강제 사출"
+                    : (activeEndingType == StoreEndingType.BadEnding2_StressOverflow
+                        ? "폭발 엔딩  ·  알바생 스트레스 100 폭주 — 편의점 폭탄 테러"
+                        : "화재 엔딩  ·  방화범 신고 실패 — 편의점 전소"));
 
             hudTitleText = CreateUiLabel("TitleText", topBar.transform, uiFont, shortTitle, 30, accentColor, TextAnchor.MiddleCenter);
             StretchRect(hudTitleText.rectTransform, 48f, 8f, -48f, -14f);
+
+            if (activeEndingType == StoreEndingType.BadEnding1_TargetShortfall)
+            {
+                GameObject flashObj = CreateUiPanel("ShortfallImpactFlash", hudCanvasObj.transform, new Color(0.75f, 0.04f, 0.04f, 0f));
+                StretchRect(flashObj.GetComponent<RectTransform>(), 0f, 0f, 0f, 0f);
+                flashObj.transform.SetAsFirstSibling();
+                shortfallImpactFlashImg = flashObj.GetComponent<Image>();
+            }
 
             // 하단 시네마틱 레터박스 — 좌하단: 이름 / 입력한 성격 / AI 마지막 한마디, 우하단: 엔딩 리포트 + 메인 화면으로
             GameObject botBar = CreateUiPanel("BottomLetterbox", hudCanvasObj.transform, new Color(0.02f, 0.03f, 0.05f, 0.88f));
@@ -2294,7 +4309,9 @@ namespace OpenSourceTeam6.UI.Unity
             // 우측 하단: 짧은 카메라 안내 + [엔딩 리포트] & [메인 화면으로] 버튼만 배치
             string hintLine = activeEndingType == StoreEndingType.BadEnding2_StressOverflow
                 ? "[1/2/3] 시점 · [Space] 정지 · [R] 재폭파"
-                : "[1/2/3] 시점 전환 · [Space] 자동/수동";
+                : (activeEndingType == StoreEndingType.BadEnding1_TargetShortfall
+                    ? "[1/2/3] 시점 · [Space] 정지 · [R] 다시 보기"
+                    : "[1/2/3] 시점 전환 · [Space] 자동/수동");
             hudHintText = CreateUiLabel("HintText", botBar.transform, uiFont, hintLine, 14, new Color(0.66f, 0.75f, 0.85f, 0.85f), TextAnchor.MiddleRight);
             SetAnchored(hudHintText.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-68f, -16f), new Vector2(440f, 24f));
 
@@ -2390,6 +4407,21 @@ namespace OpenSourceTeam6.UI.Unity
                             return "사장님과 함께한 7일이 최고의 시간이었습니다! 이제 같이 억만장자 누려보시죠!";
                     }
 
+                case StoreEndingType.BadEnding1_TargetShortfall:
+                    switch (persona.Profile.Archetype)
+                    {
+                        case PersonaArchetype.LazyComplainer:
+                            return "사장님, 목표 매출 못 채우면 본사에서 진짜 온다니까요... 무서워서 먼저 퇴근할게요.";
+                        case PersonaArchetype.FragileTimid:
+                            return "사, 사장님!! 양복 입은 분들이 오셨어요... 제발 무사하셨으면 좋겠는데...!";
+                        case PersonaArchetype.LiteralRigid:
+                            return "일일 목표 매출 미달 확정. 본사 계약 조항에 따라 점장 강제 해임 절차가 집행되었습니다.";
+                        case PersonaArchetype.PassionateHasty:
+                            return "사장님! 조금만 더 팔았으면 됐는데... 본사 사람들이 너무 무자비하네요!";
+                        default:
+                            return "사장님, 목표 매출을 채우지 못해 본사 추심원들이 찾아왔습니다...";
+                    }
+
                 case StoreEndingType.BadEnding2_StressOverflow:
                     switch (persona.Profile.Archetype)
                     {
@@ -2440,6 +4472,7 @@ namespace OpenSourceTeam6.UI.Unity
                 DirectionalLights = new List<SavedLightState>(),
                 IndoorLights = new List<SavedLightState>(),
                 HiddenSceneObjects = new List<GameObject>(),
+                HiddenRenderers = new List<Renderer>(),
                 ModifiedRendererMaterials = new List<SavedRendererMaterials>()
             };
 
@@ -2496,7 +4529,15 @@ namespace OpenSourceTeam6.UI.Unity
                 }
             }
 
-            string[] hideNames = { "Lobby_HeroCharacter", "Demo_Employee_NPC", "Clouds and stars overlay" };
+            string[] hideNames =
+            {
+                "Lobby_HeroCharacter",
+                "Demo_Employee_NPC",
+                "Clouds and stars overlay",
+                "PF_EmployeeWorldStatusUI",
+                "EmployeeWorldStatusUI",
+                "FF_EmployeeWorldStatusUI"
+            };
             HashSet<GameObject> hiddenSet = new HashSet<GameObject>();
             for (int i = 0; i < hideNames.Length; i++)
             {
@@ -2505,6 +4546,34 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     go.SetActive(false);
                     savedEnv.HiddenSceneObjects.Add(go);
+                }
+            }
+
+            // 씬에 존재하는 모든 알바 머리 위 상태 표기 UI(김민수 · 대기/휴식 등)를 엔딩 중 확실히 숨김
+            EmployeeWorldStatusPresenter[] worldStatuses = FindObjectsByType<EmployeeWorldStatusPresenter>(FindObjectsInactive.Exclude);
+            for (int i = 0; i < worldStatuses.Length; i++)
+            {
+                if (worldStatuses[i] == null) continue;
+                GameObject go = worldStatuses[i].gameObject;
+                if (go.activeSelf && hiddenSet.Add(go))
+                {
+                    go.SetActive(false);
+                    savedEnv.HiddenSceneObjects.Add(go);
+                }
+            }
+
+            // 플레이어 1인칭 리그의 시각적 메쉬만 일시 숨겨 매장 내부 컷신에 겹치지 않도록 함 (카메라/커서 제어는 유지)
+            GameObject playerRigObj = GameObject.Find("PlayerRig");
+            if (playerRigObj != null)
+            {
+                Renderer[] rigRenderers = playerRigObj.GetComponentsInChildren<Renderer>(true);
+                for (int i = 0; i < rigRenderers.Length; i++)
+                {
+                    if (rigRenderers[i] != null && rigRenderers[i].enabled)
+                    {
+                        rigRenderers[i].enabled = false;
+                        savedEnv.HiddenRenderers.Add(rigRenderers[i]);
+                    }
                 }
             }
 
@@ -2533,12 +4602,39 @@ namespace OpenSourceTeam6.UI.Unity
                 }
             }
 
-            GameObject exterior = FindObjectIncludingInactive("Store_LobbyExterior");
+            GameObject exterior = FindObjectIncludingInactive("Lobby_ExteriorStage")
+                ?? FindObjectIncludingInactive("Store_LobbyExterior");
             if (exterior != null)
             {
                 savedEnv.LobbyExteriorObj = exterior;
                 savedEnv.LobbyExteriorWasInactive = !exterior.activeSelf;
             }
+
+            GameObject roofSign = ResolveRoofSignObject();
+            if (roofSign != null)
+            {
+                savedEnv.RoofSignObj = roofSign;
+                savedEnv.RoofSignWasInactive = !roofSign.activeSelf;
+            }
+        }
+
+        private GameObject ResolveRoofSignObject()
+        {
+            if (savedEnv.RoofSignObj != null)
+            {
+                return savedEnv.RoofSignObj;
+            }
+
+            if (savedEnv.LobbyExteriorObj != null)
+            {
+                Transform child = savedEnv.LobbyExteriorObj.transform.Find("Storefront_RoofSign");
+                if (child != null)
+                {
+                    return child.gameObject;
+                }
+            }
+
+            return FindObjectIncludingInactive("Storefront_RoofSign");
         }
 
         private void RestoreEnvironmentSnapshot()
@@ -2599,6 +4695,22 @@ namespace OpenSourceTeam6.UI.Unity
                         savedEnv.HiddenSceneObjects[i].SetActive(true);
                     }
                 }
+            }
+
+            if (savedEnv.HiddenRenderers != null)
+            {
+                for (int i = 0; i < savedEnv.HiddenRenderers.Count; i++)
+                {
+                    if (savedEnv.HiddenRenderers[i] != null)
+                    {
+                        savedEnv.HiddenRenderers[i].enabled = true;
+                    }
+                }
+            }
+
+            if (savedEnv.RoofSignObj != null)
+            {
+                savedEnv.RoofSignObj.SetActive(!savedEnv.RoofSignWasInactive);
             }
 
             if (savedEnv.LobbyExteriorObj != null && savedEnv.LobbyExteriorWasInactive)

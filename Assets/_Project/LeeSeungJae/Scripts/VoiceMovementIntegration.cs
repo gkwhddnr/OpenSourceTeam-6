@@ -121,6 +121,10 @@ namespace EmployeeVoice
         private int pendingCleanFinishSpillId = -1;
         private float cleanAnimationRemaining;
         private float cleanAnimationTotalDuration = EmployeeFloorCleanDurationSeconds;
+        private GameObject employeePhoneProp;
+        private float employeePhonePropRemaining;
+        private Material employeePhoneBodyMat;
+        private Material employeePhoneScreenMat;
         private EmployeePersonalityProfile currentProfile = EmployeePersonalityProfile.CreatePreset1Diligent();
         private float stressFloat = 20f;
         private float fatigueFloat = 10f;
@@ -545,6 +549,7 @@ namespace EmployeeVoice
                 if (processing || recording || activeMove != 0 || dialogueCancellation != null) CancelWork();
                 if (angerTimeRemaining > 0f) EndAngerReaction();
                 CancelEmployeeMistakes();
+                ClearEmployeePhoneProp();
                 return;
             }
             if (ui.IsTransitionFading || ui.IsOnboardingBlocking || StoreStartupLoadingWarmup.IsWarmingUp)
@@ -561,6 +566,7 @@ namespace EmployeeVoice
             }
             TickWalkingMistakes();
             UpdateEmployeeAnimation();
+            TickEmployeePhoneProp(Time.deltaTime);
             if (recording && !Application.isFocused)
             {
                 recording = false;
@@ -1299,6 +1305,18 @@ namespace EmployeeVoice
                     if (!IsReaction(proposal)) proposal = EmployeeAction.ACCEPT_NORMAL;
                     Debug.Log("[VoiceIntegration] 품목 미지정 진열 명령 → 부족 매대 자동 선택: " + autoTarget);
                 }
+                if ((intent == "CLARIFY" || intent == "UNSUPPORTED" || intent == "TALK") &&
+                    IsCustomerGuideCommand(text, personality.employeeName) && !HasNegation(text) && !IsMixedCommand(text))
+                {
+                    var integrated = GetComponent<IntegratedNpcSession>();
+                    if (integrated != null && integrated.HasActiveCustomerQuestion())
+                    {
+                        intent = "EVENT";
+                        taskTarget = "GUIDE_CUSTOMER";
+                        if (!IsReaction(proposal)) proposal = EmployeeAction.ACCEPT_NORMAL;
+                        Debug.Log("[VoiceIntegration] 질문 손님 안내 명령 → EVENT/GUIDE_CUSTOMER 연결");
+                    }
+                }
                 if (intent == "TALK")
                 {
                     if (ApplyConversationToneAndCheckOverflow(tone, isInsult)) return;
@@ -1489,6 +1507,48 @@ namespace EmployeeVoice
                     activeMove = 0;
                 }
                 if (activeMove != 0) return;
+
+                // 6일차 방화범 신고(CALL_POLICE, 60000): 알바가 이동하지 않고 제자리에서 휴대폰으로 112 신고 모션 실행 -> 경찰 출동·검거 인계
+                if (workAction == EmployeeAction.HANDLE_EVENT && targetCleanSpillId == 60000)
+                {
+                    var integratedCall = GetComponent<IntegratedNpcSession>();
+                    if (integratedCall != null)
+                    {
+                        isEmployeeResting = false;
+                        activeMoveIsRest = false;
+                        activeMoveIsClean = false;
+                        activeCleanSpillId = -1;
+                        activeMoveIsRestock = false;
+                        diningBinWork = DiningBinWork.None;
+
+                        if (employee != null && integratedCall.TryGetActiveArsonistPosition(out Vector3 arsonistPos))
+                        {
+                            Vector3 lookDir = arsonistPos - employee.transform.position;
+                            lookDir.y = 0f;
+                            if (lookDir.sqrMagnitude > 0.01f)
+                            {
+                                employee.transform.rotation = Quaternion.LookRotation(lookDir.normalized, Vector3.up);
+                            }
+                        }
+
+                        PlayEmployeeEventActionMotion(60000, integratedCall);
+                        Vector3 reportPos = employee != null ? employee.transform.position : Vector3.zero;
+                        bool reported = integratedCall.TryCompleteClean(60000, reportPos, out _);
+                        activeWorkRole = StaffWorkRole.Idle;
+                        badge = StaffMoveBadge.Idle;
+                        UpdateHud();
+                        if (!reported)
+                        {
+                            ClearEmployeePhoneProp();
+                            employeeAnimation?.ClearEvent();
+                            Feedback(CommandFeedbackKind.Info, "이미 112 신고가 접수되었거나 방화범이 없습니다.");
+                            return;
+                        }
+                        Debug.Log("[VoiceIntegration] 직원이 현재 자리에서 휴대폰으로 112 경찰 신고를 완료했습니다.");
+                        if (ApplyTaskCompletionStressAndFatigue(StaffWorkRole.Other)) return;
+                        return;
+                    }
+                }
 
                 Vector3 position = workAction == EmployeeAction.CASHIER
                     ? new Vector3(-6.155f, 0f, -3.1f)
@@ -1784,6 +1844,18 @@ namespace EmployeeVoice
             return Regex.IsMatch(value, @"^(?:이제)?(?:(?:진열|재고|청소|계산|캐셔|이동|작업|업무)(?:을|를)?(?:은|는)?)?(?:그만|그만해|그만해줘|그만해주세요|그만해요|그만하세요|멈춰|멈춰줘|멈춰요|멈춰주세요|멈추세요|중지|중지해|중지해줘|중지해요|취소|취소해|취소해줘|취소해요|취소해주세요|하지마|하지마요|하지말아줘|하지마세요|가지마|가지마요|가지마세요|이동하지마|됐어)$");
         }
 
+        public static bool IsCustomerGuideCommand(string text, string employeeName = "민수")
+        {
+            if (HasNegation(text)) return false;
+            string value = NormalizeCommand(text, employeeName);
+            if (string.IsNullOrEmpty(value)) return false;
+            if (value.Contains("담배") || value.Contains("도둑") || value.Contains("방화") ||
+                value.Contains("경찰") || value.Contains("신고") || value.Contains("쓰레기") ||
+                value.Contains("청소") || value.Contains("계산") || value.Contains("배수구"))
+                return false;
+            return Regex.IsMatch(value, @"(안내|위치.*알려|어디.*알려|질문.*손님|손님.*응대|손님.*도와|손님.*물어|매대.*알려|알려줘|알려드려)");
+        }
+
         public static bool IsMoveCommand(string text)
         {
             string value = NormalizeCommand(text);
@@ -2030,7 +2102,8 @@ namespace EmployeeVoice
             target == "DAILY_GOODS" || target == "ICE_CREAM" || target == "WALK_IN" || target == "HOT_FOOD";
 
         public static bool IsEventTarget(string target) => target == "CIGARETTE" || target == "DINING_TRASH" ||
-            target == "MESSY_SHELF" || target == "DRAIN_FLOOD" || target == "CATCH_THIEF" || target == "CALL_POLICE";
+            target == "MESSY_SHELF" || target == "DRAIN_FLOOD" || target == "CATCH_THIEF" ||
+            target == "CALL_POLICE" || target == "GUIDE_CUSTOMER";
 
         private static string WorkDescription(EmployeeAction work, string target)
         {
@@ -2044,6 +2117,7 @@ namespace EmployeeVoice
                     case "DRAIN_FLOOD": return "배수구 물 빼기";
                     case "CATCH_THIEF": return "도둑 검거";
                     case "CALL_POLICE": return "방화범 112 신고";
+                    case "GUIDE_CUSTOMER": return "질문 손님 매대 안내";
                     default: return "돌발 이벤트 대응";
                 }
             }
@@ -2411,10 +2485,20 @@ namespace EmployeeVoice
 
             Vector3 empPos = employee.transform.position;
             Vector3 empForward = employee.transform.forward;
+            if (encodedEventId >= 70000)
+            {
+                // 질문 손님 매대 안내는 도착 직후 TryCompleteQuestionByEmployee에서 실제 매대 방향 Point 모션을 재생한다.
+                return;
+            }
             if (encodedEventId >= 60000)
             {
-                // 6일차 방화범 112 전화 신고
-                employeeAnimation.PlayEvent(NpcAnimationState.PhoneCall, duration: 2.2f);
+                // 6일차 방화범 휴대폰 112 전화 신고 (스마트폰 소품 + PhoneCall 모션)
+                const float phoneCallDuration = 2.6f;
+                AttachEmployeePhoneProp(phoneCallDuration);
+                if (!employeeAnimation.PlayEvent(NpcAnimationState.PhoneCall, duration: phoneCallDuration))
+                {
+                    employeeAnimation.PlayEvent(NpcAnimationState.IdleTexting, duration: phoneCallDuration);
+                }
             }
             else if (encodedEventId >= 50000)
             {
@@ -2448,6 +2532,108 @@ namespace EmployeeVoice
                 if (!employeeAnimation.PlayEvent(NpcAnimationState.CleanTable, duration: 2.2f))
                 {
                     StartFallbackEmployeeCleanMotion(integratedStore);
+                }
+            }
+        }
+
+        private void AttachEmployeePhoneProp(float durationSeconds)
+        {
+            ClearEmployeePhoneProp();
+            if (employee == null) return;
+
+            Animator empAnimator = employee.GetComponentInChildren<Animator>(true);
+            Transform rightHand = empAnimator != null && empAnimator.isHuman
+                ? empAnimator.GetBoneTransform(HumanBodyBones.RightHand)
+                : null;
+
+            GameObject root = new GameObject("Employee_CallSmartphoneProp");
+            if (rightHand != null)
+            {
+                root.transform.SetParent(rightHand, false);
+                root.transform.localPosition = new Vector3(0.015f, 0.045f, 0.030f);
+                root.transform.localRotation = Quaternion.Euler(14f, 12f, -12f);
+            }
+            else
+            {
+                root.transform.SetParent(employee.transform, false);
+                root.transform.localPosition = new Vector3(0.18f, 1.48f, 0.14f);
+                root.transform.localRotation = Quaternion.Euler(12f, -20f, 18f);
+            }
+
+            if (employeePhoneBodyMat == null)
+            {
+                Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                employeePhoneBodyMat = new Material(shader) { color = new Color(0.10f, 0.12f, 0.16f, 1f) };
+                if (employeePhoneBodyMat.HasProperty("_BaseColor"))
+                {
+                    employeePhoneBodyMat.SetColor("_BaseColor", new Color(0.10f, 0.12f, 0.16f, 1f));
+                }
+            }
+            if (employeePhoneScreenMat == null)
+            {
+                Shader unlit = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
+                employeePhoneScreenMat = new Material(unlit) { color = new Color(0.24f, 0.76f, 1.00f, 1f) };
+                if (employeePhoneScreenMat.HasProperty("_BaseColor"))
+                {
+                    employeePhoneScreenMat.SetColor("_BaseColor", new Color(0.24f, 0.76f, 1.00f, 1f));
+                }
+            }
+
+            GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            body.name = "PhoneBody";
+            body.transform.SetParent(root.transform, false);
+            body.transform.localPosition = Vector3.zero;
+            body.transform.localScale = new Vector3(0.068f, 0.132f, 0.012f);
+            Collider bodyCol = body.GetComponent<Collider>();
+            if (bodyCol != null) Destroy(bodyCol);
+            Renderer bodyRend = body.GetComponent<Renderer>();
+            if (bodyRend != null) bodyRend.sharedMaterial = employeePhoneBodyMat;
+
+            GameObject screen = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            screen.name = "PhoneScreen";
+            screen.transform.SetParent(root.transform, false);
+            screen.transform.localPosition = new Vector3(0f, 0.002f, 0.005f);
+            screen.transform.localScale = new Vector3(0.056f, 0.112f, 0.004f);
+            Collider screenCol = screen.GetComponent<Collider>();
+            if (screenCol != null) Destroy(screenCol);
+            Renderer screenRend = screen.GetComponent<Renderer>();
+            if (screenRend != null) screenRend.sharedMaterial = employeePhoneScreenMat;
+
+            employeePhoneProp = root;
+            employeePhonePropRemaining = Mathf.Max(0.6f, durationSeconds);
+        }
+
+        private void TickEmployeePhoneProp(float dt)
+        {
+            if (employeePhoneProp == null) return;
+            if (ui != null && (ui.IsPauseMenuOpen || ui.IsSettingsOpen || ui.IsTransitionFading)) return;
+
+            employeePhonePropRemaining -= dt;
+            if (employeePhonePropRemaining <= 0f || (employeeAnimation != null && !employeeAnimation.IsPlayingEvent))
+            {
+                ClearEmployeePhoneProp();
+            }
+        }
+
+        private void ClearEmployeePhoneProp(bool destroyMaterials = false)
+        {
+            employeePhonePropRemaining = 0f;
+            if (employeePhoneProp != null)
+            {
+                Destroy(employeePhoneProp);
+                employeePhoneProp = null;
+            }
+            if (destroyMaterials)
+            {
+                if (employeePhoneBodyMat != null)
+                {
+                    Destroy(employeePhoneBodyMat);
+                    employeePhoneBodyMat = null;
+                }
+                if (employeePhoneScreenMat != null)
+                {
+                    Destroy(employeePhoneScreenMat);
+                    employeePhoneScreenMat = null;
                 }
             }
         }
@@ -2601,6 +2787,7 @@ namespace EmployeeVoice
             activeMoveIsClean = false;
             activeCleanSpillId = -1;
             StopEmployeeCleaningPhase();
+            ClearEmployeePhoneProp(destroyMaterials: true);
             employeeAnimation?.SetPaused(false);
             generation++;
             personaEvaluationClient?.Dispose();

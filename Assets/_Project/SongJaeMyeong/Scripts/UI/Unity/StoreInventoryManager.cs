@@ -114,6 +114,7 @@ namespace OpenSourceTeam6.UI.Unity
         private bool isCheckoutSoundInProgress;
         private StoreCleanlinessEventController cleanlinessController;
         private StoreDailyEventsController dailyEventsController;
+        private StoreCustomerQuestionController customerQuestionController;
 
         public StoreInventoryLedger Ledger
         {
@@ -146,6 +147,7 @@ namespace OpenSourceTeam6.UI.Unity
         public int TotalRemainingStock => Ledger.TotalCurrentStock;
         public int TodayOutOfStockWalkoutCount => todayOutOfStockWalkoutCount;
         public int TodayMessyShelfWalkoutCount => todayMessyShelfWalkoutCount;
+        public StoreCustomerQuestionController CustomerQuestionController => EnsureCustomerQuestionController();
         public string SalesLogFilePath => Path.Combine(Application.persistentDataPath, DefaultSalesLogFileName);
 
         public event Action<StoreItemRecord, int> ItemSold;
@@ -179,6 +181,7 @@ namespace OpenSourceTeam6.UI.Unity
             EnsureNpcShelfProductsConfigured();
             EnsureCleanlinessController();
             EnsureDailyEventsController();
+            EnsureCustomerQuestionController();
             SyncInspectorMirror();
             SaveSalesLogToDisk();
         }
@@ -233,6 +236,8 @@ namespace OpenSourceTeam6.UI.Unity
 
                 cleanlinessController?.Initialize(this, uiController, npcPopulation);
                 dailyEventsController?.Initialize(this, uiController, npcPopulation, cleanlinessController);
+                EnsureCustomerQuestionController();
+                customerQuestionController?.Initialize(this, uiController, npcPopulation, null);
             }
 
             if (!isPlayableInGame)
@@ -489,6 +494,23 @@ namespace OpenSourceTeam6.UI.Unity
 
             dailyEventsController?.SetPlayerHoldingDrain(false);
             dailyEventsController?.SetPlayerHoldingMessyShelf(-1, false);
+
+            // 입장 후 상품 위치를 물어보는 손님을 바라볼 때 [E] 키로 몇 번 매대인지 안내 선택지 모달 열기
+            if (customerQuestionController != null &&
+                customerQuestionController.TryGetLookedAtQuestionPrompt(
+                    playerCamera,
+                    out string questionPrompt,
+                    out int questionCustomerId))
+            {
+                cleanlinessController?.StopPlayerCleaningHold();
+                SetPosPromptVisible(true, questionPrompt);
+                Keyboard kb = Keyboard.current;
+                if (kb != null && kb.eKey.wasPressedThisFrame)
+                {
+                    customerQuestionController.OpenQuestionChoiceModal(questionCustomerId);
+                }
+                return;
+            }
 
             bool lookingAtSharedPos = IsPlayerLookingAtCounter(cashRegisterTransform, counterMonitorTransform, hasWaitingCustomer);
             if (lookingAtSharedPos)
@@ -1540,6 +1562,144 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             cleanlinessController.Initialize(this, uiController, npcPopulation);
+        }
+
+        public StoreCustomerQuestionController EnsureCustomerQuestionController()
+        {
+            if (customerQuestionController == null)
+            {
+                customerQuestionController = FindAnyObjectByType<StoreCustomerQuestionController>();
+                if (customerQuestionController == null)
+                {
+                    customerQuestionController = gameObject.AddComponent<StoreCustomerQuestionController>();
+                }
+            }
+
+            customerQuestionController.Initialize(this, uiController, npcPopulation, null);
+            return customerQuestionController;
+        }
+
+        /// <summary>
+        /// 각 카테고리 실제 3D 매대 상단 중앙 좌표를 반환한다(1~7번 매대 번호표 배치용).
+        /// </summary>
+        public bool TryGetCategoryShelfTopPosition(StoreItemCategory category, out Vector3 worldPos)
+        {
+            worldPos = Vector3.zero;
+            if (!isShelfVisualsIndexed)
+            {
+                IndexSceneShelfVisuals(syncLedgerCounts: false);
+            }
+
+            // 1. 실제 매대 루트 오브젝트가 있으면 해당 렌더러 바운드 상단 중앙 우선 사용
+            string[] shelfCandidates;
+            float heightLift = 0.28f;
+            switch (category)
+            {
+                case StoreItemCategory.Drink:
+                    // WalkIn_and_Storage는 창고 벽체까지 포함할 수 있으므로 음료 상품 바운드(2단계) 우선 사용
+                    shelfCandidates = new[] { "Beverage_Fridge", "Drink_Shelf" };
+                    heightLift = 0.36f;
+                    break;
+                case StoreItemCategory.Snack:
+                    shelfCandidates = new[] { "Snack_Shelf" };
+                    break;
+                case StoreItemCategory.Ramen:
+                    shelfCandidates = new[] { "Ramen_Shelf" };
+                    break;
+                case StoreItemCategory.Daily:
+                    shelfCandidates = new[] { "DailyGoods_Shelf" };
+                    break;
+                case StoreItemCategory.IceCream:
+                    shelfCandidates = new[] { "IceCream_Freezer" };
+                    heightLift = 0.45f;
+                    break;
+                case StoreItemCategory.FreshFood:
+                    shelfCandidates = new[] { "HotFood_Showcase", "HotFood" };
+                    heightLift = 0.42f;
+                    break;
+                case StoreItemCategory.Cigarette:
+                default:
+                    shelfCandidates = Array.Empty<string>();
+                    heightLift = 0.30f;
+                    break;
+            }
+
+            for (int i = 0; i < shelfCandidates.Length; i++)
+            {
+                GameObject shelfObj = GameObject.Find(shelfCandidates[i]);
+                if (shelfObj == null) continue;
+                if (TryComputeRendererBounds(shelfObj, out Bounds bounds))
+                {
+                    worldPos = new Vector3(
+                        bounds.center.x,
+                        Mathf.Clamp(bounds.max.y + heightLift, 1.45f, 2.55f),
+                        bounds.center.z);
+                    return true;
+                }
+            }
+
+            // 2. 카테고리 실제 3D 상품들의 바운드 상단 중앙 사용 (특히 카운터 뒤 담배 진열대)
+            if (shelfVisualsByCategory.TryGetValue(category, out List<GameObject> items) && items != null && items.Count > 0)
+            {
+                bool hasBounds = false;
+                Bounds combined = default;
+                for (int i = 0; i < items.Count; i++)
+                {
+                    if (items[i] == null) continue;
+                    if (!TryComputeRendererBounds(items[i], out Bounds itemBounds)) continue;
+                    if (!hasBounds)
+                    {
+                        combined = itemBounds;
+                        hasBounds = true;
+                    }
+                    else
+                    {
+                        combined.Encapsulate(itemBounds);
+                    }
+                }
+
+                if (hasBounds)
+                {
+                    worldPos = new Vector3(
+                        combined.center.x,
+                        Mathf.Clamp(combined.max.y + heightLift, 1.45f, 2.55f),
+                        combined.center.z);
+                    return true;
+                }
+            }
+
+            // 3. 최후 폴백: 픽업 지점 상단
+            Transform pickup = ResolveOrCreateCategoryPickupTransform(category);
+            if (pickup != null)
+            {
+                worldPos = pickup.position + Vector3.up * 2.15f;
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool TryComputeRendererBounds(GameObject root, out Bounds bounds)
+        {
+            bounds = default;
+            if (root == null) return false;
+            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
+            bool found = false;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer r = renderers[i];
+                if (r == null || !r.enabled) continue;
+                if (!found)
+                {
+                    bounds = r.bounds;
+                    found = true;
+                }
+                else
+                {
+                    bounds.Encapsulate(r.bounds);
+                }
+            }
+            return found;
         }
 
         public bool RecordSale(string itemId, int quantity = 1)

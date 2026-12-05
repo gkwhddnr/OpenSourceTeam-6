@@ -1072,10 +1072,67 @@ namespace OpenSourceTeam6.UI.Unity
                     Button imgBtn = imgObj.GetComponent<Button>();
                     imgBtn.targetGraphic = bpImg;
                     imgBtn.onClick.AddListener(HandleMapFoldToggleButtonClicked);
+
+                    // 1~7번 매대 번호 뱃지를 설계도 위 해당 구역에 표시
+                    AddStoreMapShelfNumberBadges(imgObj.transform, uiFont);
                 }
             }
 
             SyncStoreMapPosition();
+        }
+
+        private static void AddStoreMapShelfNumberBadges(Transform mapImageTransform, Font font)
+        {
+            if (mapImageTransform == null) return;
+
+            (int num, float u, float v)[] pins =
+            {
+                (1, 0.205f, 0.78f), // 1번: 워크인 냉장고 (음료)
+                (2, 0.305f, 0.67f), // 2번: 스낵류
+                (3, 0.440f, 0.67f), // 3번: 라면류
+                (4, 0.575f, 0.67f), // 4번: 생필품
+                (5, 0.700f, 0.66f), // 5번: 아이스크림
+                (6, 0.650f, 0.23f), // 6번: FF·핫바류
+                (7, 0.155f, 0.34f)  // 7번: 카운터 담배
+            };
+
+            for (int i = 0; i < pins.Length; i++)
+            {
+                GameObject badgeObj = new GameObject($"ShelfBadge_{pins[i].num}", typeof(RectTransform), typeof(Image), typeof(Outline));
+                badgeObj.transform.SetParent(mapImageTransform, false);
+
+                RectTransform rt = badgeObj.GetComponent<RectTransform>();
+                rt.anchorMin = new Vector2(pins[i].u, pins[i].v);
+                rt.anchorMax = new Vector2(pins[i].u, pins[i].v);
+                rt.pivot = new Vector2(0.5f, 0.5f);
+                rt.anchoredPosition = Vector2.zero;
+                rt.sizeDelta = new Vector2(44f, 24f);
+
+                Image bg = badgeObj.GetComponent<Image>();
+                bg.color = new Color(0.08f, 0.14f, 0.24f, 0.94f);
+                bg.raycastTarget = false;
+
+                Outline outline = badgeObj.GetComponent<Outline>();
+                outline.effectColor = new Color(0.98f, 0.78f, 0.24f, 0.95f);
+                outline.effectDistance = new Vector2(1.5f, -1.5f);
+
+                GameObject txtObj = new GameObject("Label", typeof(RectTransform), typeof(Text));
+                txtObj.transform.SetParent(badgeObj.transform, false);
+                RectTransform txtRt = txtObj.GetComponent<RectTransform>();
+                txtRt.anchorMin = Vector2.zero;
+                txtRt.anchorMax = Vector2.one;
+                txtRt.offsetMin = Vector2.zero;
+                txtRt.offsetMax = Vector2.zero;
+
+                Text txt = txtObj.GetComponent<Text>();
+                txt.font = font;
+                txt.text = $"{pins[i].num}번";
+                txt.fontSize = 14;
+                txt.fontStyle = FontStyle.Bold;
+                txt.color = new Color(1.00f, 0.90f, 0.42f, 1f);
+                txt.alignment = TextAnchor.MiddleCenter;
+                txt.raycastTarget = false;
+            }
         }
 
         private void ApplyStoreMapFoldState()

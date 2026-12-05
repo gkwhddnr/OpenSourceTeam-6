@@ -106,12 +106,15 @@ namespace OpenSourceTeam6.Customers.Unity
             public int DesiredProductIndex = -1;
             public NpcSearchOrder SearchOrder;
             public bool SeekingHelp;
+            public Transform PreferredQuestionTarget;
             public Transform QuestionTarget;
             public Vector3 QuestionTargetPosition;
             public Vector3 QuestionApproach;
             public float QuestionTravelSeconds;
             public bool QuestionAsked;
             public bool QuestionAnsweredUnavailable;
+            public bool QuestionTimeoutPaused;
+            public bool DebugForced;
             public bool DemoQuestion;
             public float QuestionSeconds;
             public float FollowDirectionsAt;
@@ -288,6 +291,218 @@ namespace OpenSourceTeam6.Customers.Unity
         }
 
         public bool IsProductQuestionPending(int customerId) => FindPendingQuestion(customerId) != null;
+
+        public Transform PlayerQuestionTarget => playerQuestionTarget;
+        public Transform EmployeeQuestionTarget => employeeQuestionTarget;
+
+        public void SetQuestionTargets(Transform playerTarget, Transform employeeTarget)
+        {
+            if (playerTarget != null) playerQuestionTarget = playerTarget;
+            if (employeeTarget != null) employeeQuestionTarget = employeeTarget;
+        }
+
+        public void SetQuestionTimeout(float seconds)
+        {
+            questionTimeout = Mathf.Max(5f, seconds);
+        }
+
+        public bool TryGetPendingQuestionDetails(
+            int customerId,
+            out ProductCategory category,
+            out string productName,
+            out Transform customerTransform,
+            out Transform respondent,
+            out bool isInStock,
+            out float remainingSeconds)
+        {
+            category = ProductCategory.Drink;
+            productName = string.Empty;
+            customerTransform = null;
+            respondent = null;
+            isInStock = false;
+            remainingSeconds = 0f;
+
+            AgentRun customer = FindPendingQuestion(customerId);
+            if (customer == null || customer.Agent == null) return false;
+
+            customerTransform = customer.Agent.transform;
+            respondent = customer.QuestionTarget;
+            remainingSeconds = Mathf.Max(0f, questionTimeout - customer.QuestionSeconds);
+
+            if (!customer.DemoQuestion && products != null &&
+                customer.DesiredProductIndex >= 0 && customer.DesiredProductIndex < products.Length)
+            {
+                ProductOption desired = products[customer.DesiredProductIndex];
+                category = desired.category;
+                productName = desired.productName ?? string.Empty;
+                isInStock = IsProductInStock(desired);
+            }
+            else
+            {
+                productName = demoMissingProductName ?? string.Empty;
+            }
+
+            return true;
+        }
+
+        public void SetQuestionTimeoutPaused(int customerId, bool paused)
+        {
+            AgentRun customer = FindPendingQuestion(customerId);
+            if (customer != null)
+            {
+                customer.QuestionTimeoutPaused = paused;
+            }
+        }
+
+        public bool TryAnswerPlayerShelfChoice(
+            int customerId,
+            ProductCategory chosenCategory,
+            out bool matchedCategory,
+            out bool inStock,
+            out Transform pickupLocation)
+        {
+            matchedCategory = false;
+            inStock = false;
+            pickupLocation = null;
+
+            AgentRun customer = FindPendingQuestion(customerId);
+            if (IsPaused || customer == null) return false;
+
+            customer.QuestionTimeoutPaused = false;
+            if (!customer.DemoQuestion && products != null &&
+                customer.DesiredProductIndex >= 0 && customer.DesiredProductIndex < products.Length)
+            {
+                ProductOption desired = products[customer.DesiredProductIndex];
+                matchedCategory = desired.category == chosenCategory;
+                inStock = IsProductInStock(desired);
+                if (matchedCategory && inStock)
+                {
+                    pickupLocation = desired.pickupLocation != null ? desired.pickupLocation : shelf;
+                }
+            }
+
+            if (matchedCategory && inStock && pickupLocation != null)
+            {
+                customer.AnswerLocation = pickupLocation;
+                customer.QuestionAnsweredUnavailable = false;
+                customer.FollowDirectionsAt = 0f;
+                customer.QuestionSeconds = Mathf.Max(customer.QuestionSeconds, QuestionAnimationSeconds);
+            }
+            else
+            {
+                customer.AnswerLocation = null;
+                customer.QuestionAnsweredUnavailable = true;
+                customer.QuestionSeconds = Mathf.Max(customer.QuestionSeconds, QuestionAnimationSeconds);
+            }
+
+            CompletedProductQuestions++;
+            return true;
+        }
+
+        public bool TryResolveProductQuestionByEmployee(
+            int customerId,
+            out Transform pickupLocation,
+            out bool inStock)
+        {
+            pickupLocation = null;
+            inStock = false;
+
+            AgentRun customer = FindPendingQuestion(customerId);
+            if (IsPaused || customer == null) return false;
+
+            customer.QuestionTimeoutPaused = false;
+            if (!customer.DemoQuestion && products != null &&
+                customer.DesiredProductIndex >= 0 && customer.DesiredProductIndex < products.Length)
+            {
+                ProductOption desired = products[customer.DesiredProductIndex];
+                inStock = IsProductInStock(desired);
+                if (inStock)
+                {
+                    pickupLocation = desired.pickupLocation != null ? desired.pickupLocation : shelf;
+                }
+            }
+
+            customer.AnswerLocation = pickupLocation;
+            customer.QuestionAnsweredUnavailable = pickupLocation == null;
+            if (pickupLocation != null)
+            {
+                customer.FollowDirectionsAt = customer.QuestionSeconds + 0.75f;
+            }
+            else
+            {
+                customer.QuestionSeconds = Mathf.Max(customer.QuestionSeconds, QuestionAnimationSeconds);
+            }
+
+            CompletedProductQuestions++;
+            return true;
+        }
+
+        public bool TrySpawnQuestionCustomer(bool? preferPlayer = null)
+        {
+            if (customerPrefab == null || leftSidewalkZone == null || rightSidewalkZone == null || entrance == null)
+                return false;
+
+            NavMeshAgent template = customerPrefab.GetComponent<NavMeshAgent>();
+            if (template == null) return false;
+
+            var filter = NpcNavigation.FilterFor(template);
+            bool fromLeft = UnityEngine.Random.value < 0.5f;
+            Transform spawnZone = fromLeft ? leftSidewalkZone : rightSidewalkZone;
+            Transform destinationZone = fromLeft ? rightSidewalkZone : leftSidewalkZone;
+
+            if (!NpcNavigation.TrySampleZone(spawnZone.position, sidewalkZoneSize, filter, SpawnOccupied, out Vector3 spawn, out _))
+            {
+                if (!NpcNavigation.TrySampleZone(spawnZone.position, sidewalkZoneSize, filter, null, out spawn, out _))
+                {
+                    return false;
+                }
+            }
+
+            if (!NpcNavigation.TrySampleZone(destinationZone.position, sidewalkZoneSize, filter, null, out Vector3 destination, out _))
+            {
+                destination = destinationZone.position;
+            }
+
+            var instance = Instantiate(customerPrefab, spawn, spawnZone.rotation, transform);
+            NavMeshAgent agent = instance.GetComponent<NavMeshAgent>();
+            if (agent == null || !agent.isOnNavMesh)
+            {
+                Dispose(agent);
+                return false;
+            }
+
+            int id = ++nextId;
+            instance.name = $"손님 {id} (질문)";
+            agent.avoidancePriority = 35 + id % 26;
+            agent.radius = Mathf.Min(agent.radius, 0.26f);
+            agent.stoppingDistance = Mathf.Min(agent.stoppingDistance, 0.1f);
+            agent.speed = GetTravelSpeed(customerSpeed, false);
+
+            if (characterRoster != null)
+            {
+                var fallback = instance.GetComponentInChildren<NpcCharacterAnimation>();
+                var visual = characterRoster.ApplyRandom(instance.transform, fallback);
+                if (requireRosterCharacter && (visual == null || visual == fallback))
+                {
+                    Dispose(agent);
+                    return false;
+                }
+            }
+
+            var run = new AgentRun(agent, Role.Customer, id, destination, isRunner: false)
+            {
+                ShoppingStyle = ShoppingStyle.AskForLocation,
+                DebugForced = true
+            };
+
+            if (preferPlayer.HasValue)
+            {
+                run.PreferredQuestionTarget = preferPlayer.Value ? playerQuestionTarget : employeeQuestionTarget;
+            }
+
+            customers.Add(run);
+            return true;
+        }
 
         public bool TryResolveProductQuestion(int customerId, Transform respondent, out Transform pickupLocation)
         {
@@ -1314,9 +1529,13 @@ namespace OpenSourceTeam6.Customers.Unity
             if (customer.Animation != null && customer.QuestionTarget != null)
                 FaceInteraction(customer.Agent, customer.QuestionTarget.position, elapsed);
             if (customer.QuestionSeconds >= Mathf.Max(minimumQuestionTime, customer.FollowDirectionsAt) &&
-                customer.AnswerLocation != null && IsProductInStock(products[customer.DesiredProductIndex]) &&
-                TryReserveSpecificProduct(customer, customer.DesiredProductIndex))
+                customer.AnswerLocation != null && IsProductInStock(products[customer.DesiredProductIndex]))
             {
+                if (!TryReserveSpecificProduct(customer, customer.DesiredProductIndex))
+                {
+                    customer.ProductIndex = customer.DesiredProductIndex;
+                    customer.Product = products[customer.DesiredProductIndex];
+                }
                 ProductOption product = customer.Product;
                 product.pickupLocation = customer.AnswerLocation;
                 customer.Product = product;
@@ -1324,7 +1543,8 @@ namespace OpenSourceTeam6.Customers.Unity
             }
             if (customer.QuestionAnsweredUnavailable && customer.QuestionSeconds >= minimumQuestionTime)
                 return LeaveWithoutPurchase(customer);
-            customer.QuestionSeconds += elapsed;
+            if (!customer.QuestionTimeoutPaused)
+                customer.QuestionSeconds += elapsed;
             if (customer.QuestionSeconds < questionTimeout) return Result.Running;
             NotifyLeftWithoutDesiredStock(customer);
             return LeaveWithoutPurchase(customer);
@@ -1336,6 +1556,14 @@ namespace OpenSourceTeam6.Customers.Unity
             if (target != null && target.gameObject.activeInHierarchy &&
                 (target.position - customer.QuestionTargetPosition).sqrMagnitude < 0.6f * 0.6f)
                 return true;
+
+            if (customer.PreferredQuestionTarget != null && customer.PreferredQuestionTarget.gameObject.activeInHierarchy)
+            {
+                Transform other = customer.PreferredQuestionTarget == playerQuestionTarget
+                    ? employeeQuestionTarget
+                    : playerQuestionTarget;
+                return TrySetQuestionApproach(customer, customer.PreferredQuestionTarget) || TrySetQuestionApproach(customer, other);
+            }
 
             bool playerCloser = playerQuestionTarget != null && (employeeQuestionTarget == null ||
                 (playerQuestionTarget.position - customer.Agent.transform.position).sqrMagnitude <
@@ -1558,8 +1786,23 @@ namespace OpenSourceTeam6.Customers.Unity
 
         private void TrimPopulation(List<AgentRun> group, int target)
         {
-            while (group.Count > target)
-                RemoveAgent(group, group.Count - 1);
+            if (target <= 0)
+            {
+                while (group.Count > 0)
+                    RemoveAgent(group, group.Count - 1);
+                return;
+            }
+
+            int nonForcedCount = 0;
+            for (int i = 0; i < group.Count; i++)
+                if (!group[i].DebugForced) nonForcedCount++;
+
+            for (int i = group.Count - 1; i >= 0 && nonForcedCount > target; i--)
+            {
+                if (group[i].DebugForced) continue;
+                RemoveAgent(group, i);
+                nonForcedCount--;
+            }
         }
 
         private void RemoveAgent(List<AgentRun> group, int index)

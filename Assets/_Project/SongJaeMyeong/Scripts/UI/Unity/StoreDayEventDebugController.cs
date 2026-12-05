@@ -1,4 +1,5 @@
 using System;
+using OpenSourceTeam6.Customers.Unity;
 using OpenSourceTeam6.UI.Core;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -22,6 +23,7 @@ namespace OpenSourceTeam6.UI.Unity
         private StoreUiSessionController uiController;
         private StoreInventoryManager inventoryManager;
         private StoreDailyEventsController dailyEvents;
+        private NpcPopulationController npcPopulation;
 
         private GameObject debugCanvasObj;
         private GameObject hintBadgeObj;
@@ -165,6 +167,43 @@ namespace OpenSourceTeam6.UI.Unity
         [ContextMenu("Debug/Toggle HQ Auditor (Day 7)")]
         public void DebugToggleAuditor() => TriggerEventSafe(DailyEventType.HqAuditor, autoClose: false);
 
+        [ContextMenu("Debug/Spawn Question Customer")]
+        public void DebugSpawnQuestionCustomer() => SpawnQuestionCustomer(preferPlayer: null);
+
+        private void SpawnQuestionCustomer(bool? preferPlayer)
+        {
+            ResolveDependencies();
+            if (uiController == null) return;
+
+            if (uiController.CurrentMode != UiScreenMode.InGame)
+            {
+                uiController.JumpToDayForDebug(1);
+                ResolveDependencies();
+            }
+
+            inventoryManager?.EnsureCustomerQuestionController();
+            if (npcPopulation == null)
+            {
+                npcPopulation = FindAnyObjectByType<NpcPopulationController>();
+            }
+
+            if (npcPopulation != null && npcPopulation.TrySpawnQuestionCustomer(preferPlayer))
+            {
+                string targetLabel = !preferPlayer.HasValue
+                    ? "자동(가까운 대상)"
+                    : (preferPlayer.Value ? "사장님" : "알바생");
+                uiController.PushCommandFeedback(
+                    new VoiceCommandFeedback(
+                        CommandFeedbackKind.Info,
+                        string.Empty,
+                        "DEBUG_QUESTION_CUSTOMER",
+                        $"[디버그] 질문 손님({targetLabel} 문의)이 매장 밖에서 입장합니다!"),
+                    playFeedbackSfx: false);
+                ClosePanel();
+            }
+            RefreshStatusView();
+        }
+
         private void JumpToDay(int dayNumber)
         {
             ResolveDependencies();
@@ -263,6 +302,7 @@ namespace OpenSourceTeam6.UI.Unity
         {
             if (uiController == null) uiController = GetComponent<StoreUiSessionController>() ?? FindAnyObjectByType<StoreUiSessionController>();
             if (inventoryManager == null) inventoryManager = FindAnyObjectByType<StoreInventoryManager>();
+            if (npcPopulation == null) npcPopulation = FindAnyObjectByType<NpcPopulationController>();
             if (dailyEvents == null)
             {
                 dailyEvents = FindAnyObjectByType<StoreDailyEventsController>();
@@ -361,7 +401,7 @@ namespace OpenSourceTeam6.UI.Unity
             panelRt.anchorMax = new Vector2(0.5f, 0.5f);
             panelRt.pivot = new Vector2(0.5f, 0.5f);
             panelRt.anchoredPosition = Vector2.zero;
-            panelRt.sizeDelta = new Vector2(880f, 592f);
+            panelRt.sizeDelta = new Vector2(880f, 650f);
 
             // Title bar
             Text title = CreateLabel("Title", panelRootObj.transform, uiFont, "일차 · 이벤트 디버그 컨트롤러  (F8 / Esc 닫기)", 22, new Color(0.32f, 0.94f, 0.80f, 1f), TextAnchor.MiddleLeft);
@@ -427,17 +467,25 @@ namespace OpenSourceTeam6.UI.Unity
             Button audBtn = CreatePanelButton(panelRootObj.transform, uiFont, "[7일] 감사관 켜기 (OFF)", new Vector2(24f + (evW + evGap) * 2f, -388f), new Vector2(evW, 48f), new Color(0.32f, 0.26f, 0.52f, 1f), () => TriggerEventSafe(DailyEventType.HqAuditor, autoClose: false));
             auditorToggleButtonText = audBtn.GetComponentInChildren<Text>(true);
 
-            // Section 4: 3D Ending Cinematics Quick Preview
-            Text sec3 = CreateLabel("Sec3", panelRootObj.transform, uiFont, "3) 3D 시네마틱 엔딩 즉시 미리보기  ([1/2/3] 카메라 전환 · [Space] 자동/수동 · [R] 폭탄 재폭파)", 16, new Color(0.98f, 0.86f, 0.56f, 1f), TextAnchor.MiddleLeft);
-            SetAnchoredRect(sec3.rectTransform, new Vector2(24f, -452f), new Vector2(832f, 24f));
+            // Row D (상시 질문 손님 유형 테스트)
+            CreatePanelButton(panelRootObj.transform, uiFont, "[질문] 손님 입장 (사장 문의)", new Vector2(24f, -446f), new Vector2(evW, 48f), new Color(0.12f, 0.44f, 0.56f, 1f), () => SpawnQuestionCustomer(preferPlayer: true));
+            CreatePanelButton(panelRootObj.transform, uiFont, "[질문] 손님 입장 (알바 문의)", new Vector2(24f + (evW + evGap) * 1f, -446f), new Vector2(evW, 48f), new Color(0.16f, 0.48f, 0.42f, 1f), () => SpawnQuestionCustomer(preferPlayer: false));
+            CreatePanelButton(panelRootObj.transform, uiFont, "[질문] 손님 입장 (자동)", new Vector2(24f + (evW + evGap) * 2f, -446f), new Vector2(evW, 48f), new Color(0.24f, 0.36f, 0.54f, 1f), () => SpawnQuestionCustomer(preferPlayer: null));
 
-            CreatePanelButton(panelRootObj.transform, uiFont, "진엔딩 (억만장자 · 7일차)", new Vector2(24f, -482f), new Vector2(evW, 44f), new Color(0.68f, 0.50f, 0.12f, 1f), () => PreviewEnding(StoreEndingType.NormalEnding1_SuccessLowStress));
-            CreatePanelButton(panelRootObj.transform, uiFont, "알바 폭주 (폭탄 · 스트레스100)", new Vector2(24f + (evW + evGap) * 1f, -482f), new Vector2(evW, 44f), new Color(0.72f, 0.16f, 0.16f, 1f), () => PreviewEnding(StoreEndingType.BadEnding2_StressOverflow));
-            CreatePanelButton(panelRootObj.transform, uiFont, "방화범 엔딩 (매장 전소)", new Vector2(24f + (evW + evGap) * 2f, -482f), new Vector2(evW, 44f), new Color(0.66f, 0.24f, 0.08f, 1f), () => PreviewEnding(StoreEndingType.BadEnding3_Arsonist));
+            // Section 4: 3D Ending Cinematics Quick Preview
+            Text sec3 = CreateLabel("Sec3", panelRootObj.transform, uiFont, "3) 3D 시네마틱 엔딩 즉시 미리보기  ([1/2/3] 카메라 전환 · [Space] 자동/수동 · [R] 다시 재생)", 16, new Color(0.98f, 0.86f, 0.56f, 1f), TextAnchor.MiddleLeft);
+            SetAnchoredRect(sec3.rectTransform, new Vector2(24f, -510f), new Vector2(832f, 24f));
+
+            float endW = 200f;
+            float endGap = 10f;
+            CreatePanelButton(panelRootObj.transform, uiFont, "진엔딩 (억만장자)", new Vector2(24f, -540f), new Vector2(endW, 44f), new Color(0.68f, 0.50f, 0.12f, 1f), () => PreviewEnding(StoreEndingType.NormalEnding1_SuccessLowStress));
+            CreatePanelButton(panelRootObj.transform, uiFont, "매출 실패 (양복 총살)", new Vector2(24f + (endW + endGap) * 1f, -540f), new Vector2(endW, 44f), new Color(0.24f, 0.22f, 0.36f, 1f), () => PreviewEnding(StoreEndingType.BadEnding1_TargetShortfall));
+            CreatePanelButton(panelRootObj.transform, uiFont, "알바 폭주 (폭탄)", new Vector2(24f + (endW + endGap) * 2f, -540f), new Vector2(endW, 44f), new Color(0.72f, 0.16f, 0.16f, 1f), () => PreviewEnding(StoreEndingType.BadEnding2_StressOverflow));
+            CreatePanelButton(panelRootObj.transform, uiFont, "방화범 (매장 전소)", new Vector2(24f + (endW + endGap) * 3f, -540f), new Vector2(endW, 44f), new Color(0.66f, 0.24f, 0.08f, 1f), () => PreviewEnding(StoreEndingType.BadEnding3_Arsonist));
 
             // Bottom status strip
             statusText = CreateLabel("StatusText", panelRootObj.transform, uiFont, "", 15, new Color(0.86f, 0.92f, 0.98f, 1f), TextAnchor.MiddleLeft);
-            SetAnchoredRect(statusText.rectTransform, new Vector2(24f, -538f), new Vector2(832f, 38f));
+            SetAnchoredRect(statusText.rectTransform, new Vector2(24f, -596f), new Vector2(832f, 38f));
 
             panelRootObj.SetActive(false);
         }
