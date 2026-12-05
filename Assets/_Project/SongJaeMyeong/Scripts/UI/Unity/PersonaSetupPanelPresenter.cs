@@ -1,10 +1,13 @@
 using System;
 using System.Collections;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using OpenSourceTeam6.UI.Core;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace OpenSourceTeam6.UI.Unity
@@ -15,6 +18,7 @@ namespace OpenSourceTeam6.UI.Unity
     /// 프리셋 1~3번 불러오기, 랜덤 생성, 이름·성격(1~50자) 직접 입력,
     /// 채용 확정 전 비동기 AI 이력서 심사(Gateway / 로컬 밸런스) 및 1일차 시작 확정을 담당한다.
     /// </summary>
+    [DefaultExecutionOrder(100)]
     public sealed class PersonaSetupPanelPresenter : MonoBehaviour
     {
         [SerializeField] private GameObject _panelRoot;
@@ -53,6 +57,8 @@ namespace OpenSourceTeam6.UI.Unity
         private bool _hasVerifiedEvaluation;
         private string _verifiedEvaluationSignature = string.Empty;
         private EmployeePersonaSetupData _verifiedPersonaData;
+        private KoreanImeInputFieldHelper _nameInputHelper;
+        private KoreanImeInputFieldHelper _traitInputHelper;
 
         public bool IsVisible => (_panelRoot != null ? _panelRoot : gameObject).activeSelf;
         public bool IsEvaluating => _isEvaluating;
@@ -80,6 +86,7 @@ namespace OpenSourceTeam6.UI.Unity
 
         private void OnEnable()
         {
+            KoreanImeInputFieldHelper.ClearAndDisableIme();
             ConfigureInputFields();
             EnsureRuntimeStatusTextAndButtonLabel();
             ApplyCrispPaperTypography();
@@ -93,6 +100,8 @@ namespace OpenSourceTeam6.UI.Unity
             else
             {
                 RefreshCounterAndWage();
+                _nameInputHelper?.SyncSnapshot();
+                _traitInputHelper?.SyncSnapshot();
             }
 
             if (_preset1Button != null)
@@ -118,11 +127,13 @@ namespace OpenSourceTeam6.UI.Unity
             if (_nameInputField != null)
             {
                 _nameInputField.onValueChanged.AddListener(HandleNameValueChanged);
+                _nameInputField.onSubmit.AddListener(HandleInputFieldSubmitted);
             }
 
             if (_traitInputField != null)
             {
                 _traitInputField.onValueChanged.AddListener(HandleTraitValueChanged);
+                _traitInputField.onSubmit.AddListener(HandleInputFieldSubmitted);
             }
 
             if (_confirmStartButton != null)
@@ -133,6 +144,9 @@ namespace OpenSourceTeam6.UI.Unity
 
         private void OnDisable()
         {
+            _nameInputHelper?.Dispose();
+            _traitInputHelper?.Dispose();
+            KoreanImeInputFieldHelper.ClearAndDisableIme();
             CancelPendingEvaluation();
 
             if (_preset1Button != null)
@@ -158,11 +172,13 @@ namespace OpenSourceTeam6.UI.Unity
             if (_nameInputField != null)
             {
                 _nameInputField.onValueChanged.RemoveListener(HandleNameValueChanged);
+                _nameInputField.onSubmit.RemoveListener(HandleInputFieldSubmitted);
             }
 
             if (_traitInputField != null)
             {
                 _traitInputField.onValueChanged.RemoveListener(HandleTraitValueChanged);
+                _traitInputField.onSubmit.RemoveListener(HandleInputFieldSubmitted);
             }
 
             if (_confirmStartButton != null)
@@ -171,11 +187,38 @@ namespace OpenSourceTeam6.UI.Unity
             }
         }
 
+        private void Update()
+        {
+            _nameInputHelper?.TickUpdate();
+            _traitInputHelper?.TickUpdate();
+            if (!IsAnyInputFieldFocused())
+            {
+                KoreanImeInputFieldHelper.ClearAndDisableIme();
+            }
+        }
+
+        private void LateUpdate()
+        {
+            _nameInputHelper?.TickLateUpdate();
+            _traitInputHelper?.TickLateUpdate();
+            if (!IsAnyInputFieldFocused())
+            {
+                KoreanImeInputFieldHelper.SetImeCompositionMode(IMECompositionMode.Off);
+            }
+        }
+
+        private bool IsAnyInputFieldFocused()
+        {
+            return (_nameInputField != null && _nameInputField.isFocused) ||
+                   (_traitInputField != null && _traitInputField.isFocused);
+        }
+
         public void SetVisible(bool isVisible)
         {
             if (!isVisible)
             {
                 CancelPendingEvaluation();
+                KoreanImeInputFieldHelper.ClearAndDisableIme();
             }
 
             GameObject target = _panelRoot != null ? _panelRoot : gameObject;
@@ -192,6 +235,10 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     ApplyCandidate(EmployeePersonaPresets.CreatePreset1());
                     _initializedDefault = true;
+                }
+                else if (!IsAnyInputFieldFocused())
+                {
+                    KoreanImeInputFieldHelper.ClearAndDisableIme();
                 }
                 RefreshCounterAndWage();
             }
@@ -242,15 +289,26 @@ namespace OpenSourceTeam6.UI.Unity
                 : EmployeePersonaPresets.DefaultHourlyWageWon;
             _currentEvaluationSummary = candidate.EvaluationSummary ?? string.Empty;
 
+            if (!IsAnyInputFieldFocused())
+            {
+                KoreanImeInputFieldHelper.ClearAndDisableIme();
+            }
+
             if (_nameInputField != null)
             {
                 _nameInputField.SetTextWithoutNotify(candidate.EmployeeName);
+                _nameInputHelper?.ResetFocusTracking();
+                _nameInputField.ForceLabelUpdate();
+                _nameInputHelper?.SyncSnapshot();
             }
 
             if (_traitInputField != null)
             {
                 string clamped = EmployeePersonaPresets.ClampTraitInput(candidate.PersonalityTraits);
                 _traitInputField.SetTextWithoutNotify(clamped);
+                _traitInputHelper?.ResetFocusTracking();
+                _traitInputField.ForceLabelUpdate();
+                _traitInputHelper?.SyncSnapshot();
             }
 
             RefreshCounterAndWage();
@@ -262,11 +320,64 @@ namespace OpenSourceTeam6.UI.Unity
             if (_nameInputField != null)
             {
                 _nameInputField.characterLimit = EmployeePersonaPresets.MaxNameLength;
+                _nameInputHelper ??= new KoreanImeInputFieldHelper(
+                    _nameInputField,
+                    placeCaretAtEndOnFocus: true,
+                    normalizeNewlinesToSpace: false);
+                _nameInputHelper.ConfigureField();
+                _nameInputHelper.Attach();
+                _nameInputHelper.SyncSnapshot();
             }
 
             if (_traitInputField != null)
             {
                 _traitInputField.characterLimit = EmployeePersonaPresets.MaxTraitLength;
+                _traitInputHelper ??= new KoreanImeInputFieldHelper(
+                    _traitInputField,
+                    placeCaretAtEndOnFocus: true,
+                    normalizeNewlinesToSpace: true);
+                _traitInputHelper.ConfigureField();
+                _traitInputHelper.Attach();
+                _traitInputHelper.SyncSnapshot();
+            }
+
+            DisableNavigation(_preset1Button);
+            DisableNavigation(_preset2Button);
+            DisableNavigation(_preset3Button);
+            DisableNavigation(_randomButton);
+            DisableNavigation(_confirmStartButton);
+        }
+
+        private static void DisableNavigation(Selectable selectable)
+        {
+            if (selectable == null)
+            {
+                return;
+            }
+
+            Navigation nav = selectable.navigation;
+            nav.mode = Navigation.Mode.None;
+            selectable.navigation = nav;
+        }
+
+        private void HandleInputFieldSubmitted(string _)
+        {
+            EventSystem es = EventSystem.current;
+            if (es == null || es.alreadySelecting)
+            {
+                return;
+            }
+
+            GameObject selected = es.currentSelectedGameObject;
+            if (selected == null)
+            {
+                return;
+            }
+
+            if ((_nameInputField != null && selected == _nameInputField.gameObject) ||
+                (_traitInputField != null && selected == _traitInputField.gameObject))
+            {
+                es.SetSelectedGameObject(null);
             }
         }
 
@@ -288,6 +399,9 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             Canvas.ForceUpdateCanvases();
+
+            EnlargeInputFieldsForReadability();
+            AdjustPresetRowSpacingForLargerLabels();
 
             Text[] allTexts = root.GetComponentsInChildren<Text>(true);
             for (int i = 0; i < allTexts.Length; i++)
@@ -320,18 +434,189 @@ namespace OpenSourceTeam6.UI.Unity
                     continue;
                 }
 
+                ResolveEnlarged1xLabelMetrics(
+                    txt,
+                    currentRect.width,
+                    currentRect.height,
+                    out int target1xFontSize,
+                    out float targetWidth,
+                    out float targetHeight);
+
                 // 현재 화면상 위치를 그대로 유지하면서 2x 해상도 아틀라스로 렌더링
                 Vector3 worldCenter = rt.TransformPoint(currentRect.center);
                 rt.anchorMin = new Vector2(0.5f, 0.5f);
                 rt.anchorMax = new Vector2(0.5f, 0.5f);
                 rt.pivot = new Vector2(0.5f, 0.5f);
-                rt.sizeDelta = new Vector2(currentRect.width * 2f, currentRect.height * 2f);
+                rt.sizeDelta = new Vector2(targetWidth * 2f, targetHeight * 2f);
                 rt.localScale = new Vector3(0.5f, 0.5f, 1f);
                 rt.position = worldCenter;
-                txt.fontSize = Mathf.Max(24, txt.fontSize * 2);
+                txt.fontSize = Mathf.Max(24, target1xFontSize * 2);
             }
 
             _appliedCrispTypography = true;
+        }
+
+        private void EnlargeInputFieldsForReadability()
+        {
+            if (_nameInputField != null)
+            {
+                if (_nameInputField.textComponent != null)
+                {
+                    _nameInputField.textComponent.fontStyle = FontStyle.Normal;
+                    _nameInputField.textComponent.fontSize = Mathf.Max(_nameInputField.textComponent.fontSize, 28);
+                    _nameInputField.textComponent.supportRichText = false;
+                    _nameInputField.textComponent.horizontalOverflow = HorizontalWrapMode.Overflow;
+                    _nameInputField.textComponent.verticalOverflow = VerticalWrapMode.Overflow;
+                }
+
+                if (_nameInputField.placeholder is Text namePlaceholder)
+                {
+                    namePlaceholder.fontStyle = FontStyle.Italic;
+                    namePlaceholder.fontSize = Mathf.Max(namePlaceholder.fontSize, 24);
+                }
+
+                if (_nameInputField.transform.parent is RectTransform nameBorderRt && nameBorderRt.sizeDelta.y < 56f)
+                {
+                    nameBorderRt.sizeDelta = new Vector2(nameBorderRt.sizeDelta.x, 56f);
+                }
+            }
+
+            if (_traitInputField != null)
+            {
+                if (_traitInputField.textComponent != null)
+                {
+                    _traitInputField.textComponent.fontStyle = FontStyle.Normal;
+                    _traitInputField.textComponent.fontSize = Mathf.Max(_traitInputField.textComponent.fontSize, 26);
+                    _traitInputField.textComponent.lineSpacing = 1.24f;
+                    _traitInputField.textComponent.supportRichText = false;
+                    _traitInputField.textComponent.horizontalOverflow = HorizontalWrapMode.Wrap;
+                    _traitInputField.textComponent.verticalOverflow = VerticalWrapMode.Truncate;
+                }
+
+                if (_traitInputField.placeholder is Text traitPlaceholder)
+                {
+                    traitPlaceholder.fontStyle = FontStyle.Italic;
+                    traitPlaceholder.fontSize = Mathf.Max(traitPlaceholder.fontSize, 22);
+                }
+
+                if (_traitInputField.transform.parent is RectTransform traitBorderRt && traitBorderRt.sizeDelta.y < 170f)
+                {
+                    traitBorderRt.sizeDelta = new Vector2(traitBorderRt.sizeDelta.x, 170f);
+                }
+            }
+
+            Canvas.ForceUpdateCanvases();
+            if (_nameInputField != null)
+            {
+                _nameInputField.ForceLabelUpdate();
+            }
+
+            if (_traitInputField != null)
+            {
+                _traitInputField.ForceLabelUpdate();
+            }
+        }
+
+        private void AdjustPresetRowSpacingForLargerLabels()
+        {
+            Button[] presetBtns = { _preset1Button, _preset2Button, _preset3Button };
+            float[] targetXs = { 130f, 190f, 250f };
+
+            if (_preset1Button != null)
+            {
+                RectTransform p1Rt = _preset1Button.GetComponent<RectTransform>();
+                if (p1Rt != null && p1Rt.anchoredPosition.x < 126f)
+                {
+                    for (int i = 0; i < presetBtns.Length; i++)
+                    {
+                        if (presetBtns[i] == null) continue;
+                        RectTransform rt = presetBtns[i].GetComponent<RectTransform>();
+                        if (rt != null)
+                        {
+                            rt.anchoredPosition = new Vector2(targetXs[i], rt.anchoredPosition.y);
+                        }
+                    }
+                }
+            }
+        }
+
+        private static void ResolveEnlarged1xLabelMetrics(
+            Text txt,
+            float currentWidth,
+            float currentHeight,
+            out int target1xFontSize,
+            out float targetWidth,
+            out float targetHeight)
+        {
+            targetWidth = currentWidth;
+            targetHeight = currentHeight;
+
+            string objName = txt.gameObject.name;
+            string parentName = txt.transform.parent != null ? txt.transform.parent.name : string.Empty;
+            string grandParentName = txt.transform.parent != null && txt.transform.parent.parent != null
+                ? txt.transform.parent.parent.name
+                : string.Empty;
+
+            switch (objName)
+            {
+                case "ResumeDaySubHeader":
+                    target1xFontSize = Mathf.Max(txt.fontSize, 20);
+                    targetHeight = Mathf.Max(currentHeight, 30f);
+                    return;
+                case "ResumeTitleText":
+                    target1xFontSize = Mathf.Max(txt.fontSize, 44);
+                    targetHeight = Mathf.Max(currentHeight, 56f);
+                    return;
+                case "PresetRowLabel":
+                    target1xFontSize = Mathf.Max(txt.fontSize, 22);
+                    targetWidth = Mathf.Max(currentWidth, 128f);
+                    targetHeight = Mathf.Max(currentHeight, 40f);
+                    return;
+                case "NameLabel":
+                    target1xFontSize = Mathf.Max(txt.fontSize, 24);
+                    targetHeight = Mathf.Max(currentHeight, 32f);
+                    return;
+                case "WageLabel":
+                    target1xFontSize = Mathf.Max(txt.fontSize, 23);
+                    targetHeight = Mathf.Max(currentHeight, 32f);
+                    return;
+                case "HourlyWageValueText":
+                    target1xFontSize = Mathf.Max(txt.fontSize, 24);
+                    return;
+                case "TraitLabel":
+                    target1xFontSize = Mathf.Max(txt.fontSize, 25);
+                    targetHeight = Mathf.Max(currentHeight, 34f);
+                    return;
+                case "TraitLengthCounterText":
+                    target1xFontSize = Mathf.Max(txt.fontSize, 21);
+                    targetHeight = Mathf.Max(currentHeight, 32f);
+                    return;
+                case "ResumePledgeText":
+                    target1xFontSize = Mathf.Max(txt.fontSize, 18);
+                    targetHeight = Mathf.Max(currentHeight, 38f);
+                    return;
+                case "EvaluationStatusText":
+                    target1xFontSize = Mathf.Max(txt.fontSize, 20);
+                    targetHeight = Mathf.Max(currentHeight, 44f);
+                    return;
+                case "Label":
+                    if (parentName == "ConfirmStartButton" || grandParentName == "ConfirmStartButton")
+                    {
+                        target1xFontSize = Mathf.Max(txt.fontSize, 26);
+                        return;
+                    }
+                    if (parentName == "Preset1Button" || grandParentName == "Preset1Button" ||
+                        parentName == "Preset2Button" || grandParentName == "Preset2Button" ||
+                        parentName == "Preset3Button" || grandParentName == "Preset3Button" ||
+                        parentName == "RandomButton" || grandParentName == "RandomButton")
+                    {
+                        target1xFontSize = Mathf.Max(txt.fontSize, 23);
+                        return;
+                    }
+                    break;
+            }
+
+            target1xFontSize = Mathf.Max(txt.fontSize, Mathf.RoundToInt(txt.fontSize * 1.25f));
         }
 
         private void EnsureRuntimeStatusTextAndButtonLabel()
@@ -411,7 +696,7 @@ namespace OpenSourceTeam6.UI.Unity
                 statusRt.anchorMax = new Vector2(1f, 0f);
                 statusRt.pivot = new Vector2(0.5f, 0f);
                 statusRt.anchoredPosition = new Vector2(0f, btnRt.anchoredPosition.y + btnRt.sizeDelta.y + 8f);
-                statusRt.sizeDelta = new Vector2(0f, 32f);
+                statusRt.sizeDelta = new Vector2(0f, 44f);
             }
 
             Text txt = statusObj.GetComponent<Text>();
@@ -419,7 +704,7 @@ namespace OpenSourceTeam6.UI.Unity
                 ? _hourlyWageValueText.font
                 : (_confirmButtonLabelText != null ? _confirmButtonLabelText.font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"));
             txt.font = referenceFont;
-            txt.fontSize = 16;
+            txt.fontSize = 20;
             txt.fontStyle = FontStyle.Normal;
             txt.alignment = TextAnchor.MiddleCenter;
             txt.horizontalOverflow = HorizontalWrapMode.Wrap;
@@ -504,7 +789,8 @@ namespace OpenSourceTeam6.UI.Unity
             SetStatusMessage(string.Empty, isError: false);
 
             if (_nameInputField == null) return;
-            if (newValue != null && newValue.Length > EmployeePersonaPresets.MaxNameLength)
+            bool isComposingIme = !string.IsNullOrEmpty(KoreanImeInputFieldHelper.GetCurrentImeCompositionString());
+            if (!isComposingIme && newValue != null && newValue.Length > EmployeePersonaPresets.MaxNameLength)
             {
                 _nameInputField.SetTextWithoutNotify(newValue.Substring(0, EmployeePersonaPresets.MaxNameLength));
             }
@@ -516,8 +802,9 @@ namespace OpenSourceTeam6.UI.Unity
             ClearVerifiedEvaluationState();
             _lastOfflineFailedSignature = string.Empty;
 
+            bool isComposingIme = !string.IsNullOrEmpty(KoreanImeInputFieldHelper.GetCurrentImeCompositionString());
             string clamped = EmployeePersonaPresets.ClampTraitInput(newValue);
-            if (_traitInputField != null && clamped != newValue)
+            if (!isComposingIme && _traitInputField != null && clamped != newValue)
             {
                 _traitInputField.SetTextWithoutNotify(clamped);
             }
@@ -576,8 +863,8 @@ namespace OpenSourceTeam6.UI.Unity
                 return;
             }
 
-            string rawName = _nameInputField != null ? _nameInputField.text : string.Empty;
-            string rawTraits = _traitInputField != null ? _traitInputField.text : string.Empty;
+            string rawName = KoreanImeInputFieldHelper.GetResolvedInputText(_nameInputField);
+            string rawTraits = KoreanImeInputFieldHelper.GetResolvedInputText(_traitInputField);
             if (!EmployeePersonaPresets.TryValidateRawInputs(
                     rawName,
                     rawTraits,
@@ -860,6 +1147,423 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             return replaced;
+        }
+    }
+
+    /// <summary>
+    /// Unity uGUI 레거시 InputField의 한글 IME 조합 충돌을 보완한다.
+    /// 1) 첫 클릭 시 자동 전체 선택(SelectAll)을 해제하고 문장 끝으로 캐럿을 배치해 한글 덮어쓰기/캐럿 어긋남을 막고,
+    /// 2) Windows IME가 비포커스/전환 상태에서 들고 있던 잔존 조합 문자열('ㅇ' 등)을 취소·차단하며,
+    /// 3) Unity 6 InputField.Insert()가 조합 중 caretPositionInternal(+compositionString.Length)을
+    ///    누적 가산해 커서가 매 글자마다 +1씩 뒤로 밀리는 버그를 보정하고,
+    /// 4) Ctrl+A/드래그 선택 상태에서 한글 조합 시작 시 선택 영역을 먼저 삭제한 뒤 조합을 받는다.
+    /// </summary>
+    internal sealed class KoreanImeInputFieldHelper
+    {
+        private static readonly FieldInfo s_caretPositionField =
+            typeof(InputField).GetField("m_CaretPosition", BindingFlags.Instance | BindingFlags.NonPublic);
+
+        private static readonly FieldInfo s_caretSelectPositionField =
+            typeof(InputField).GetField("m_CaretSelectPosition", BindingFlags.Instance | BindingFlags.NonPublic);
+
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+        private const uint NiCompositionStr = 0x0015;
+        private const uint CpsCancel = 0x0004;
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetActiveWindow();
+
+        [DllImport("imm32.dll")]
+        private static extern IntPtr ImmGetContext(IntPtr hWnd);
+
+        [DllImport("imm32.dll")]
+        private static extern bool ImmNotifyIME(IntPtr hImc, uint dwAction, uint dwIndex, uint dwValue);
+
+        [DllImport("imm32.dll")]
+        private static extern bool ImmReleaseContext(IntPtr hWnd, IntPtr hImc);
+#endif
+
+        private readonly InputField _field;
+        private readonly bool _placeCaretAtEndOnFocus;
+        private readonly bool _normalizeNewlinesToSpace;
+        private bool _wasFocused;
+        private bool _listening;
+        private bool _isInternalTextMutation;
+        private string _lastText = string.Empty;
+        private int _lastRawCaretPos;
+        private bool _hadSelectionBeforeComposition;
+        private int _prevCompLen;
+
+        public KoreanImeInputFieldHelper(
+            InputField field,
+            bool placeCaretAtEndOnFocus,
+            bool normalizeNewlinesToSpace)
+        {
+            _field = field;
+            _placeCaretAtEndOnFocus = placeCaretAtEndOnFocus;
+            _normalizeNewlinesToSpace = normalizeNewlinesToSpace;
+            ConfigureField();
+            Attach();
+            SyncSnapshot();
+        }
+
+        public void ConfigureField()
+        {
+            if (_field == null)
+            {
+                return;
+            }
+
+            Navigation nav = _field.navigation;
+            nav.mode = Navigation.Mode.None;
+            _field.navigation = nav;
+
+            _field.customCaretColor = true;
+            _field.caretWidth = Mathf.Max(_field.caretWidth, 2);
+
+            if (_field.textComponent != null)
+            {
+                _field.textComponent.supportRichText = false;
+                _field.textComponent.horizontalOverflow = _field.multiLine
+                    ? HorizontalWrapMode.Wrap
+                    : HorizontalWrapMode.Overflow;
+                _field.textComponent.verticalOverflow = _field.multiLine
+                    ? VerticalWrapMode.Truncate
+                    : VerticalWrapMode.Overflow;
+            }
+
+            if (_normalizeNewlinesToSpace)
+            {
+                _field.onValidateInput = ValidateSingleLineTraitChar;
+            }
+
+            Attach();
+        }
+
+        public void Attach()
+        {
+            if (_field == null || _listening)
+            {
+                return;
+            }
+
+            _field.onValueChanged.AddListener(HandleFieldValueChanged);
+            _listening = true;
+        }
+
+        public void Dispose()
+        {
+            if (_field != null && _listening)
+            {
+                _field.onValueChanged.RemoveListener(HandleFieldValueChanged);
+            }
+
+            _listening = false;
+            _wasFocused = false;
+            _hadSelectionBeforeComposition = false;
+            _prevCompLen = 0;
+        }
+
+        public void ResetFocusTracking()
+        {
+            _wasFocused = _field != null && _field.isFocused;
+        }
+
+        public void SyncSnapshot()
+        {
+            if (_field == null)
+            {
+                _lastText = string.Empty;
+                _lastRawCaretPos = 0;
+                _prevCompLen = 0;
+                _hadSelectionBeforeComposition = false;
+                return;
+            }
+
+            _lastText = _field.text ?? string.Empty;
+            _lastRawCaretPos = TryGetRawCaretPositions(out int anchor, out _)
+                ? Mathf.Clamp(anchor, 0, _lastText.Length)
+                : _lastText.Length;
+            _prevCompLen = GetCurrentImeCompositionString().Length;
+            _hadSelectionBeforeComposition = false;
+        }
+
+        public void TickUpdate()
+        {
+            if (_field == null || !_field.isFocused)
+            {
+                return;
+            }
+
+            ResolveSelectionBeforeImeComposition();
+        }
+
+        public void TickLateUpdate()
+        {
+            if (_field == null)
+            {
+                return;
+            }
+
+            bool isFocusedNow = _field.isFocused;
+            if (isFocusedNow && !_wasFocused)
+            {
+                if (!string.IsNullOrEmpty(GetCurrentImeCompositionString()))
+                {
+                    CancelWindowsImeComposition();
+                    SetImeCompositionMode(IMECompositionMode.Off);
+                    SetImeCompositionMode(IMECompositionMode.On);
+                }
+                else
+                {
+                    SetImeCompositionMode(IMECompositionMode.On);
+                }
+
+                if (_placeCaretAtEndOnFocus)
+                {
+                    int endIndex = (_field.text ?? string.Empty).Length;
+                    SetRawCaretPositions(endIndex, endIndex);
+                    _field.ForceLabelUpdate();
+                }
+
+                SyncSnapshot();
+            }
+
+            if (isFocusedNow)
+            {
+                ResolveSelectionBeforeImeComposition();
+            }
+
+            _wasFocused = isFocusedNow;
+        }
+
+        public static void CancelWindowsImeComposition()
+        {
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+            IntPtr hWnd = IntPtr.Zero;
+            IntPtr hImc = IntPtr.Zero;
+            try
+            {
+                hWnd = GetActiveWindow();
+                if (hWnd == IntPtr.Zero)
+                {
+                    return;
+                }
+
+                hImc = ImmGetContext(hWnd);
+                if (hImc != IntPtr.Zero)
+                {
+                    ImmNotifyIME(hImc, NiCompositionStr, CpsCancel, 0);
+                }
+            }
+            catch
+            {
+            }
+            finally
+            {
+                if (hWnd != IntPtr.Zero && hImc != IntPtr.Zero)
+                {
+                    try
+                    {
+                        ImmReleaseContext(hWnd, hImc);
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+#endif
+        }
+
+        public static void SetImeCompositionMode(IMECompositionMode mode)
+        {
+            try
+            {
+                EventSystem es = EventSystem.current;
+                BaseInputModule module = es != null ? es.currentInputModule : null;
+                BaseInput input = module != null ? module.input : null;
+                if (input != null && input.imeCompositionMode != mode)
+                {
+                    input.imeCompositionMode = mode;
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        public static void ClearAndDisableIme()
+        {
+            if (!string.IsNullOrEmpty(GetCurrentImeCompositionString()))
+            {
+                CancelWindowsImeComposition();
+            }
+
+            SetImeCompositionMode(IMECompositionMode.Off);
+        }
+
+        public static string GetCurrentImeCompositionString()
+        {
+            try
+            {
+                EventSystem es = EventSystem.current;
+                BaseInputModule module = es != null ? es.currentInputModule : null;
+                BaseInput input = module != null ? module.input : null;
+                return input != null && !string.IsNullOrEmpty(input.compositionString)
+                    ? input.compositionString
+                    : string.Empty;
+            }
+            catch
+            {
+                return string.Empty;
+            }
+        }
+
+        public static string GetResolvedInputText(InputField field)
+        {
+            if (field == null)
+            {
+                return string.Empty;
+            }
+
+            string combined = field.text ?? string.Empty;
+            if (!field.isFocused)
+            {
+                return combined;
+            }
+
+            string composing = GetCurrentImeCompositionString();
+            if (!string.IsNullOrEmpty(composing) && !combined.EndsWith(composing, StringComparison.Ordinal))
+            {
+                combined += composing;
+            }
+
+            return combined;
+        }
+
+        private static char ValidateSingleLineTraitChar(string text, int charIndex, char addedChar)
+        {
+            return addedChar == '\r' || addedChar == '\n' ? ' ' : addedChar;
+        }
+
+        private void HandleFieldValueChanged(string newText)
+        {
+            string safeNew = newText ?? string.Empty;
+            if (_isInternalTextMutation || _field == null || !_field.isFocused)
+            {
+                _lastText = safeNew;
+                _lastRawCaretPos = TryGetRawCaretPositions(out int anchor, out _)
+                    ? Mathf.Clamp(anchor, 0, safeNew.Length)
+                    : safeNew.Length;
+                return;
+            }
+
+            int compLen = GetCurrentImeCompositionString().Length;
+            int deltaLen = safeNew.Length - _lastText.Length;
+            if (compLen > 0 &&
+                deltaLen > 0 &&
+                TryGetRawCaretPositions(out int curAnchor, out int curFocus) &&
+                curAnchor == curFocus)
+            {
+                int expectedPos = Mathf.Clamp(_lastRawCaretPos + deltaLen, 0, safeNew.Length);
+                if (curAnchor > expectedPos && (curAnchor - expectedPos) <= compLen)
+                {
+                    SetRawCaretPositions(expectedPos, expectedPos);
+                }
+            }
+
+            _lastText = safeNew;
+            _lastRawCaretPos = TryGetRawCaretPositions(out int updatedAnchor, out _)
+                ? Mathf.Clamp(updatedAnchor, 0, safeNew.Length)
+                : safeNew.Length;
+        }
+
+        private void ResolveSelectionBeforeImeComposition()
+        {
+            int compLen = GetCurrentImeCompositionString().Length;
+            string currentText = _field.text ?? string.Empty;
+
+            if (compLen == 0)
+            {
+                if (TryGetRawCaretPositions(out int anchor, out int focus))
+                {
+                    _hadSelectionBeforeComposition = anchor != focus;
+                    _lastText = currentText;
+                    _lastRawCaretPos = Mathf.Clamp(anchor, 0, currentText.Length);
+                }
+                else
+                {
+                    _hadSelectionBeforeComposition = false;
+                }
+
+                _prevCompLen = 0;
+                return;
+            }
+
+            if (_prevCompLen == 0 &&
+                _hadSelectionBeforeComposition &&
+                TryGetRawCaretPositions(out int rawAnchor, out int rawFocus) &&
+                rawAnchor != rawFocus)
+            {
+                int start = Mathf.Clamp(Mathf.Min(rawAnchor, rawFocus), 0, currentText.Length);
+                int end = Mathf.Clamp(Mathf.Max(rawAnchor, rawFocus), 0, currentText.Length);
+                string replaced = currentText.Substring(0, start) + currentText.Substring(end);
+
+                _isInternalTextMutation = true;
+                try
+                {
+                    _field.text = replaced;
+                }
+                finally
+                {
+                    _isInternalTextMutation = false;
+                }
+
+                SetRawCaretPositions(start, start);
+                _field.ForceLabelUpdate();
+                _lastText = replaced;
+                _lastRawCaretPos = start;
+                _hadSelectionBeforeComposition = false;
+            }
+            else if (string.Equals(currentText, _lastText, StringComparison.Ordinal) &&
+                     TryGetRawCaretPositions(out int curAnchor, out int curFocus) &&
+                     curAnchor == curFocus)
+            {
+                _lastRawCaretPos = Mathf.Clamp(curAnchor, 0, currentText.Length);
+            }
+
+            _prevCompLen = compLen;
+        }
+
+        private bool TryGetRawCaretPositions(out int anchor, out int focus)
+        {
+            if (s_caretPositionField == null || s_caretSelectPositionField == null)
+            {
+                anchor = 0;
+                focus = 0;
+                return false;
+            }
+
+            anchor = s_caretPositionField.GetValue(_field) is int rawAnchor ? rawAnchor : 0;
+            focus = s_caretSelectPositionField.GetValue(_field) is int rawFocus ? rawFocus : 0;
+            return true;
+        }
+
+        private void SetRawCaretPositions(int anchor, int focus)
+        {
+            string cur = _field.text ?? string.Empty;
+            int clampedAnchor = Mathf.Clamp(anchor, 0, cur.Length);
+            int clampedFocus = Mathf.Clamp(focus, 0, cur.Length);
+
+            if (s_caretPositionField != null)
+            {
+                s_caretPositionField.SetValue(_field, clampedAnchor);
+            }
+
+            if (s_caretSelectPositionField != null)
+            {
+                s_caretSelectPositionField.SetValue(_field, clampedFocus);
+            }
         }
     }
 }

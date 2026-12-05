@@ -14,19 +14,26 @@ internal sealed record Employee(string Personality, int Stress, int Fatigue, int
 
 internal sealed record Decision(string Intent, string Target, string Tone, string Reaction)
 {
-    internal static readonly string[] Intents = ["RESTOCK", "CLEAN", "CASHIER", "MOVE", "CANCEL", "TALK", "CLARIFY", "UNSUPPORTED"];
+    internal static readonly string[] Intents = ["RESTOCK", "CLEAN", "CASHIER", "EVENT", "MOVE", "CANCEL", "TALK", "CLARIFY", "UNSUPPORTED"];
     internal static readonly string[] Products = ["SNACK", "RAMEN", "DAILY_GOODS", "ICE_CREAM", "WALK_IN", "HOT_FOOD"];
+    internal static readonly string[] EventTargets = ["CIGARETTE", "DINING_TRASH", "MESSY_SHELF", "DRAIN_FLOOD", "CATCH_THIEF", "CALL_POLICE", "GUIDE_CUSTOMER"];
     internal static readonly string[] Tones = ["NEUTRAL", "PRAISE", "APOLOGY", "URGENT", "INSULT"];
     internal static readonly string[] WorkReactions = ["ACCEPT_NORMAL", "ACCEPT_COMPLAIN", "SLACK_OFF", "REFUSE_EMOTION"];
 
     public bool IsValid() => Tones.Contains(Tone) && (Intent switch
     {
         "RESTOCK" => Products.Contains(Target) && WorkReactions.Contains(Reaction),
+        "EVENT" => EventTargets.Contains(Target) && WorkReactions.Contains(Reaction),
         "CLEAN" or "CASHIER" => Target == "DEFAULT" && WorkReactions.Contains(Reaction),
         "MOVE" => Target == "CLICKED" && Reaction == "NONE",
         "CANCEL" or "TALK" or "CLARIFY" or "UNSUPPORTED" => Target == "NONE" && Reaction == "NONE",
         _ => false
     });
+
+    // Dialogue requests may also carry EVENT + Reaction=="NONE" when Unity verified
+    // that the classified store event is not currently active in the scene.
+    public bool IsValidForDialogue() =>
+        IsValid() || (Tones.Contains(Tone) && Intent == "EVENT" && EventTargets.Contains(Target) && Reaction == "NONE");
 }
 
 internal sealed record EmployeeRequest(string RequestId, string Utterance, Employee Employee, Decision? Decision = null);
@@ -71,7 +78,7 @@ internal static class Contract
         {
             EmployeeRequest? request = root.Deserialize<EmployeeRequest>(Json);
             if (request == null || !IsInputText(request.Utterance, 512) || !request.Employee.IsValid() ||
-                (dialogue && request.Decision?.IsValid() != true)) throw GatewayError.InvalidInput();
+                (dialogue && request.Decision?.IsValidForDialogue() != true)) throw GatewayError.InvalidInput();
             return request;
         }
         catch (JsonException) { throw GatewayError.InvalidInput(); }

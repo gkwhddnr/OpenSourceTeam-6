@@ -33,6 +33,11 @@ namespace OpenSourceTeam6.UI.Unity
         private static readonly Color BubbleNormalColor = new Color(0.12f, 0.18f, 0.26f, 0.95f);
         private static readonly Color BubbleRefuseColor = new Color(0.50f, 0.12f, 0.15f, 0.96f);
 
+        private void OnEnable()
+        {
+            UiCrispTypographyUtility.ApplyToHierarchy(gameObject);
+        }
+
         private void LateUpdate()
         {
             if (followTarget != null)
@@ -146,6 +151,7 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             speechBubbleRoot.SetActive(true);
+            UiCrispTypographyUtility.ApplyToHierarchy(speechBubbleRoot);
             bubbleTimer = Mathf.Max(1.5f, bubbleDisplaySeconds);
         }
     }

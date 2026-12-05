@@ -44,10 +44,11 @@ namespace OpenSourceTeam6.UI.Unity
 
         [Header("Inventory & POS Sales Ledger (물품 재고·판매·총매출)")]
         [SerializeField] private StoreInventoryManager inventoryManager;
-        [SerializeField, Min(1)] private int maxPlayableDays = 3;
+        [SerializeField, Min(1)] private int maxPlayableDays = DailyEventRules.MaxCampaignDays;
 
         [Header("Settlement & Day Settings (1차 데모 120초 규격 기본값)")]
         [SerializeField] private DaySettlementSettings settlementSettings = DaySettlementSettings.CreateDemoPreset();
+        [SerializeField] private bool useActualItemSalesOnly = true;
         [SerializeField, Min(0)] private int day1SalesGoalWon = 10000;
         [SerializeField, Min(0)] private int dailySalesGoalStepWon = 10000;
 
@@ -55,6 +56,12 @@ namespace OpenSourceTeam6.UI.Unity
         [SerializeField, Min(0f)] private float transitionFadeOutSeconds = 0.45f;
         [SerializeField, Min(0f)] private float transitionFadeHoldSeconds = 0.12f;
         [SerializeField, Min(0f)] private float transitionFadeInSeconds = 0.55f;
+        [SerializeField, Min(0f)] private float settlementFadeOutSeconds = 0.55f;
+        [SerializeField, Min(0f)] private float settlementFadeHoldSeconds = 0.14f;
+        [SerializeField, Min(0f)] private float settlementFadeInSeconds = 0.55f;
+        [SerializeField, Min(0f)] private float endingFadeOutSeconds = 0.35f;
+        [SerializeField, Min(0f)] private float endingFadeHoldSeconds = 0.14f;
+        [SerializeField, Min(0f)] private float endingFadeInSeconds = 1.05f;
         [SerializeField, Min(0f)] private float dayTitleFadeInSeconds = 0.55f;
         [SerializeField, Min(0f)] private float dayTitleHoldSeconds = 1.05f;
         [SerializeField, Min(0f)] private float dayTitleFadeOutSeconds = 0.50f;
@@ -68,6 +75,7 @@ namespace OpenSourceTeam6.UI.Unity
         private IDisposable overlayLockToken;
         private IDisposable pauseLockToken;
         private IDisposable settingsLockToken;
+        private IDisposable transitionLockToken;
         private string pendingScreenLockReason;
         private int externalModalCount;
         private int externalModalClosedFrame = -1;
@@ -75,12 +83,19 @@ namespace OpenSourceTeam6.UI.Unity
         private CanvasGroup transitionFadeOverlay;
         private CanvasGroup transitionDayTitleGroup;
         private Text transitionDayTitleText;
+        private GameObject cameraBlackoutQuad;
+        private Material cameraBlackoutMaterial;
         private Coroutine activeFadeCoroutine;
         private bool isTransitionFading;
         private bool isDayBannerAudioHold;
         private bool isWaitingSettlementReceiptPrint;
         private FirstLaunchOnboardingController onboardingController;
         private IPersonaConfirmEvaluator personaConfirmEvaluator;
+        private StoreEndingCinematicDirector endingCinematicDirector;
+        private bool stressOverflowEndingTriggered;
+        private bool isSettlementFadePending;
+        private bool isEndingFadePending;
+        private string lastEmployeeAiDialogue;
 
         private float remainingDaySeconds;
         private float totalDaySeconds;
@@ -101,7 +116,8 @@ namespace OpenSourceTeam6.UI.Unity
         public bool IsSettlementVisible => (settlementPanel != null && settlementPanel.IsVisible) ||
                                            (employeeSettlementPanel != null && employeeSettlementPanel.IsVisible);
         public bool IsEmployeeSettlementVisible => employeeSettlementPanel != null && employeeSettlementPanel.IsVisible;
-        public bool IsEndingVisible => endingPanel != null && endingPanel.IsVisible;
+        public bool IsEndingCinematicPlaying => endingCinematicDirector != null && endingCinematicDirector.IsPlaying;
+        public bool IsEndingVisible => (endingPanel != null && endingPanel.IsVisible) || IsEndingCinematicPlaying;
         public bool IsTransitionFading => isTransitionFading;
         public bool IsOnboardingBlocking => onboardingController != null && onboardingController.IsBlockingInput;
         public bool IsExternalModalOpen => externalModalCount > 0;
@@ -139,6 +155,7 @@ namespace OpenSourceTeam6.UI.Unity
         private void Awake()
         {
             settlementSession = new DaySettlementSession(settlementSettings);
+            settlementSession.SetUseActualItemSalesOnly(useActualItemSalesOnly);
             settlementSession.SetTargetSalesRevenueWon(ComputeTargetSalesForDay(1));
             ResolveCursorLockGate();
             ResolveAudioPlayer();
@@ -235,17 +252,24 @@ namespace OpenSourceTeam6.UI.Unity
                 endingPanel.BindAudioPlayer(activeAudioPlayer);
                 endingPanel.RetryClicked += HandleRetryDayClicked;
                 endingPanel.ReturnLobbyClicked += ShowLobby;
+                endingPanel.ViewCinematicRequested += HandleEndingViewCinematicRequested;
+                endingPanel.PreviewEndingSelected += HandleEndingPreviewSelected;
             }
 
             EnsureOnboardingController().TryPlayFirstLaunchBootIntro(
                 ResolveTransitionTitleFont(),
                 SyncBgmForCurrentState);
             ShowLobby();
+            UiCrispTypographyUtility.ApplyToHierarchy(gameObject);
         }
 
         private void Start()
         {
             FlushPendingScreenLock();
+            if (Application.isPlaying && FindAnyObjectByType<StoreDayEventDebugController>() == null)
+            {
+                gameObject.AddComponent<StoreDayEventDebugController>();
+            }
         }
 
         private void OnDisable()
@@ -309,7 +333,10 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 endingPanel.RetryClicked -= HandleRetryDayClicked;
                 endingPanel.ReturnLobbyClicked -= ShowLobby;
+                endingPanel.ViewCinematicRequested -= HandleEndingViewCinematicRequested;
+                endingPanel.PreviewEndingSelected -= HandleEndingPreviewSelected;
             }
+            StopEndingCinematic();
 
             if (businessTimeController != null)
             {
@@ -324,6 +351,7 @@ namespace OpenSourceTeam6.UI.Unity
 
             CancelActiveFadeTransition();
             RestoreTimeScale();
+            ReleaseTransitionLock();
             ReleaseSettingsLock();
             ReleasePauseLock();
             ReleaseOverlayLock();
@@ -333,7 +361,12 @@ namespace OpenSourceTeam6.UI.Unity
         private void Update()
         {
             FlushPendingScreenLock();
-            if (isTransitionFading || IsOnboardingBlocking) return;
+            SyncRainAmbienceAudio();
+            if (!IsPersonaSetupOpen && !IsCommandOverlayOpen)
+            {
+                KoreanImeInputFieldHelper.SetImeCompositionMode(IMECompositionMode.Off);
+            }
+            if (isTransitionFading || IsOnboardingBlocking || StoreStartupLoadingWarmup.IsWarmingUp) return;
 
             bool externalModalBlocking = IsExternalModalOpen || externalModalClosedFrame == Time.frameCount;
             if (!externalModalBlocking)
@@ -370,6 +403,20 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 RefreshTopBar();
             }
+
+            float transitionAlpha = isTransitionFading && transitionFadeOverlay != null
+                ? transitionFadeOverlay.alpha
+                : 0f;
+            float bootAlpha = onboardingController != null
+                ? onboardingController.BootIntroBackdropAlpha
+                : 0f;
+            UpdateCameraBlackoutCurtain(Mathf.Max(transitionAlpha, bootAlpha));
+        }
+
+        private void OnDestroy()
+        {
+            StopEndingCinematic();
+            DestroyCameraBlackoutCurtain();
         }
 
         public void BindTimeSystem(BusinessTimeController timeController, TimeEnvironmentController environmentController = null)
@@ -386,6 +433,25 @@ namespace OpenSourceTeam6.UI.Unity
 
             SyncTimeSystemPauseState();
             RefreshTopBar();
+        }
+
+        private void SyncRainAmbienceAudio()
+        {
+            if (audioManager == null) return;
+
+            bool shouldRainSound =
+                CurrentMode == UiScreenMode.InGame &&
+                !isTransitionFading &&
+                !StoreStartupLoadingWarmup.IsWarmingUp &&
+                IsRainWeather;
+            bool pauseRain = shouldRainSound && (IsPauseMenuOpen || IsSettingsOpen);
+
+            audioManager.SetRainAmbienceTarget(
+                shouldRainSound,
+                fadeInSeconds: 2.8f,
+                fadeOutSeconds: 2.8f,
+                maxVolumeScale: 0.72f);
+            audioManager.SetRainAmbiencePaused(pauseRain);
         }
 
         public void SetRainWeather(bool isRain)
@@ -529,6 +595,7 @@ namespace OpenSourceTeam6.UI.Unity
 
         public void SetExternalCursorLockGate(ICursorLockGate externalGate)
         {
+            ReleaseTransitionLock();
             ReleaseSettingsLock();
             ReleasePauseLock();
             ReleaseOverlayLock();
@@ -545,12 +612,16 @@ namespace OpenSourceTeam6.UI.Unity
 
         public void ShowLobby()
         {
+            CancelActiveFadeTransition();
+            stressOverflowEndingTriggered = false;
+            lastEmployeeAiDialogue = string.Empty;
             CloseSettingsPanel();
             ClosePauseMenu();
             CloseCommandOverlay();
             RestoreTimeScale();
 
             CurrentMode = UiScreenMode.Lobby;
+            StopEndingCinematic();
             isWaitingSettlementReceiptPrint = false;
             SyncTimeSystemPauseState();
             if (ownsFallbackExternalClock && businessTimeController != null && fallbackActiveTimeDayId > 0)
@@ -579,12 +650,15 @@ namespace OpenSourceTeam6.UI.Unity
                 return;
             }
 
+            CancelActiveFadeTransition();
+            stressOverflowEndingTriggered = false;
             CloseSettingsPanel();
             ClosePauseMenu();
             CloseCommandOverlay();
             RestoreTimeScale();
 
             CurrentMode = UiScreenMode.Lobby;
+            StopEndingCinematic();
             isWaitingSettlementReceiptPrint = false;
 
             if (lobbyPanel != null) lobbyPanel.SetVisible(false);
@@ -592,6 +666,7 @@ namespace OpenSourceTeam6.UI.Unity
             if (settlementPanel != null) settlementPanel.SetVisible(false);
             if (employeeSettlementPanel != null) employeeSettlementPanel.SetVisible(false);
             if (endingPanel != null) endingPanel.SetVisible(false);
+            KoreanImeInputFieldHelper.ClearAndDisableIme();
             personaSetupPanel.SetVisible(true);
             EnsureOnboardingController().TryShowFirstPlayResumeGuide(ResolveTransitionTitleFont(), activeAudioPlayer);
 
@@ -610,6 +685,7 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 settlementSession = new DaySettlementSession(settlementSettings);
             }
+            settlementSession.SetUseActualItemSalesOnly(useActualItemSalesOnly);
 
             if (inventoryManager == null)
             {
@@ -625,6 +701,7 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 settlementSession.SetTargetBalanceWon(settlementSettings.TargetBalanceWon);
                 settlementSession.SetTargetSalesRevenueWon(ComputeTargetSalesForDay(1));
+                settlementSession.Reset(1, startingBalanceWon);
                 inventoryManager?.ResetForNewGame();
                 inGameHud?.ClearChatLog();
                 inGameHud?.SetChatHistoryExpanded(false);
@@ -634,10 +711,10 @@ namespace OpenSourceTeam6.UI.Unity
                 int dailyGoalDelta = Mathf.Max(20000, settlementSettings.TargetBalanceWon - settlementSettings.StartingBalanceWon);
                 settlementSession.SetTargetBalanceWon(startingBalanceWon + dailyGoalDelta);
                 settlementSession.SetTargetSalesRevenueWon(ComputeTargetSalesForDay(dayNumber));
-                inventoryManager?.BeginNextDay();
+                settlementSession.Reset(dayNumber, startingBalanceWon);
+                inventoryManager?.BeginNextDay(dayNumber);
             }
 
-            settlementSession.Reset(dayNumber, startingBalanceWon);
             remainingDaySeconds = durationSeconds > 0f ? durationSeconds : settlementSettings.DayDurationSeconds;
             totalDaySeconds = remainingDaySeconds;
 
@@ -647,7 +724,13 @@ namespace OpenSourceTeam6.UI.Unity
             ReleaseScreenLock();
             RestoreTimeScale();
 
+            stressOverflowEndingTriggered = false;
+            if (dayNumber <= 1)
+            {
+                lastEmployeeAiDialogue = string.Empty;
+            }
             CurrentMode = UiScreenMode.InGame;
+            StopEndingCinematic();
             lastVoiceStage = VoiceProcessStage.Idle;
             isCrisisBgmLatched = false;
             isWaitingSettlementReceiptPrint = false;
@@ -723,6 +806,16 @@ namespace OpenSourceTeam6.UI.Unity
                     activeAudioPlayer?.PlaySfx(StoreSfxId.WorkTaskComplete);
                 }
 
+                if (!IsEndingVisible &&
+                    !isTransitionFading &&
+                    !stressOverflowEndingTriggered &&
+                    snapshot.Stress >= StoreEndingRules.StressOverflowThreshold)
+                {
+                    stressOverflowEndingTriggered = true;
+                    CompleteDayAndShowSettlement(snapshot.Stress);
+                    return;
+                }
+
                 SyncBgmForCurrentState();
             }
         }
@@ -743,7 +836,7 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (stage == VoiceProcessStage.Processing && !string.IsNullOrWhiteSpace(recognizedTranscript))
             {
-                inGameHud?.AppendChatLog("사장", recognizedTranscript, isEmployee: false);
+                inGameHud?.AppendChatLog("사장", recognizedTranscript, ChatLogSenderKind.Player);
             }
         }
 
@@ -766,13 +859,14 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (!string.IsNullOrWhiteSpace(feedback.EmployeeDialogue))
             {
-                inGameHud?.AppendChatLog(CurrentPersona.EmployeeName, feedback.EmployeeDialogue, isEmployee: true);
+                lastEmployeeAiDialogue = feedback.EmployeeDialogue.Trim();
+                inGameHud?.AppendChatLog(CurrentPersona.EmployeeName, feedback.EmployeeDialogue, ChatLogSenderKind.Employee);
             }
             else if (!string.IsNullOrWhiteSpace(feedback.DetailMessage) &&
                      !feedback.DetailMessage.StartsWith("[점장 직접 계산", StringComparison.Ordinal) &&
                      !feedback.DetailMessage.StartsWith("[알바 계산 완료", StringComparison.Ordinal))
             {
-                inGameHud?.AppendChatLog("안내", feedback.DetailMessage, isEmployee: true);
+                inGameHud?.AppendChatLog("시스템", feedback.DetailMessage, ChatLogSenderKind.System);
             }
 
             if (worldStatusPresenter != null && !string.IsNullOrWhiteSpace(feedback.EmployeeDialogue))
@@ -807,10 +901,16 @@ namespace OpenSourceTeam6.UI.Unity
 
         public DaySettlementResult CompleteDayAndShowSettlement(float endingStress)
         {
+            if (isSettlementFadePending)
+            {
+                return lastSettlementResult;
+            }
+
             if (settlementSession == null)
             {
                 settlementSession = new DaySettlementSession(settlementSettings);
             }
+            settlementSession.SetUseActualItemSalesOnly(useActualItemSalesOnly);
 
             if (inventoryManager == null)
             {
@@ -843,8 +943,6 @@ namespace OpenSourceTeam6.UI.Unity
 
             DaySettlementResult result = settlementSession.SettleOnce(endingStress, itemSalesWon);
             lastSettlementResult = result;
-            CurrentMode = UiScreenMode.Settlement;
-            SyncTimeSystemPauseState();
             if (ownsFallbackExternalClock && businessTimeController != null && fallbackActiveTimeDayId > 0)
             {
                 businessTimeController.ApplyExternalProgress(fallbackActiveTimeDayId, 1.0);
@@ -861,63 +959,333 @@ namespace OpenSourceTeam6.UI.Unity
                 return result;
             }
 
-            if (lobbyPanel != null) lobbyPanel.SetVisible(false);
-            if (personaSetupPanel != null) personaSetupPanel.SetVisible(false);
-            if (inGameHud != null) inGameHud.SetVisible(false);
-            if (employeeSettlementPanel != null) employeeSettlementPanel.SetVisible(false);
-            if (endingPanel != null) endingPanel.SetVisible(false);
-            if (settlementPanel != null)
+            // 일차 종료 후 정산 씬(포스기)으로 넘어가기 전 화면 페이드 아웃 → 암전 상태에서 정산 씬 전환 → 페이드 인
+            StartFadeTransition(
+                () =>
+                {
+                    isSettlementFadePending = false;
+                    CurrentMode = UiScreenMode.Settlement;
+                    SyncTimeSystemPauseState();
+
+                    if (lobbyPanel != null) lobbyPanel.SetVisible(false);
+                    if (personaSetupPanel != null) personaSetupPanel.SetVisible(false);
+                    if (inGameHud != null) inGameHud.SetVisible(false);
+                    if (employeeSettlementPanel != null) employeeSettlementPanel.SetVisible(false);
+                    if (endingPanel != null) endingPanel.SetVisible(false);
+                    if (settlementPanel != null)
+                    {
+                        bool isFinalDay = result.DayNumber >= Mathf.Max(1, maxPlayableDays);
+                        settlementPanel.SetVisible(true);
+                        settlementPanel.RenderResult(
+                            result,
+                            itemSalesWon,
+                            cumulativeSalesWon,
+                            todayUnitsSold,
+                            inventoryDetailReport,
+                            isFinalDay);
+                    }
+
+                    // 정산 신(포스기 대기 화면)에서는 브금을 끄고, 영수증을 출력할 때 정산 브금을 재생한다.
+                    isWaitingSettlementReceiptPrint = true;
+                    SyncBgmForCurrentState();
+                    AcquireScreenLock("SettlementScreen");
+                },
+                dayBannerText: null,
+                fadeOutOverride: settlementFadeOutSeconds,
+                holdOverride: settlementFadeHoldSeconds,
+                fadeInOverride: settlementFadeInSeconds);
+            if (activeFadeCoroutine != null)
             {
-                bool isFinalDay = result.DayNumber >= Mathf.Max(1, maxPlayableDays);
-                settlementPanel.SetVisible(true);
-                settlementPanel.RenderResult(
-                    result,
-                    itemSalesWon,
-                    cumulativeSalesWon,
-                    todayUnitsSold,
-                    inventoryDetailReport,
-                    isFinalDay);
+                isSettlementFadePending = true;
             }
 
-            // 정산 신(포스기 대기 화면)에서는 브금을 끄고, 영수증을 출력할 때 정산 브금을 재생한다.
-            isWaitingSettlementReceiptPrint = true;
-            SyncBgmForCurrentState();
-            AcquireScreenLock("SettlementScreen");
             return result;
         }
 
         public void ShowEndingScreen()
         {
+            if (isEndingFadePending)
+            {
+                return;
+            }
+
             bool wasAlreadyEndingVisible = IsEndingVisible;
             CloseSettingsPanel();
             ClosePauseMenu();
             CloseCommandOverlay();
             RestoreTimeScale();
 
-            CurrentMode = UiScreenMode.Settlement;
             isWaitingSettlementReceiptPrint = false;
 
+            StoreEndingReport report = StoreEndingRules.EvaluateAndBuildReport(lastSettlementResult, CurrentPersona);
+
+            if (wasAlreadyEndingVisible)
+            {
+                CurrentMode = UiScreenMode.Settlement;
+                SyncTimeSystemPauseState();
+                HidePreEndingPanelsForEnding();
+                PresentEndingReport(report, wasAlreadyEndingVisible: true, revealLeadSeconds: 0f);
+                return;
+            }
+
+            float revealLead = endingFadeHoldSeconds + endingFadeInSeconds * 0.62f;
+            StartFadeTransition(
+                () =>
+                {
+                    isEndingFadePending = false;
+                    CurrentMode = UiScreenMode.Settlement;
+                    SyncTimeSystemPauseState();
+                    HidePreEndingPanelsForEnding();
+                    PresentEndingReport(report, wasAlreadyEndingVisible: false, revealLeadSeconds: revealLead);
+                },
+                dayBannerText: null,
+                fadeOutOverride: endingFadeOutSeconds,
+                holdOverride: endingFadeHoldSeconds,
+                fadeInOverride: endingFadeInSeconds);
+            if (activeFadeCoroutine != null)
+            {
+                isEndingFadePending = true;
+            }
+        }
+
+        public void TriggerSpecialEnding(StoreEndingType endingType)
+        {
+            if (settlementSession == null)
+            {
+                settlementSession = new DaySettlementSession(settlementSettings);
+            }
+
+            CancelActiveFadeTransition();
+            CloseSettingsPanel();
+            ClosePauseMenu();
+            CloseCommandOverlay();
+            RestoreTimeScale();
+
+            isWaitingSettlementReceiptPrint = false;
+
+            int actualWon = useActualItemSalesOnly
+                ? (inventoryManager != null ? inventoryManager.TodayRevenueWon : 0)
+                : settlementSession.StartingBalanceWon + (inventoryManager != null ? inventoryManager.TodayRevenueWon : 0);
+            int targetWon = useActualItemSalesOnly
+                ? settlementSession.TargetSalesRevenueWon
+                : settlementSession.TargetBalanceWon;
+            float effectiveStress = endingType == StoreEndingType.BadEnding2_StressOverflow
+                ? Mathf.Max(lastEmployeeSnapshot.Stress, StoreEndingRules.StressOverflowThreshold)
+                : (endingType == StoreEndingType.NormalEnding1_SuccessLowStress
+                    ? Mathf.Min(lastEmployeeSnapshot.Stress, 28f)
+                    : lastEmployeeSnapshot.Stress);
+            int effectiveActualWon = endingType == StoreEndingType.NormalEnding1_SuccessLowStress
+                ? Mathf.Max(actualWon, targetWon)
+                : actualWon;
+
+            StoreEndingReport report = StoreEndingRules.BuildReport(
+                endingType,
+                CurrentPersona,
+                effectiveStress,
+                effectiveActualWon,
+                targetWon,
+                useActualItemSalesOnly);
+
+            float revealLead = endingFadeHoldSeconds + endingFadeInSeconds * 0.62f;
+            StartFadeTransition(
+                () =>
+                {
+                    isEndingFadePending = false;
+                    CurrentMode = UiScreenMode.Settlement;
+                    SyncTimeSystemPauseState();
+                    HidePreEndingPanelsForEnding();
+                    PresentEndingReport(report, wasAlreadyEndingVisible: false, revealLeadSeconds: revealLead);
+                },
+                dayBannerText: null,
+                fadeOutOverride: endingFadeOutSeconds,
+                holdOverride: endingFadeHoldSeconds,
+                fadeInOverride: endingFadeInSeconds);
+            if (activeFadeCoroutine != null)
+            {
+                isEndingFadePending = true;
+            }
+        }
+
+        private void HidePreEndingPanelsForEnding()
+        {
             if (lobbyPanel != null) lobbyPanel.SetVisible(false);
             if (personaSetupPanel != null) personaSetupPanel.SetVisible(false);
             if (inGameHud != null) inGameHud.SetVisible(false);
             if (settlementPanel != null) settlementPanel.SetVisible(false);
             if (employeeSettlementPanel != null) employeeSettlementPanel.SetVisible(false);
+        }
 
+        private void PresentEndingReport(StoreEndingReport report, bool wasAlreadyEndingVisible, float revealLeadSeconds = 0f)
+        {
             if (endingPanel != null)
             {
-                endingPanel.SetVisible(true);
-                endingPanel.RenderEnding(lastSettlementResult, CurrentPersona);
+                endingPanel.RenderReport(report);
+            }
+
+            if (StoreEndingCinematicDirector.SupportsCinematic(report.EndingType))
+            {
+                if (endingPanel != null)
+                {
+                    endingPanel.SetVisible(false);
+                }
+
+                EnsureEndingCinematicDirector().PlayCinematic(
+                    report,
+                    CurrentPersona,
+                    lastEmployeeSnapshot.Stress,
+                    lastEmployeeAiDialogue,
+                    ToggleEndingReportFromCinematic,
+                    ShowLobby,
+                    () => endingPanel != null && endingPanel.IsVisible,
+                    initialRevealDelaySeconds: revealLeadSeconds);
+            }
+            else
+            {
+                StopEndingCinematic();
+                if (endingPanel != null)
+                {
+                    endingPanel.SetVisible(true);
+                }
             }
 
             if (!wasAlreadyEndingVisible)
             {
-                bool isBadEnding = endingPanel != null &&
-                                   (endingPanel.CurrentEndingType == StoreEndingType.BadEnding1_TargetShortfall ||
-                                    endingPanel.CurrentEndingType == StoreEndingType.BadEnding2_StressOverflow);
+                bool isBadEnding = report.EndingType == StoreEndingType.BadEnding1_TargetShortfall ||
+                                   report.EndingType == StoreEndingType.BadEnding2_StressOverflow ||
+                                   report.EndingType == StoreEndingType.BadEnding3_Arsonist;
                 activeAudioPlayer?.PlaySfx(isBadEnding ? StoreSfxId.ReactionRefuseOrCrisis : StoreSfxId.PaperFlip);
             }
+
             SyncBgmForCurrentState();
             AcquireScreenLock("EndingScreen");
+        }
+
+        private StoreEndingCinematicDirector EnsureEndingCinematicDirector()
+        {
+            if (endingCinematicDirector != null)
+            {
+                return endingCinematicDirector;
+            }
+
+            endingCinematicDirector = GetComponent<StoreEndingCinematicDirector>();
+            if (endingCinematicDirector == null)
+            {
+                endingCinematicDirector = gameObject.AddComponent<StoreEndingCinematicDirector>();
+            }
+            return endingCinematicDirector;
+        }
+
+        private void StopEndingCinematic()
+        {
+            if (cameraBlackoutQuad != null && cameraBlackoutQuad.transform.parent != transform)
+            {
+                cameraBlackoutQuad.transform.SetParent(transform, false);
+            }
+
+            if (endingCinematicDirector != null && endingCinematicDirector.IsPlaying)
+            {
+                endingCinematicDirector.StopAndRestore();
+            }
+        }
+
+        private void ToggleEndingReportFromCinematic()
+        {
+            if (endingPanel == null) return;
+            bool nextVisible = !endingPanel.IsVisible;
+            endingPanel.SetVisible(nextVisible);
+            endingCinematicDirector?.RefreshHudVisibility();
+        }
+
+        private void HandleEndingViewCinematicRequested()
+        {
+            if (endingPanel == null) return;
+            if (!StoreEndingCinematicDirector.SupportsCinematic(endingPanel.CurrentEndingType)) return;
+
+            StartFadeTransition(
+                () =>
+                {
+                    if (endingPanel != null)
+                    {
+                        endingPanel.SetVisible(false);
+                    }
+                    endingCinematicDirector?.RefreshHudVisibility();
+                },
+                dayBannerText: null,
+                fadeOutOverride: 0.16f,
+                holdOverride: 0.05f,
+                fadeInOverride: 0.60f);
+        }
+
+        private void HandleEndingPreviewSelected(StoreEndingType endingType, StoreEndingReport report)
+        {
+            const float previewHold = 0.06f;
+            const float previewFadeIn = 0.72f;
+            float revealLead = previewHold + previewFadeIn * 0.62f;
+
+            StartFadeTransition(
+                () =>
+                {
+                    if (StoreEndingCinematicDirector.SupportsCinematic(endingType))
+                    {
+                        EnsureEndingCinematicDirector().PlayCinematic(
+                            report,
+                            CurrentPersona,
+                            lastEmployeeSnapshot.Stress,
+                            lastEmployeeAiDialogue,
+                            ToggleEndingReportFromCinematic,
+                            ShowLobby,
+                            () => endingPanel != null && endingPanel.IsVisible,
+                            initialRevealDelaySeconds: revealLead);
+                        endingCinematicDirector?.RefreshHudVisibility();
+                    }
+                    else
+                    {
+                        StopEndingCinematic();
+                    }
+
+                    SyncBgmForCurrentState();
+                },
+                dayBannerText: null,
+                fadeOutOverride: 0f,
+                holdOverride: previewHold,
+                fadeInOverride: previewFadeIn);
+        }
+
+        public void JumpToDayForDebug(int dayNumber)
+        {
+            int targetDay = DailyEventRules.ClampDay(dayNumber);
+            if (maxPlayableDays < DailyEventRules.MaxCampaignDays)
+            {
+                maxPlayableDays = DailyEventRules.MaxCampaignDays;
+            }
+
+            CancelActiveFadeTransition();
+            if (settlementSession == null)
+            {
+                settlementSession = new DaySettlementSession(settlementSettings);
+            }
+            settlementSession.SetUseActualItemSalesOnly(useActualItemSalesOnly);
+
+            bool wasLobbyOrEnding = CurrentMode != UiScreenMode.InGame;
+            if (wasLobbyOrEnding)
+            {
+                PersonaConfirmed?.Invoke(CurrentPersona);
+            }
+
+            int startBalance = settlementSettings.StartingBalanceWon;
+            StartDayInternal(targetDay, startBalance, settlementSettings.DayDurationSeconds, playDoorChime: false);
+            PushCommandFeedback(new VoiceCommandFeedback(
+                CommandFeedbackKind.Info,
+                string.Empty,
+                $"DEBUG_DAY_{targetDay}",
+                $"[디버그 일차 점프] {DailyEventRules.BuildDayFeatureSummary(targetDay)}"), playFeedbackSfx: false);
+        }
+
+        public void SetWeatherRainOverride(bool? isRain)
+        {
+            ResolveTimeSystem();
+            if (timeEnvironmentController == null) return;
+            timeEnvironmentController.IsRain = isRain ?? StoreDayTimeRules.ShouldRainForDay(CurrentDayNumber, enableDay2Or3RainEvent);
         }
 
         private void HandleSettlementPosPrintRequested()
@@ -936,14 +1304,18 @@ namespace OpenSourceTeam6.UI.Unity
 
         public void ToggleCommandOverlay()
         {
-            if (CurrentMode != UiScreenMode.InGame || IsPauseMenuOpen || IsSettingsOpen || commandOverlay == null) return;
+            if (CurrentMode != UiScreenMode.InGame || IsPauseMenuOpen || IsSettingsOpen ||
+                isTransitionFading || IsOnboardingBlocking || StoreStartupLoadingWarmup.IsWarmingUp ||
+                commandOverlay == null) return;
             if (commandOverlay.IsOpen) CloseCommandOverlay();
             else OpenCommandOverlay();
         }
 
         public void OpenCommandOverlay()
         {
-            if (CurrentMode != UiScreenMode.InGame || commandOverlay == null) return;
+            if (CurrentMode != UiScreenMode.InGame ||
+                isTransitionFading || IsOnboardingBlocking || StoreStartupLoadingWarmup.IsWarmingUp ||
+                commandOverlay == null) return;
             bool wasOpen = commandOverlay.IsOpen;
             commandOverlay.SetOpen(true);
             if (!wasOpen)
@@ -972,7 +1344,9 @@ namespace OpenSourceTeam6.UI.Unity
 
         public void OpenPauseMenu()
         {
-            if (CurrentMode != UiScreenMode.InGame || pausePanel == null) return;
+            if (CurrentMode != UiScreenMode.InGame ||
+                isTransitionFading || IsOnboardingBlocking || StoreStartupLoadingWarmup.IsWarmingUp ||
+                pausePanel == null) return;
             CloseCommandOverlay();
             bool wasOpen = pausePanel.IsOpen;
             pausePanel.SetOpen(true);
@@ -1058,6 +1432,12 @@ namespace OpenSourceTeam6.UI.Unity
             if (escapePressed && IsPersonaSetupOpen)
             {
                 ShowLobby();
+                return;
+            }
+
+            if (escapePressed && IsEndingCinematicPlaying && endingPanel != null && endingPanel.IsVisible)
+            {
+                ToggleEndingReportFromCinematic();
                 return;
             }
 
@@ -1259,7 +1639,9 @@ namespace OpenSourceTeam6.UI.Unity
         private void SyncTimeSystemPauseState()
         {
             if (businessTimeController == null) return;
-            bool shouldPauseClock = isTransitionFading || (CurrentMode == UiScreenMode.InGame && (IsPauseMenuOpen || IsSettingsOpen));
+            bool shouldPauseClock = isTransitionFading ||
+                                    StoreStartupLoadingWarmup.IsWarmingUp ||
+                                    (CurrentMode == UiScreenMode.InGame && (IsPauseMenuOpen || IsSettingsOpen));
             businessTimeController.Clock.IsPaused = shouldPauseClock;
         }
 
@@ -1305,6 +1687,27 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             if (CurrentMode == UiScreenMode.Settlement && isWaitingSettlementReceiptPrint)
+            {
+                activeAudioPlayer.StopBgm();
+                return;
+            }
+
+            if (IsEndingCinematicPlaying &&
+                endingCinematicDirector != null &&
+                (endingCinematicDirector.ActiveEndingType == StoreEndingType.BadEnding1_TargetShortfall ||
+                 endingCinematicDirector.ActiveEndingType == StoreEndingType.BadEnding2_StressOverflow ||
+                 endingCinematicDirector.ActiveEndingType == StoreEndingType.BadEnding3_Arsonist))
+            {
+                // 매출 실패(총격)·폭탄 폭파·방화 화재 시네마틱에서는 긴장감과 효과음이 돋보이도록 BGM을 끈다.
+                activeAudioPlayer.StopBgm();
+                return;
+            }
+
+            if (IsEndingVisible &&
+                endingPanel != null &&
+                (endingPanel.CurrentEndingType == StoreEndingType.BadEnding1_TargetShortfall ||
+                 endingPanel.CurrentEndingType == StoreEndingType.BadEnding2_StressOverflow ||
+                 endingPanel.CurrentEndingType == StoreEndingType.BadEnding3_Arsonist))
             {
                 activeAudioPlayer.StopBgm();
                 return;
@@ -1412,6 +1815,19 @@ namespace OpenSourceTeam6.UI.Unity
             settingsLockToken = null;
         }
 
+        private void AcquireTransitionLock(string reason)
+        {
+            ReleaseTransitionLock();
+            transitionLockToken = TryAcquireGateLock(reason);
+        }
+
+        private void ReleaseTransitionLock()
+        {
+            if (transitionLockToken == null) return;
+            transitionLockToken.Dispose();
+            transitionLockToken = null;
+        }
+
         private static void RestoreTimeScale()
         {
             if (Time.timeScale == 0f)
@@ -1429,6 +1845,11 @@ namespace OpenSourceTeam6.UI.Unity
             else if (CurrentMode == UiScreenMode.Settlement)
             {
                 AcquireScreenLock("SettlementScreen");
+            }
+
+            if (isTransitionFading && activeLockGate != null)
+            {
+                transitionLockToken = activeLockGate.AcquireLock("ScreenTransitionFade");
             }
 
             if (IsCommandOverlayOpen && activeLockGate != null)
@@ -1473,6 +1894,7 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     settlementSession = new DaySettlementSession(settlementSettings);
                 }
+                settlementSession.SetUseActualItemSalesOnly(useActualItemSalesOnly);
 
                 settlementSession.SetFixedOperatingCostWon(
                     EmployeePersonaPresets.ComputeDailyOperatingCostWon(
@@ -1495,19 +1917,34 @@ namespace OpenSourceTeam6.UI.Unity
             }, dayBannerText: "1일차");
         }
 
-        private void StartFadeTransition(Action onMidpoint, string dayBannerText = null)
+        private void StartFadeTransition(
+            Action onMidpoint,
+            string dayBannerText = null,
+            float? fadeOutOverride = null,
+            float? holdOverride = null,
+            float? fadeInOverride = null)
         {
-            if (!isActiveAndEnabled)
+            if (!isActiveAndEnabled || !Application.isPlaying)
             {
                 onMidpoint?.Invoke();
                 return;
             }
 
             CancelActiveFadeTransition();
-            activeFadeCoroutine = StartCoroutine(RunFadeTransitionCoroutine(onMidpoint, dayBannerText));
+            activeFadeCoroutine = StartCoroutine(RunFadeTransitionCoroutine(
+                onMidpoint,
+                dayBannerText,
+                fadeOutOverride ?? transitionFadeOutSeconds,
+                holdOverride ?? transitionFadeHoldSeconds,
+                fadeInOverride ?? transitionFadeInSeconds));
         }
 
-        private IEnumerator RunFadeTransitionCoroutine(Action onMidpoint, string dayBannerText)
+        private IEnumerator RunFadeTransitionCoroutine(
+            Action onMidpoint,
+            string dayBannerText,
+            float fadeOutSeconds,
+            float holdSeconds,
+            float fadeInSeconds)
         {
             CanvasGroup fadeGroup = EnsureTransitionFadeOverlay();
             if (fadeGroup == null)
@@ -1518,9 +1955,16 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             isTransitionFading = true;
+            AcquireTransitionLock("ScreenTransitionFade");
             SyncTimeSystemPauseState();
             fadeGroup.transform.SetAsLastSibling();
             fadeGroup.gameObject.SetActive(true);
+            Canvas fadeCanvas = fadeGroup.GetComponent<Canvas>();
+            if (fadeCanvas != null)
+            {
+                fadeCanvas.overrideSorting = true;
+                fadeCanvas.sortingOrder = 32000;
+            }
             fadeGroup.blocksRaycasts = true;
 
             if (transitionDayTitleGroup != null)
@@ -1530,7 +1974,7 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             // 1. 검은 화면 페이드 인 (화면 암전)
-            float fadeOutDuration = Mathf.Max(0f, transitionFadeOutSeconds);
+            float fadeOutDuration = Mathf.Max(0f, fadeOutSeconds);
             if (fadeOutDuration > 0.001f)
             {
                 float elapsed = 0f;
@@ -1538,11 +1982,14 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     elapsed += Time.unscaledDeltaTime;
                     float t = Mathf.Clamp01(elapsed / fadeOutDuration);
-                    fadeGroup.alpha = Mathf.SmoothStep(0f, 1f, t);
+                    float alpha = Mathf.SmoothStep(0f, 1f, t);
+                    fadeGroup.alpha = alpha;
+                    UpdateCameraBlackoutCurtain(alpha);
                     yield return null;
                 }
             }
             fadeGroup.alpha = 1f;
+            UpdateCameraBlackoutCurtain(1f);
 
             bool hasDayBanner = !string.IsNullOrWhiteSpace(dayBannerText) && transitionDayTitleGroup != null && transitionDayTitleText != null;
             if (hasDayBanner)
@@ -1551,9 +1998,16 @@ namespace OpenSourceTeam6.UI.Unity
                 activeAudioPlayer?.StopBgm();
             }
 
-            // 2. 암전 상태에서 다음 일차·카메라·상태 전환 수행
+            // 2. 암전 상태에서 다음 일차·카메라·상태 전환 수행 및 1일차 배너 뒤에서 셰이더 사전 워밍업 시작
             onMidpoint?.Invoke();
+            UpdateCameraBlackoutCurtain(1f);
             SyncTimeSystemPauseState();
+
+            bool startedWarmup = false;
+            if (hasDayBanner && !StoreStartupLoadingWarmup.HasCompletedWarmup)
+            {
+                startedWarmup = StoreStartupLoadingWarmup.BeginSilentWarmup(this);
+            }
 
             // 3. 검은 화면 위 'N일차' 텍스트 페이드 인 → 유지 → 페이드 아웃 (전환 효과음 단독 재생)
             if (hasDayBanner)
@@ -1605,7 +2059,7 @@ namespace OpenSourceTeam6.UI.Unity
                 transitionDayTitleGroup.gameObject.SetActive(false);
             }
 
-            float holdDuration = Mathf.Max(0f, transitionFadeHoldSeconds);
+            float holdDuration = Mathf.Max(0f, holdSeconds);
             if (holdDuration > 0.001f)
             {
                 float elapsed = 0f;
@@ -1616,8 +2070,16 @@ namespace OpenSourceTeam6.UI.Unity
                 }
             }
 
-            // 4. 검은 화면 페이드 아웃 (편의점 화면 밝아짐)
-            float fadeInDuration = Mathf.Max(0f, transitionFadeInSeconds);
+            if (startedWarmup)
+            {
+                while (StoreStartupLoadingWarmup.IsWarmingUp)
+                {
+                    yield return null;
+                }
+            }
+
+            // 4. 검은 화면 페이드 아웃 (다음 화면/엔딩 밝아짐)
+            float fadeInDuration = Mathf.Max(0f, fadeInSeconds);
             if (fadeInDuration > 0.001f)
             {
                 float elapsed = 0f;
@@ -1625,7 +2087,9 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     elapsed += Time.unscaledDeltaTime;
                     float t = Mathf.Clamp01(elapsed / fadeInDuration);
-                    fadeGroup.alpha = Mathf.SmoothStep(1f, 0f, t);
+                    float alpha = Mathf.SmoothStep(1f, 0f, t);
+                    fadeGroup.alpha = alpha;
+                    UpdateCameraBlackoutCurtain(alpha);
                     yield return null;
                 }
             }
@@ -1633,9 +2097,11 @@ namespace OpenSourceTeam6.UI.Unity
             fadeGroup.alpha = 0f;
             fadeGroup.blocksRaycasts = false;
             fadeGroup.gameObject.SetActive(false);
+            UpdateCameraBlackoutCurtain(0f);
             isTransitionFading = false;
             isDayBannerAudioHold = false;
             activeFadeCoroutine = null;
+            ReleaseTransitionLock();
             SyncTimeSystemPauseState();
 
             // 5. 화면이 완전히 밝아진 뒤 약간의 여운을 두고 인게임 BGM을 크레센도(점점 커지게)로 재생
@@ -1668,18 +2134,40 @@ namespace OpenSourceTeam6.UI.Unity
             }
             else
             {
-                overlayObj = new GameObject("TransitionFadeOverlay", typeof(RectTransform), typeof(Image), typeof(CanvasGroup));
+                overlayObj = new GameObject("TransitionFadeOverlay", typeof(RectTransform), typeof(Image), typeof(CanvasGroup), typeof(Canvas), typeof(GraphicRaycaster));
                 overlayObj.transform.SetParent(transform, false);
-                RectTransform rt = overlayObj.GetComponent<RectTransform>();
-                rt.anchorMin = Vector2.zero;
-                rt.anchorMax = Vector2.one;
-                rt.pivot = new Vector2(0.5f, 0.5f);
-                rt.anchoredPosition = Vector2.zero;
-                rt.sizeDelta = Vector2.zero;
+            }
 
-                Image bg = overlayObj.GetComponent<Image>();
-                bg.color = Color.black;
-                bg.raycastTarget = true;
+            // CanvasScaler 서브픽셀 반올림으로 상단/가장자리 1px 틈이 생기지 않도록
+            // 대칭 오버스캔(-128/+128)과 최상위 sortingOrder(32000)로 화면 전체를 빈틈없이 암전
+            RectTransform rt = overlayObj.GetComponent<RectTransform>();
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.offsetMin = new Vector2(-128f, -128f);
+            rt.offsetMax = new Vector2(128f, 128f);
+            rt.localScale = Vector3.one;
+
+            Image bg = overlayObj.GetComponent<Image>();
+            if (bg == null)
+            {
+                bg = overlayObj.AddComponent<Image>();
+            }
+            bg.sprite = null;
+            bg.color = Color.black;
+            bg.raycastTarget = true;
+
+            Canvas overlayCanvas = overlayObj.GetComponent<Canvas>();
+            if (overlayCanvas == null)
+            {
+                overlayCanvas = overlayObj.AddComponent<Canvas>();
+            }
+            overlayCanvas.overrideSorting = true;
+            overlayCanvas.sortingOrder = 32000;
+
+            if (overlayObj.GetComponent<GraphicRaycaster>() == null)
+            {
+                overlayObj.AddComponent<GraphicRaycaster>();
             }
 
             transitionFadeOverlay = overlayObj.GetComponent<CanvasGroup>();
@@ -1777,6 +2265,9 @@ namespace OpenSourceTeam6.UI.Unity
 
             isTransitionFading = false;
             isDayBannerAudioHold = false;
+            isSettlementFadePending = false;
+            isEndingFadePending = false;
+            ReleaseTransitionLock();
             if (transitionDayTitleGroup != null)
             {
                 transitionDayTitleGroup.alpha = 0f;
@@ -1788,11 +2279,180 @@ namespace OpenSourceTeam6.UI.Unity
                 transitionFadeOverlay.blocksRaycasts = false;
                 transitionFadeOverlay.gameObject.SetActive(false);
             }
+            UpdateCameraBlackoutCurtain(0f);
             SyncTimeSystemPauseState();
+        }
+
+        /// <summary>
+        /// Unity 6 DX11 에디터 Game 뷰(16:9 Aspect + Windows DPI 배율)에서 ScreenSpaceOverlay Canvas가
+        /// 3D 카메라 렌더 타깃보다 상단 1px 적게 클리핑되어 3D 화면이 1줄 비치는 현상을 완전히 없애기 위해
+        /// 활성 3D 카메라 렌즈 바로 앞을 덮는 순수 검정 Unlit 커튼 쿼드를 페이드 알파와 동기화한다.
+        /// </summary>
+        private void UpdateCameraBlackoutCurtain(float alpha)
+        {
+            float clamped = Mathf.Clamp01(alpha);
+            if (clamped <= 0.001f)
+            {
+                if (cameraBlackoutQuad != null)
+                {
+                    if (cameraBlackoutQuad.transform.parent != transform)
+                    {
+                        cameraBlackoutQuad.transform.SetParent(transform, false);
+                    }
+                    if (cameraBlackoutQuad.activeSelf)
+                    {
+                        cameraBlackoutQuad.SetActive(false);
+                    }
+                }
+                return;
+            }
+
+            Camera cam = ResolveActiveRenderCamera();
+            if (cam == null)
+            {
+                if (cameraBlackoutQuad != null && cameraBlackoutQuad.activeSelf)
+                {
+                    cameraBlackoutQuad.SetActive(false);
+                }
+                return;
+            }
+
+            if (cameraBlackoutQuad == null)
+            {
+                cameraBlackoutQuad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                cameraBlackoutQuad.name = "TransitionCameraBlackoutQuad";
+                Collider col = cameraBlackoutQuad.GetComponent<Collider>();
+                if (col != null)
+                {
+                    Destroy(col);
+                }
+
+                MeshRenderer mr = cameraBlackoutQuad.GetComponent<MeshRenderer>();
+                if (mr != null)
+                {
+                    mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    mr.receiveShadows = false;
+                    mr.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+                    mr.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+                    mr.allowOcclusionWhenDynamic = false;
+
+                    Shader shader = Shader.Find("Universal Render Pipeline/Unlit")
+                        ?? Shader.Find("Sprites/Default")
+                        ?? Shader.Find("Unlit/Color");
+                    if (shader != null)
+                    {
+                        cameraBlackoutMaterial = new Material(shader)
+                        {
+                            name = "Mat_CameraTransitionBlackout"
+                        };
+                        cameraBlackoutMaterial.SetFloat("_Surface", 1f);
+                        cameraBlackoutMaterial.SetFloat("_Blend", 0f);
+                        cameraBlackoutMaterial.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                        cameraBlackoutMaterial.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                        cameraBlackoutMaterial.SetFloat("_ZWrite", 0f);
+                        cameraBlackoutMaterial.SetFloat("_Cull", (float)UnityEngine.Rendering.CullMode.Off);
+                        cameraBlackoutMaterial.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                        cameraBlackoutMaterial.renderQueue = 4999;
+                        mr.sharedMaterial = cameraBlackoutMaterial;
+                    }
+                }
+            }
+
+            int layer = 0;
+            if ((cam.cullingMask & (1 << 0)) == 0)
+            {
+                for (int bit = 0; bit < 32; bit++)
+                {
+                    if ((cam.cullingMask & (1 << bit)) != 0)
+                    {
+                        layer = bit;
+                        break;
+                    }
+                }
+            }
+            if (cameraBlackoutQuad.layer != layer)
+            {
+                cameraBlackoutQuad.layer = layer;
+            }
+
+            if (cameraBlackoutQuad.transform.parent != cam.transform)
+            {
+                cameraBlackoutQuad.transform.SetParent(cam.transform, false);
+            }
+
+            float dist = Mathf.Max(0.05f, cam.nearClipPlane + 0.04f);
+            float height = cam.orthographic
+                ? cam.orthographicSize * 2f * 3f
+                : 2f * dist * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * 3f;
+            float width = height * Mathf.Max(1f, cam.aspect) * 3f;
+
+            cameraBlackoutQuad.transform.localPosition = new Vector3(0f, 0f, dist);
+            cameraBlackoutQuad.transform.localRotation = Quaternion.identity;
+            cameraBlackoutQuad.transform.localScale = new Vector3(width, height, 1f);
+
+            if (cameraBlackoutMaterial != null)
+            {
+                Color c = new Color(0f, 0f, 0f, clamped);
+                if (cameraBlackoutMaterial.HasProperty("_BaseColor"))
+                {
+                    cameraBlackoutMaterial.SetColor("_BaseColor", c);
+                }
+                if (cameraBlackoutMaterial.HasProperty("_Color"))
+                {
+                    cameraBlackoutMaterial.SetColor("_Color", c);
+                }
+            }
+
+            if (!cameraBlackoutQuad.activeSelf)
+            {
+                cameraBlackoutQuad.SetActive(true);
+            }
+        }
+
+        private static Camera ResolveActiveRenderCamera()
+        {
+            Camera best = null;
+            Camera[] cams = Camera.allCameras;
+            for (int i = 0; i < cams.Length; i++)
+            {
+                Camera c = cams[i];
+                if (c == null || !c.isActiveAndEnabled || c.targetTexture != null) continue;
+                if (best == null || c.depth >= best.depth)
+                {
+                    best = c;
+                }
+            }
+            if (best != null)
+            {
+                return best;
+            }
+
+            Camera mainCam = Camera.main;
+            if (mainCam != null && mainCam.isActiveAndEnabled && mainCam.targetTexture == null)
+            {
+                return mainCam;
+            }
+
+            return null;
+        }
+
+        private void DestroyCameraBlackoutCurtain()
+        {
+            if (cameraBlackoutQuad != null)
+            {
+                Destroy(cameraBlackoutQuad);
+                cameraBlackoutQuad = null;
+            }
+            if (cameraBlackoutMaterial != null)
+            {
+                Destroy(cameraBlackoutMaterial);
+                cameraBlackoutMaterial = null;
+            }
         }
 
         public void ShowEmployeeSettlementScreen()
         {
+            StopEndingCinematic();
             CloseSettingsPanel();
             ClosePauseMenu();
             CloseCommandOverlay();
@@ -1914,6 +2574,7 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     settlementSession = new DaySettlementSession(settlementSettings);
                 }
+                settlementSession.SetUseActualItemSalesOnly(useActualItemSalesOnly);
 
                 settlementSession.SetFixedOperatingCostWon(
                     EmployeePersonaPresets.ComputeDailyOperatingCostWon(
@@ -1957,7 +2618,7 @@ namespace OpenSourceTeam6.UI.Unity
 
         private void HandleOverlayCommandSubmitted(string commandText)
         {
-            inGameHud?.AppendChatLog("사장", commandText, isEmployee: false);
+            inGameHud?.AppendChatLog("사장", commandText, ChatLogSenderKind.Player);
             CloseCommandOverlay();
             TextCommandSubmitted?.Invoke(commandText);
         }
@@ -1966,6 +2627,135 @@ namespace OpenSourceTeam6.UI.Unity
         {
             CloseCommandOverlay();
             CancelWorkRequested?.Invoke();
+        }
+    }
+
+    /// <summary>
+    /// 단일 웨이트 한국어 TTF(BusanDandiMyeongjo, KyoboHandwriting)에 Unity 합성 Bold와 Drop Shadow가
+    /// 중복 적용되거나 1x 낮은 폰트 아틀라스 크기로 래스터화되어 획이 뭉개지는 현상을 전역으로 보정한다.
+    /// </summary>
+    internal static class UiCrispTypographyUtility
+    {
+        private static readonly System.Collections.Generic.HashSet<Text> ProcessedTexts =
+            new System.Collections.Generic.HashSet<Text>();
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetCache()
+        {
+            ProcessedTexts.Clear();
+        }
+
+        public static void ApplyToHierarchy(GameObject root)
+        {
+            if (root == null || !root.activeInHierarchy)
+            {
+                return;
+            }
+
+            Canvas.ForceUpdateCanvases();
+
+            Canvas rootCanvas = root.GetComponentInParent<Canvas>();
+            float canvasScaleX = rootCanvas != null && Mathf.Abs(rootCanvas.transform.lossyScale.x) > 0.0001f
+                ? Mathf.Abs(rootCanvas.transform.lossyScale.x)
+                : 1f;
+
+            Text[] texts = root.GetComponentsInChildren<Text>(includeInactive: false);
+            for (int i = 0; i < texts.Length; i++)
+            {
+                Text txt = texts[i];
+                if (txt == null)
+                {
+                    continue;
+                }
+
+                if (txt.fontStyle == FontStyle.Bold)
+                {
+                    txt.fontStyle = FontStyle.Normal;
+                }
+                else if (txt.fontStyle == FontStyle.BoldAndItalic)
+                {
+                    txt.fontStyle = FontStyle.Italic;
+                }
+
+                Shadow[] shadows = txt.GetComponents<Shadow>();
+                for (int s = 0; s < shadows.Length; s++)
+                {
+                    Shadow shadow = shadows[s];
+                    if (shadow != null && !(shadow is Outline))
+                    {
+                        shadow.enabled = false;
+                    }
+                }
+
+                if (!ProcessedTexts.Add(txt))
+                {
+                    continue;
+                }
+
+                if (txt.GetComponentInParent<InputField>() != null ||
+                    txt.GetComponent<ContentSizeFitter>() != null ||
+                    (txt.transform.parent != null && txt.transform.parent.GetComponent<LayoutGroup>() != null) ||
+                    txt.resizeTextForBestFit)
+                {
+                    continue;
+                }
+
+                RectTransform rt = txt.rectTransform;
+                if (rt == null ||
+                    rt.localScale.x < 0.75f ||
+                    (Mathf.Abs(rt.lossyScale.x) / canvasScaleX) < 0.75f)
+                {
+                    continue;
+                }
+
+                Rect currentRect = rt.rect;
+                if (currentRect.width < 4f || currentRect.height < 4f)
+                {
+                    continue;
+                }
+
+                float factor = txt.fontSize >= 56 ? 1.5f : 2.0f;
+                int targetFontSize = Mathf.Clamp(Mathf.RoundToInt(txt.fontSize * factor), 24, 140);
+                float actualFactor = txt.fontSize > 0 ? (float)targetFontSize / txt.fontSize : factor;
+                if (actualFactor <= 1.01f)
+                {
+                    continue;
+                }
+
+                if (Vector2.Distance(rt.anchorMin, rt.anchorMax) <= 0.001f)
+                {
+                    rt.sizeDelta = new Vector2(rt.sizeDelta.x * actualFactor, rt.sizeDelta.y * actualFactor);
+                    rt.localScale = new Vector3(
+                        rt.localScale.x / actualFactor,
+                        rt.localScale.y / actualFactor,
+                        rt.localScale.z);
+                }
+                else
+                {
+                    Vector3 worldCenter = rt.TransformPoint(currentRect.center);
+                    rt.anchorMin = new Vector2(0.5f, 0.5f);
+                    rt.anchorMax = new Vector2(0.5f, 0.5f);
+                    rt.pivot = new Vector2(0.5f, 0.5f);
+                    rt.sizeDelta = new Vector2(currentRect.width * actualFactor, currentRect.height * actualFactor);
+                    rt.localScale = new Vector3(
+                        rt.localScale.x / actualFactor,
+                        rt.localScale.y / actualFactor,
+                        rt.localScale.z);
+                    rt.position = worldCenter;
+                }
+
+                txt.fontSize = targetFontSize;
+
+                Outline[] outlines = txt.GetComponents<Outline>();
+                for (int o = 0; o < outlines.Length; o++)
+                {
+                    Outline outline = outlines[o];
+                    if (outline != null && outline.enabled)
+                    {
+                        outline.effectDistance *= actualFactor * 0.70f;
+                    }
+                }
+            }
         }
     }
 }

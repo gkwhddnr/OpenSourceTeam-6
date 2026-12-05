@@ -21,8 +21,8 @@ internal sealed class OpenAiModel(IHttpClientFactory clients, IConfiguration con
 
     public Task<string> GenerateAsync(EmployeeRequest request, bool dialogue, Stopwatch networkTime, CancellationToken cancellation)
     {
-        object gameState = dialogue ? new { request.Utterance, request.Employee, request.Decision }
-                                    : new { request.Utterance, request.Employee };
+        object gameState = dialogue ? new { speaker = "사장님(점장)", request.Utterance, request.Employee, request.Decision }
+                                    : new { speaker = "사장님(점장)", request.Utterance, request.Employee };
         return SendAsync(dialogue ? "Dialogue" : "Classification",
             dialogue ? EmployeePrompts.Dialogue : EmployeePrompts.Classify, gameState,
             dialogue ? null : EmployeePrompts.DecisionFormat, networkTime, cancellation);

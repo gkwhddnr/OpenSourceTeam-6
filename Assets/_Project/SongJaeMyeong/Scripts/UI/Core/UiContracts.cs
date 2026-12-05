@@ -443,6 +443,7 @@ namespace OpenSourceTeam6.UI.Core
 
             string text = rawTraits.Trim();
             EmployeePersonalityProfile baseProfile;
+            bool describesFragileTemperament = text.Contains("유리멘탈") || text.Contains("유리 멘탈");
 
             bool hasInsultResistance =
                 text.Contains("욕") ||
@@ -451,7 +452,7 @@ namespace OpenSourceTeam6.UI.Core
                 text.Contains("화 안") ||
                 text.Contains("상처 안") ||
                 text.Contains("상처받지 않") ||
-                text.Contains("멘탈") ||
+                (text.Contains("멘탈") && !describesFragileTemperament) ||
                 text.Contains("무던") ||
                 text.Contains("참을성");
 
@@ -935,6 +936,7 @@ namespace OpenSourceTeam6.UI.Core
         public const float RepeatNagBasePenalty = 10f;
         public const float TaskSwitchBasePenalty = 12f;
         public const float HarshCommandBasePenalty = 18f;
+        public const float InsultBasePenalty = 35f;
         public const float RestCommandInstantRecovery = 10f;
 
         public const float WageRaiseStressDelta = -25f;
@@ -1118,6 +1120,14 @@ namespace OpenSourceTeam6.UI.Core
             }
 
             return delta;
+        }
+
+        /// <summary>
+        /// 욕설(INSULT) 발화 시 일반 강압 말투보다 추가로 가중되는 스트레스 페널티 계산.
+        /// </summary>
+        public static float EvaluateInsultExtraStressDelta(EmployeePersonalityProfile profile)
+        {
+            return Math.Max(0f, InsultBasePenalty - HarshCommandBasePenalty) * profile.HarshToneMultiplier;
         }
 
         /// <summary>
@@ -1360,14 +1370,15 @@ namespace OpenSourceTeam6.UI.Core
     }
 
     /// <summary>
-    /// 4대 엔딩 분기 코드 (성공 엔딩 2종 + 실패 엔딩 2종).
+    /// 엔딩 분기 코드 (성공 엔딩 2종 + 실패 엔딩 3종).
     /// </summary>
     public enum StoreEndingType
     {
         NormalEnding1_SuccessLowStress = 0,
         NormalEnding2_SuccessHighStress = 1,
         BadEnding1_TargetShortfall = 2,
-        BadEnding2_StressOverflow = 3
+        BadEnding2_StressOverflow = 3,
+        BadEnding3_Arsonist = 4
     }
 
     /// <summary>
@@ -1523,6 +1534,15 @@ namespace OpenSourceTeam6.UI.Core
                         "경고음과 함께 매장에서 강제 사출되는 2D/3D 컷신이 재생될 영역입니다.";
                     break;
 
+                case StoreEndingType.BadEnding3_Arsonist:
+                    endingCode = "BAD_ENDING_03_ARSONIST";
+                    headerTitle = "실패 엔딩 3  ·  방화범 엔딩 (경찰 신고 실패 · 매장 화재)";
+                    conditionSummary = "발생 조건 : 6일차 이상 방화범 침입 시 제한 시간 내 전화기로 경찰을 호출하지 못해 화재 발생";
+                    cutscenePlaceholder =
+                        "[ 컷신 슬롯 : 방화범 엔딩 (실패 엔딩 3 · 편의점 화재 전소) ]\n" +
+                        "사이렌과 화염 속에서 매장이 전소되는 2D/3D 컷신이 재생될 영역입니다.";
+                    break;
+
                 default:
                     endingCode = "BAD_ENDING_02";
                     headerTitle = "실패 엔딩 2  ·  알바 스트레스 100 초과 (멘탈 폭발·탈주)";
@@ -1612,6 +1632,10 @@ namespace OpenSourceTeam6.UI.Core
                 case StoreEndingType.BadEnding1_TargetShortfall:
                     return $"[매장 결말 · 사출 엔딩] 일차 목표 매출을 채우지 못해 영업 종료와 동시에 매장에서 강제 사출되었습니다!\n" +
                            $"[알바 후일담] '{traits}' 성향의 {name}(최종 스트레스 {stress}/100)은(는) 불 꺼진 편의점 간판을 올려다보며 \"사장님... 목표 매출을 못 채워서 결국 사출되셨네요. 그동안 고생 많으셨습니다\"라고 인사한 뒤 새 일자리를 찾아 떠났습니다.";
+
+                case StoreEndingType.BadEnding3_Arsonist:
+                    return $"[매장 결말 · 방화범 엔딩] 방화범이 침입했을 때 제시간에 경찰에 신고하지 못해 편의점이 불길에 휩싸이고 말았습니다!\n" +
+                           $"[알바 후일담] 가까스로 대피한 {name}(스트레스 {stress}/100)은(는) 매캐한 연기 너머로 매장을 바라보며 \"사장님! 전화기로 바로 신고했어야죠... 가게가 다 타버렸어요!\"라며 망연자실했습니다.";
 
                 default:
                     return $"[매장 결말] 알바의 스트레스 지수가 100을 초과해 근무 도중 멘탈이 폭발했습니다!\n" +

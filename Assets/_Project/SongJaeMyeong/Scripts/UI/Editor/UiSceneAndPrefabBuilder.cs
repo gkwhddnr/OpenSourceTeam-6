@@ -8,6 +8,7 @@ using OpenSourceTeam6.UI.Core;
 using OpenSourceTeam6.UI.Unity;
 using Unity.AI.Navigation;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.AI;
@@ -50,7 +51,7 @@ namespace OpenSourceTeam6.UI.Editor
         private const string ConvenienceStoreMapScenePath = "Assets/_Project/LeeSeungJae/Scenes/IntegratedConvenienceStore.unity";
         private const string LegacyConvenienceStoreMapScenePath = "Assets/_Project/LeeSeungJae/Scenes/KoreanConvenienceStore.unity";
         private const string EmployeeMovementProfilePath = "Assets/_Project/HaJongUk/Assets/Settings/DefaultMovement.asset";
-        private const string WhisperModelAssetPath = "Assets/_Project/LeeSeungJae/Assets/ggml-small-q5_1.bin";
+        private const string WhisperModelAssetPath = "Assets/_Project/LeeSeungJae/Assets/ggml-large-v3-turbo-q5_0.bin";
         private const string WhisperGpuPrefabPath = "Assets/_Project/LeeSeungJae/Prefabs/WhisperGpuManager.prefab";
         private const string VoiceIntegrationRootName = "OpenAI Voice Integration";
         private const string EmployeeUniformMatPath = "Assets/_Project/LeeSeungJae/Assets/ConvenienceStoreMaterials/Green.mat";
@@ -60,11 +61,25 @@ namespace OpenSourceTeam6.UI.Editor
         private const string ManualSpineMatPath = "Assets/_Project/LeeSeungJae/Assets/ConvenienceStoreMaterials/Dark.mat";
         private const string CustomerCapsulePrefabPath = "Assets/_Project/HaJongUk/Scenes/HJU_CustomerNpc_Test/CustomerCapsule.prefab";
         private const string PedestrianCapsulePrefabPath = "Assets/_Project/HaJongUk/Scenes/HJU_CustomerNpc_Test/PedestrianCapsule.prefab";
+        private const string AnimatedCustomerPrefabPath = "Assets/_Project/HaJongUk/Prefabs/AnimatedNpc/HJU_AnimatedCustomer.prefab";
+        private const string AnimatedPedestrianPrefabPath = "Assets/_Project/HaJongUk/Prefabs/AnimatedNpc/HJU_AnimatedPedestrian.prefab";
+        private const string StoreCharacterRosterPath = "Assets/_Project/HaJongUk/Assets/CharacterAnimation/HJU_StoreCharacterRoster.asset";
+        private const string EmployeeSkeletonPrefabPath = "Assets/ThirdParty/polyperfect/Low Poly Animated People/- Prefabs/man_paramedic.prefab";
+        private const string PlayerAstronautPrefabPath = "Assets/ThirdParty/polyperfect/Low Poly Animated People/- Prefabs/man_astronaut.prefab";
+        private const string StoreCharacterControllerPath = "Assets/_Project/HaJongUk/Assets/CharacterAnimation/HJU_StoreCharacter.controller";
+        private const string LobbyAssetDir = "Assets/_Project/SongJaeMyeong/Assets/Lobby";
+        private const string LobbyCrouchControllerPath = LobbyAssetDir + "/SJM_LobbyCrouchSmoking.controller";
+        private const string LobbySittingAnimFbxPath = "Assets/ThirdParty/polyperfect/Low Poly Animated People/- Animations/Common_Animations/Common_Animation_Set.fbx";
+        private const string LobbySittingClipName = "Sitting_Bench_Idle";
+        private const string LobbyCrouchAnimFbxPath = "Assets/ThirdParty/polyperfect/Low Poly Animated People/- Animations/In Place/Idles/Idle_Crouching.fbx";
+        private const string LobbyHeroPrefabPath = "Assets/ThirdParty/polyperfect/Low Poly Animated People/- Prefabs/man_casual.prefab";
+        private const string LobbyHeroFallbackPrefabPath = "Assets/ThirdParty/polyperfect/Low Poly Animated People/- Prefabs/woman_casual.prefab";
+        private const string LobbyExteriorStageName = "Lobby_ExteriorStage";
+        private const string LobbyHeroRootName = "Lobby_HeroCharacter";
+        private const string LobbyChairRootName = "Lobby_OutdoorChair";
         private const string CustomerProductPrefabPath = "Assets/_Project/HaJongUk/Scenes/HJU_CustomerNpc_Test/ProductBox.prefab";
         private const string CounterMonitorPrefabPath = "Assets/ThirdParty/Shared/JustPlay/\u0421omputer devices/Prefabs/Monitor.prefab";
         private const string CounterMonitorPrefabGuid = "eb070747f0511a24aad45f57de2b6f51";
-        private const string CounterSecondaryMonitorPrefabPath = "Assets/ThirdParty/Shared/JustPlay/\u0421omputer devices/Prefabs/Monitor 2.prefab";
-        private const string CounterSecondaryMonitorPrefabGuid = "a7c8d5abfd365bc49914ef428ffdc098";
         private const string CounterCashRegisterPrefabPath = "Assets/ThirdParty/Shared/RetroStyleGames/GasStation/Prefabs/P_RSG_CashRegister.prefab";
         private const string CounterCashRegisterPrefabGuid = "b0cfac3eebc9cc14aab6be8839e98798";
         private const string CounterManualBookPrefabPath = "Assets/ThirdParty/Shared/DanielRiches/BooksEssentials/Prefabs/BookBasicOpenWriting_1.prefab";
@@ -73,6 +88,20 @@ namespace OpenSourceTeam6.UI.Editor
         private const string CounterManualBookFallbackPrefabGuid = "dbfd22a19f49eeb4f90b69c31511ae3c";
         private const string PosReceiptPagePrefabPath = "Assets/ThirdParty/Shared/DanielRiches/BooksEssentials/Prefabs/BookPageWriting.prefab";
         private const string PosReceiptPagePrefabGuid = "4421dcd12f4a79f4597a43cb1179da2d";
+
+        private static readonly Vector3 UnifiedMonitorPos = new Vector3(-5.96f, 1.04f, -2.36f);
+        private static readonly Vector3 UnifiedMonitorEuler = new Vector3(0f, 192f, 0f);
+        private static readonly Vector3 UnifiedRegisterPos = new Vector3(-6.52f, 1.04f, -2.40f);
+        private static readonly Vector3 UnifiedRegisterEuler = new Vector3(0f, 8f, 0f);
+        private static readonly Vector3 UnifiedManualPos = new Vector3(-5.30f, 1.042f, -2.42f);
+        private static readonly Vector3 UnifiedManualEuler = new Vector3(0f, -14f, 0f);
+        private static readonly Vector3 UnifiedPlayerSpawnPos = new Vector3(-5.30f, 0f, -3.08f);
+        private static readonly Vector3 UnifiedPlayerSpawnEuler = Vector3.zero;
+        private static readonly Vector3 UnifiedCheckoutPos = new Vector3(-6.20f, 0f, -1.55f);
+        private static readonly Vector3 UnifiedCheckoutLookPos = new Vector3(-6.24f, 1.35f, -2.38f);
+        private static readonly Vector3 UnifiedCheckoutItemSpotPos = new Vector3(-6.20f, 1.04f, -2.06f);
+        private static readonly Vector3 UnifiedEmployeeCashierPos = new Vector3(-6.155f, 0f, -3.10f);
+        private const int UnifiedCheckoutQueueSlotCount = 8;
 
         private static readonly HashSet<string> ConvenienceStoreEnvironmentRoots = new HashSet<string>(StringComparer.Ordinal)
         {
@@ -153,6 +182,11 @@ namespace OpenSourceTeam6.UI.Editor
                 EnsurePrefabTimerTextWidth(prefab);
                 SyncAudioClipsOnPrefabAndActiveScene(prefab);
                 SyncBookAndReceiptModelsOnActiveScene();
+                SyncAnimatedCustomerNpcSystemOnActiveScene();
+                SyncUnifiedSharedCounterOnActiveScene();
+                SyncAnimatedEmployeeSkeletonOnActiveScene();
+                SyncPlayerAstronautAndWhisperOnActiveScene();
+                SyncExteriorLobbyStageOnActiveScene();
             };
         }
 
@@ -288,23 +322,32 @@ namespace OpenSourceTeam6.UI.Editor
 
             if (mode == OpenSceneMode.Single &&
                 scene.IsValid() &&
-                scene.path == WorkScenePath &&
-                (Object.FindAnyObjectByType<TimeEnvironmentController>() == null ||
-                 (HasConvenienceStoreMapScene() &&
-                  (GameObject.Find("ConvenienceStore_Map") == null ||
-                   GameObject.Find("Counter_ManualCube") == null ||
-                   GameObject.Find("Counter_PosMonitorRoot") == null ||
-                   GameObject.Find("CounterMonitorScreenCanvas") == null ||
-                   GameObject.Find("LobbyOverviewCamera") == null ||
-                   GameObject.Find("PosSettlementStage") == null ||
-                   GameObject.Find(VoiceIntegrationRootName) == null ||
-                   Object.FindAnyObjectByType<EmployeeMovementController>() == null ||
-                   Object.FindAnyObjectByType<StoreInventoryManager>() == null ||
-                   (ConvenienceStoreProductPopulator.HasSellableAssetsImported() &&
-                    ConvenienceStoreProductPopulator.NeedsProductShelfRefresh(GameObject.Find(ConvenienceStoreProductPopulator.PopulatedMarkerName))) ||
-                   Object.FindAnyObjectByType<PlayerRigController>() == null))))
+                scene.path == WorkScenePath)
             {
-                BuildUiPrefabAndWorkScene();
+                if (Object.FindAnyObjectByType<TimeEnvironmentController>() == null ||
+                    (HasConvenienceStoreMapScene() &&
+                     (GameObject.Find("ConvenienceStore_Map") == null ||
+                      GameObject.Find("Counter_ManualCube") == null ||
+                      GameObject.Find("Counter_PosMonitorRoot") == null ||
+                      GameObject.Find("CounterMonitorScreenCanvas") == null ||
+                      GameObject.Find("LobbyOverviewCamera") == null ||
+                      GameObject.Find("PosSettlementStage") == null ||
+                      GameObject.Find(VoiceIntegrationRootName) == null ||
+                      Object.FindAnyObjectByType<EmployeeMovementController>() == null ||
+                      Object.FindAnyObjectByType<StoreInventoryManager>() == null ||
+                      (ConvenienceStoreProductPopulator.HasSellableAssetsImported() &&
+                       ConvenienceStoreProductPopulator.NeedsProductShelfRefresh(GameObject.Find(ConvenienceStoreProductPopulator.PopulatedMarkerName))) ||
+                      Object.FindAnyObjectByType<PlayerRigController>() == null)))
+                {
+                    BuildUiPrefabAndWorkScene();
+                    return;
+                }
+
+                SyncAnimatedCustomerNpcSystemOnActiveScene();
+                SyncUnifiedSharedCounterOnActiveScene();
+                SyncAnimatedEmployeeSkeletonOnActiveScene();
+                SyncPlayerAstronautAndWhisperOnActiveScene();
+                SyncExteriorLobbyStageOnActiveScene();
             }
         }
 
@@ -481,9 +524,9 @@ namespace OpenSourceTeam6.UI.Editor
                 Transform oldBook = manualCube.transform.Find("Counter_ManualBookModel");
                 if (oldBook != null) Object.DestroyImmediate(oldBook.gameObject);
 
-                manualCube.transform.position = new Vector3(-3.60f, 1.042f, -2.42f);
+                manualCube.transform.position = UnifiedManualPos;
                 manualCube.transform.localScale = Vector3.one;
-                manualCube.transform.localEulerAngles = new Vector3(0f, -14f, 0f);
+                manualCube.transform.localEulerAngles = UnifiedManualEuler;
 
                 BoxCollider boxCol = manualCube.GetComponent<BoxCollider>();
                 if (boxCol == null) boxCol = manualCube.AddComponent<BoxCollider>();
@@ -533,7 +576,7 @@ namespace OpenSourceTeam6.UI.Editor
                 Material coverMat = AssetDatabase.LoadAssetAtPath<Material>(ManualCubeMatPath);
                 if (coverMat != null) mr.sharedMaterial = coverMat;
             }
-            manualCube.transform.position = new Vector3(-3.60f, 1.11f, -2.42f);
+            manualCube.transform.position = new Vector3(UnifiedManualPos.x, 1.11f, UnifiedManualPos.z);
             manualCube.transform.localScale = new Vector3(0.28f, 0.14f, 0.22f);
         }
 
@@ -1592,32 +1635,32 @@ namespace OpenSourceTeam6.UI.Editor
             paperRt.offsetMax = new Vector2(-84f, -172f);
 
             // 1. 문서 상단 헤더: "알바 채용 이력서" + 이중 인쇄선
-            Text subHeader = CreatePaperText("ResumeDaySubHeader", paperArea.transform, font, "0일차  ·  신규 스태프 채용 심사표", 15, FontStyle.Normal, inkSecondary, TextAnchor.MiddleCenter);
-            SetRect(subHeader.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -4f), new Vector2(0f, 24f));
+            Text subHeader = CreatePaperText("ResumeDaySubHeader", paperArea.transform, font, "0일차  ·  신규 스태프 채용 심사표", 20, FontStyle.Normal, inkSecondary, TextAnchor.MiddleCenter);
+            SetRect(subHeader.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -4f), new Vector2(0f, 30f));
 
-            Text titleText = CreatePaperText("ResumeTitleText", paperArea.transform, font, "이   력   서", 38, FontStyle.Normal, inkPrimary, TextAnchor.MiddleCenter);
-            SetRect(titleText.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -28f), new Vector2(0f, 48f));
+            Text titleText = CreatePaperText("ResumeTitleText", paperArea.transform, font, "이   력   서", 44, FontStyle.Normal, inkPrimary, TextAnchor.MiddleCenter);
+            SetRect(titleText.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -32f), new Vector2(0f, 56f));
 
-            CreatePaperRule("HeaderRuleBold", paperArea.transform, sprite, -82f, 2.5f, new Color(0.18f, 0.16f, 0.15f, 0.78f));
-            CreatePaperRule("HeaderRuleThin", paperArea.transform, sprite, -87f, 1f, inkRule);
+            CreatePaperRule("HeaderRuleBold", paperArea.transform, sprite, -90f, 2.5f, new Color(0.18f, 0.16f, 0.15f, 0.78f));
+            CreatePaperRule("HeaderRuleThin", paperArea.transform, sprite, -95f, 1f, inkRule);
 
             // 2. 프리셋 1·2·3 및 Random 선택 줄
-            Text presetLabel = CreatePaperText("PresetRowLabel", paperArea.transform, font, "지원자 프리셋", 18, FontStyle.Normal, inkSecondary, TextAnchor.MiddleLeft);
-            SetRect(presetLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -104f), new Vector2(114f, 38f));
+            Text presetLabel = CreatePaperText("PresetRowLabel", paperArea.transform, font, "지원자 프리셋", 22, FontStyle.Normal, inkSecondary, TextAnchor.MiddleLeft);
+            SetRect(presetLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -108f), new Vector2(128f, 40f));
 
-            Button preset1Btn = CreatePaperButton("Preset1Button", paperArea.transform, font, sprite, "1", 19, paperBtnBg, inkPrimary, inkRule);
-            SetRect(preset1Btn.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(118f, -104f), new Vector2(54f, 38f));
+            Button preset1Btn = CreatePaperButton("Preset1Button", paperArea.transform, font, sprite, "1", 23, paperBtnBg, inkPrimary, inkRule);
+            SetRect(preset1Btn.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(130f, -108f), new Vector2(54f, 38f));
 
-            Button preset2Btn = CreatePaperButton("Preset2Button", paperArea.transform, font, sprite, "2", 19, paperBtnBg, inkPrimary, inkRule);
-            SetRect(preset2Btn.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(180f, -104f), new Vector2(54f, 38f));
+            Button preset2Btn = CreatePaperButton("Preset2Button", paperArea.transform, font, sprite, "2", 23, paperBtnBg, inkPrimary, inkRule);
+            SetRect(preset2Btn.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(190f, -108f), new Vector2(54f, 38f));
 
-            Button preset3Btn = CreatePaperButton("Preset3Button", paperArea.transform, font, sprite, "3", 19, paperBtnBg, inkPrimary, inkRule);
-            SetRect(preset3Btn.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(242f, -104f), new Vector2(54f, 38f));
+            Button preset3Btn = CreatePaperButton("Preset3Button", paperArea.transform, font, sprite, "3", 23, paperBtnBg, inkPrimary, inkRule);
+            SetRect(preset3Btn.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(250f, -108f), new Vector2(54f, 38f));
 
-            Button randomBtn = CreatePaperButton("RandomButton", paperArea.transform, font, sprite, "Random", 19, new Color(0.89f, 0.85f, 0.78f, 0.95f), inkPrimary, inkRule);
-            SetRect(randomBtn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(0f, -104f), new Vector2(130f, 38f));
+            Button randomBtn = CreatePaperButton("RandomButton", paperArea.transform, font, sprite, "Random", 23, new Color(0.89f, 0.85f, 0.78f, 0.95f), inkPrimary, inkRule);
+            SetRect(randomBtn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(0f, -108f), new Vector2(130f, 38f));
 
-            CreatePaperRule("PresetBottomRule", paperArea.transform, sprite, -154f, 1f, inkRule);
+            CreatePaperRule("PresetBottomRule", paperArea.transform, sprite, -156f, 1f, inkRule);
 
             // 3. 상단 프로필 영역: 좌측 증명사진(3:4) + 우측 성명/시급 기입란
             GameObject portraitBorder = CreateFlatRect("PortraitFrameBorder", paperArea.transform, new Color(0.28f, 0.26f, 0.24f, 0.72f), sprite);
@@ -1632,28 +1675,28 @@ namespace OpenSourceTeam6.UI.Editor
             portraitImg.preserveAspect = true;
 
             // 우측 인적사항 (성명 + 시급)
-            Text nameLabel = CreatePaperText("NameLabel", paperArea.transform, font, "성  명", 20, FontStyle.Normal, inkSecondary, TextAnchor.MiddleLeft);
-            SetRect(nameLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(182f, -176f), new Vector2(347f, 28f));
+            Text nameLabel = CreatePaperText("NameLabel", paperArea.transform, font, "성  명", 24, FontStyle.Normal, inkSecondary, TextAnchor.MiddleLeft);
+            SetRect(nameLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(182f, -172f), new Vector2(347f, 32f));
 
             InputField nameInput = CreatePaperInputField(
                 "NameInputField",
                 paperArea.transform,
                 font,
                 sprite,
-                new Vector2(182f, -208f),
-                new Vector2(347f, 48f),
+                new Vector2(182f, -206f),
+                new Vector2(347f, 56f),
                 EmployeePersonaPresets.Preset1Name,
                 "이름을 입력하세요 (최대 12자)",
                 EmployeePersonaPresets.MaxNameLength,
-                22,
+                28,
                 paperFieldBg,
                 inkRule,
                 inkPrimary,
                 inkSecondary,
                 multiLine: false);
 
-            Text wageLabel = CreatePaperText("WageLabel", paperArea.transform, font, "일급 (1일 인건비)", 19, FontStyle.Normal, inkSecondary, TextAnchor.MiddleLeft);
-            SetRect(wageLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(182f, -278f), new Vector2(347f, 28f));
+            Text wageLabel = CreatePaperText("WageLabel", paperArea.transform, font, "일급 (1일 인건비)", 23, FontStyle.Normal, inkSecondary, TextAnchor.MiddleLeft);
+            SetRect(wageLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(182f, -276f), new Vector2(347f, 32f));
 
             GameObject wageBox = CreateFlatRect("WagePaperBox", paperArea.transform, new Color(0.96f, 0.93f, 0.87f, 0.72f), sprite);
             SetRect(wageBox.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(182f, -310f), new Vector2(347f, 66f));
@@ -1664,7 +1707,7 @@ namespace OpenSourceTeam6.UI.Editor
                 wageBox.transform,
                 font,
                 "예상 일급  20,000원  (심사 전)",
-                20,
+                24,
                 FontStyle.Normal,
                 inkAccent,
                 TextAnchor.MiddleLeft);
@@ -1673,12 +1716,12 @@ namespace OpenSourceTeam6.UI.Editor
             CreatePaperRule("MidSectionRule", paperArea.transform, sprite, -396f, 1.5f, inkRule);
 
             // 4. 중단 영역: 성격 및 특징 (자유 서술 0/50자)
-            Text traitLabel = CreatePaperText("TraitLabel", paperArea.transform, font, "성격 및 특기 사항 (자유 기입)", 21, FontStyle.Normal, inkPrimary, TextAnchor.MiddleLeft);
-            SetRect(traitLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -412f), new Vector2(360f, 30f));
+            Text traitLabel = CreatePaperText("TraitLabel", paperArea.transform, font, "성격 및 특기 사항 (자유 기입)", 25, FontStyle.Normal, inkPrimary, TextAnchor.MiddleLeft);
+            SetRect(traitLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -410f), new Vector2(360f, 34f));
 
             string initialCounter = EmployeePersonaPresets.FormatTraitLengthCounter(EmployeePersonaPresets.Preset1Traits);
-            Text traitCounterText = CreatePaperText("TraitLengthCounterText", paperArea.transform, font, initialCounter, 16, FontStyle.Normal, inkSecondary, TextAnchor.MiddleRight);
-            SetRect(traitCounterText.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(0f, -414f), new Vector2(140f, 28f));
+            Text traitCounterText = CreatePaperText("TraitLengthCounterText", paperArea.transform, font, initialCounter, 21, FontStyle.Normal, inkSecondary, TextAnchor.MiddleRight);
+            SetRect(traitCounterText.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(0f, -412f), new Vector2(140f, 32f));
 
             InputField traitInput = CreatePaperInputField(
                 "TraitInputField",
@@ -1686,11 +1729,11 @@ namespace OpenSourceTeam6.UI.Editor
                 font,
                 sprite,
                 new Vector2(0f, -448f),
-                new Vector2(529f, 164f),
+                new Vector2(529f, 170f),
                 EmployeePersonaPresets.Preset1Traits,
                 "성격 및 특징을 입력하세요 (최대 50자)",
                 EmployeePersonaPresets.MaxTraitLength,
-                20,
+                26,
                 paperFieldBg,
                 inkRule,
                 inkPrimary,
@@ -1703,11 +1746,11 @@ namespace OpenSourceTeam6.UI.Editor
                 paperArea.transform,
                 font,
                 "위 지원자의 이력 사항을 확인하였으며, 1일차 편의점 근무 채용을 확정합니다.",
-                14,
+                18,
                 FontStyle.Normal,
                 inkSecondary,
                 TextAnchor.MiddleCenter);
-            SetRect(pledgeText.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 84f), new Vector2(0f, 26f));
+            SetRect(pledgeText.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 82f), new Vector2(0f, 38f));
 
             Button confirmStartBtn = CreatePaperButton(
                 "ConfirmStartButton",
@@ -1715,7 +1758,7 @@ namespace OpenSourceTeam6.UI.Editor
                 font,
                 sprite,
                 "채용확정  ·  1일차 시작하기 →",
-                23,
+                26,
                 new Color(0.14f, 0.38f, 0.34f, 0.96f),
                 new Color(0.98f, 0.97f, 0.94f, 1f),
                 new Color(0.08f, 0.24f, 0.21f, 1f));
@@ -1848,7 +1891,12 @@ namespace OpenSourceTeam6.UI.Editor
             inputField.characterLimit = maxChars;
             inputField.lineType = multiLine ? InputField.LineType.MultiLineSubmit : InputField.LineType.SingleLine;
             inputField.caretColor = textColor;
+            inputField.customCaretColor = true;
+            inputField.caretWidth = 2;
             inputField.selectionColor = new Color(0.14f, 0.45f, 0.40f, 0.28f);
+            Navigation inputNav = inputField.navigation;
+            inputNav.mode = Navigation.Mode.None;
+            inputField.navigation = inputNav;
 
             TextAnchor anchor = multiLine ? TextAnchor.UpperLeft : TextAnchor.MiddleLeft;
             Vector2 pad = multiLine ? new Vector2(-24f, -24f) : new Vector2(-20f, -8f);
@@ -1858,6 +1906,8 @@ namespace OpenSourceTeam6.UI.Editor
 
             Text inputText = CreatePaperText("InputText", inputBg.transform, font, defaultText, fontSize, FontStyle.Normal, textColor, anchor);
             inputText.supportRichText = false;
+            inputText.horizontalOverflow = multiLine ? HorizontalWrapMode.Wrap : HorizontalWrapMode.Overflow;
+            inputText.verticalOverflow = multiLine ? VerticalWrapMode.Truncate : VerticalWrapMode.Overflow;
             inputText.lineSpacing = multiLine ? 1.32f : 1.0f;
             SetRect(inputText.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(0.5f, 0.5f), Vector2.zero, pad);
 
@@ -2444,12 +2494,12 @@ namespace OpenSourceTeam6.UI.Editor
                 narrativeBox.transform,
                 font,
                 "알바: 김민수 (성실·모범형)  |  성격: \"성실하고 예의 바르지만 반복 재촉에는 스트레스를 받는다.\"\n최종 스트레스 지수: 28 / 100  |  최종 잔액: 92,000원 (목표: 80,000원)",
-                17,
-                FontStyle.Bold,
+                18,
+                FontStyle.Normal,
                 new Color(0.98f, 0.84f, 0.34f, 1f),
-                TextAnchor.MiddleLeft);
+                TextAnchor.UpperLeft);
             personaSummaryTxt.lineSpacing = 1.25f;
-            SetRect(personaSummaryTxt.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -16f), new Vector2(-44f, 56f));
+            SetRect(personaSummaryTxt.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -14f), new Vector2(-44f, 52f));
 
             Text narrativeBodyTxt = CreateText(
                 "EndingNarrativeBodyText",
@@ -2459,9 +2509,9 @@ namespace OpenSourceTeam6.UI.Editor
                 19,
                 FontStyle.Normal,
                 new Color(0.92f, 0.96f, 1f, 1f),
-                TextAnchor.MiddleLeft);
+                TextAnchor.UpperLeft);
             narrativeBodyTxt.lineSpacing = 1.38f;
-            SetRect(narrativeBodyTxt.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(0.5f, 0.5f), new Vector2(0f, -26f), new Vector2(-44f, -72f));
+            SetRect(narrativeBodyTxt.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(0.5f, 0.5f), new Vector2(0f, -31f), new Vector2(-44f, -90f));
 
             // 4. 데모용 4대 엔딩 즉시 전환 버튼 줄 (현재 알바 성격 그대로 4가지 엔딩 텍스트 확인)
             Button prevNormal1Btn = CreateButton("PreviewNormal1Button", card.transform, font, sprite, "노말1: 완수+완화", 16, new Color(0.10f, 0.50f, 0.36f, 1f), Color.white);
@@ -2780,8 +2830,8 @@ namespace OpenSourceTeam6.UI.Editor
                 {
                     GameObject playerInstance = (GameObject)PrefabUtility.InstantiatePrefab(playerRigPrefab);
                     playerInstance.name = "PlayerRig";
-                    playerInstance.transform.position = new Vector3(-3.55f, 0f, -3.08f);
-                    playerInstance.transform.rotation = Quaternion.Euler(0f, 18f, 0f);
+                    playerInstance.transform.position = UnifiedPlayerSpawnPos;
+                    playerInstance.transform.rotation = Quaternion.Euler(UnifiedPlayerSpawnEuler);
 
                     GameObject playerVisual = GameObject.CreatePrimitive(PrimitiveType.Capsule);
                     playerVisual.name = "PlayerVisualCapsule";
@@ -2799,17 +2849,7 @@ namespace OpenSourceTeam6.UI.Editor
                     }
 
                     rigCtrl = playerInstance.GetComponent<PlayerRigController>();
-                    if (rigCtrl != null && playerVisRenderer != null)
-                    {
-                        SerializedObject rigSo = new SerializedObject(rigCtrl);
-                        SerializedProperty visualsProp = rigSo.FindProperty("localVisuals");
-                        if (visualsProp != null)
-                        {
-                            visualsProp.arraySize = 1;
-                            visualsProp.GetArrayElementAtIndex(0).objectReferenceValue = playerVisRenderer;
-                            rigSo.ApplyModifiedPropertiesWithoutUndo();
-                        }
-                    }
+                    playerVisRenderer = ConfigurePlayerAstronautVisual(playerInstance, rigCtrl, playerVisRenderer);
 
                     cam = playerInstance.GetComponentInChildren<Camera>(true);
                     if (cam != null)
@@ -2827,7 +2867,7 @@ namespace OpenSourceTeam6.UI.Editor
                     }
                 }
 
-                counterTarget = CreateEmptyWaypoint(stageRoot.transform, "Target_Counter", new Vector3(-3.80f, 0f, -1.55f));
+                counterTarget = CreateEmptyWaypoint(stageRoot.transform, "Target_Counter", UnifiedEmployeeCashierPos);
                 shelfTarget = CreateEmptyWaypoint(stageRoot.transform, "Target_Shelf", new Vector3(-0.90f, 0f, 0.65f));
                 restTarget = CreateEmptyWaypoint(stageRoot.transform, "Target_Rest", new Vector3(-0.90f, 0f, -1.55f));
             }
@@ -2864,7 +2904,7 @@ namespace OpenSourceTeam6.UI.Editor
 
             NavMeshAgent employeeAgent = npcRoot.AddComponent<NavMeshAgent>();
             employeeAgent.radius = 0.24f;
-            employeeAgent.height = 1.44f;
+            employeeAgent.height = 1.75f;
             employeeAgent.speed = 3.2f;
             employeeAgent.acceleration = 14f;
             employeeAgent.angularSpeed = 480f;
@@ -3021,19 +3061,15 @@ namespace OpenSourceTeam6.UI.Editor
             }
             uiCtrlSo.ApplyModifiedPropertiesWithoutUndo();
 
-            // 5. 게임 시작(로비·채용) 제3자 조망 카메라 + 설정 마우스 감도 + 일차 정산 3D 포스기 스튜디오
+            // 5. 게임 시작(로비·채용) 제3자 야외 조망 카메라(편의점 외관 + 도로 + 쭈그려 담배 피우는 캐릭터) + 설정 마우스 감도 + 일차 정산 3D 포스기 스튜디오
             if (hasStoreMap)
             {
                 GameObject lobbyCamObj = new GameObject("LobbyOverviewCamera");
-                Vector3 lobbyCamPos = new Vector3(3.95f, 2.35f, -1.95f);
-                Vector3 lobbyLookTarget = new Vector3(-1.85f, 1.05f, 0.75f);
-                lobbyCamObj.transform.position = lobbyCamPos;
-                lobbyCamObj.transform.rotation = Quaternion.LookRotation(lobbyLookTarget - lobbyCamPos, Vector3.up);
-
                 Camera lobbyCam = lobbyCamObj.AddComponent<Camera>();
                 lobbyCam.clearFlags = CameraClearFlags.Skybox;
                 lobbyCam.backgroundColor = new Color(0.14f, 0.18f, 0.24f, 1f);
-                lobbyCam.fieldOfView = 58f;
+                lobbyCam.fieldOfView = 46f;
+                lobbyCam.nearClipPlane = 0.08f;
                 lobbyCam.farClipPlane = 1000f;
                 lobbyCam.depth = 1f;
 
@@ -3048,10 +3084,19 @@ namespace OpenSourceTeam6.UI.Editor
                 camSensSo.FindProperty("sunLight").objectReferenceValue = dirLight;
                 camSensSo.ApplyModifiedPropertiesWithoutUndo();
 
+                BuildOrRefreshExteriorLobbyStage(storeMapRoot, stageRoot.transform, lobbyCam, camSensCtrl, uiFont);
+
                 BuildCounterManualInteractable(stageRoot.transform, uiController, cam, uiFont, paperFont, whiteSprite);
                 BuildCounterPosAndMonitor(storeMapRoot, stageRoot.transform, uiController, uiFont, whiteSprite);
+                Transform posMonitorRoot = stageRoot.transform.Find("Counter_PosMonitorRoot");
+                Transform cashRegisterTr = posMonitorRoot != null ? posMonitorRoot.Find("Counter_CashRegister") : null;
+                ConfigureEmployeeSkeletonVisualAndAnimation(npcRoot, cashRegisterTr != null ? cashRegisterTr.gameObject : null);
                 BuildPosSettlementStage(storeMapRoot, uiController);
                 BuildVoiceAndLlmIntegration(storeMapRoot, uiController, timeController, employeeMovement, npcPopulation);
+            }
+            else
+            {
+                ConfigureEmployeeSkeletonVisualAndAnimation(npcRoot, null);
             }
 
             // Demo driver (실제 VoiceMovementIntegration이 활성일 때는 F6~F8 유틸 단축키 + 마이크 설정 동기화만 수행)
@@ -3096,7 +3141,7 @@ namespace OpenSourceTeam6.UI.Editor
                 hintContent,
                 paperFont,
                 "[조작 가이드 · 음성/LLM 연동]\n" +
-                "• WASD : 이동 · E : 포스기 결제 / 설명서\n" +
+                "• WASD : 이동 · E : 포스기 결제 / 메뉴얼\n" +
                 "• R(홀드)/V : 실제 음성 지시 · Tab : 명령창\n" +
                 "• M : 매장 지도 · G : 상태창 · H : 대화기록\n" +
                 "• 좌클릭 : 이동 위치 지정 · P/Esc : 정지\n" +
@@ -3120,12 +3165,12 @@ namespace OpenSourceTeam6.UI.Editor
             Font paperFont,
             Sprite whiteSprite)
         {
-            // 1. 계산대 상판(y = 1.04) 왼쪽에 올려둔 점장 설명서 오브젝트 (BooksEssentials 오픈북 에셋 우선 사용)
+            // 1. 공용 계산대 상판(y = 1.04) 옆에 올려둔 점장 설명서 오브젝트 (BooksEssentials 오픈북 에셋 우선 사용)
             GameObject manualCube = new GameObject("Counter_ManualCube");
             manualCube.transform.SetParent(stageRoot, false);
-            manualCube.transform.position = new Vector3(-3.60f, 1.042f, -2.42f);
+            manualCube.transform.position = UnifiedManualPos;
             manualCube.transform.localScale = Vector3.one;
-            manualCube.transform.localEulerAngles = new Vector3(0f, -14f, 0f);
+            manualCube.transform.localEulerAngles = UnifiedManualEuler;
 
             BoxCollider manualBox = manualCube.AddComponent<BoxCollider>();
             manualBox.center = new Vector3(0f, 0.035f, 0f);
@@ -3158,7 +3203,7 @@ namespace OpenSourceTeam6.UI.Editor
             promptInnerRt.sizeDelta = new Vector2(820f, 100f);
             promptInnerRt.localScale = new Vector3(0.5f, 0.5f, 1f);
 
-            Text promptTxt = CreatePaperText("PromptText", promptInner.transform, uiFont, "[E]  편의점 점장 설명서 보기", 38, FontStyle.Normal, new Color(1f, 0.95f, 0.72f, 1f), TextAnchor.MiddleCenter);
+            Text promptTxt = CreatePaperText("PromptText", promptInner.transform, uiFont, "[E]  편의점 점장 메뉴얼 보기", 38, FontStyle.Normal, new Color(1f, 0.95f, 0.72f, 1f), TextAnchor.MiddleCenter);
             StretchFull(promptTxt.rectTransform);
             promptObj.SetActive(false);
 
@@ -3187,7 +3232,7 @@ namespace OpenSourceTeam6.UI.Editor
             Color inkAccent = new Color(0.11f, 0.44f, 0.38f, 1f);
             Color inkRule = new Color(0.24f, 0.21f, 0.17f, 0.35f);
 
-            Text titleTxt = CreatePaperText("ManualTitle", manualContent.transform, paperFont, "편의점 점장 운영 설명서", 72, FontStyle.Normal, inkPrimary, TextAnchor.MiddleLeft);
+            Text titleTxt = CreatePaperText("ManualTitle", manualContent.transform, paperFont, "편의점 점장 운영 메뉴얼", 72, FontStyle.Normal, inkPrimary, TextAnchor.MiddleLeft);
             SetRect(titleTxt.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), new Vector2(0f, -8f), new Vector2(-340f, 92f));
 
             Button closeBtn = CreatePaperButton(
@@ -3209,7 +3254,7 @@ namespace OpenSourceTeam6.UI.Editor
             string manualBody =
                 "1. 매장 이동 및 시점 조작\n" +
                 "   • WASD : 편의점 내부 자유 이동 (계산대 왼쪽 통로로 출입 가능)\n" +
-                "   • 마우스 이동 : 1인칭 시점 회전  /  E 키 : 계산대 설명서 열기·닫기\n\n" +
+                "   • 마우스 이동 : 1인칭 시점 회전  /  E 키 : 계산대 메뉴얼 열기·닫기\n\n" +
                 "2. 알바생 업무 지시 방법\n" +
                 "   • R 키(누른 채 말하기) 또는 V 키 : 마이크로 알바생에게 직접 음성 지시\n" +
                 "   • Tab 키 : 보조 텍스트 명령창 열기 (계산·진열·휴식 지시 가능)\n\n" +
@@ -3225,7 +3270,7 @@ namespace OpenSourceTeam6.UI.Editor
             bodyTxt.lineSpacing = 1.20f;
             SetRect(bodyTxt.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -138f), new Vector2(0f, 1050f));
 
-            Text footerTxt = CreatePaperText("ManualFooterText", manualContent.transform, paperFont, "※ 카운터 위 운영 설명서 책을 화면 중앙 포인터로 조준하고 [E]를 누르면 언제든 다시 확인할 수 있습니다.", 32, FontStyle.Normal, inkAccent, TextAnchor.MiddleCenter);
+            Text footerTxt = CreatePaperText("ManualFooterText", manualContent.transform, paperFont, "※ 카운터 위 운영 메뉴얼 책을 화면 중앙 포인터로 조준하고 [E]를 누르면 언제든 다시 확인할 수 있습니다.", 32, FontStyle.Normal, inkAccent, TextAnchor.MiddleCenter);
             SetRect(footerTxt.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 14f), new Vector2(0f, 60f));
 
             dimBg.SetActive(false);
@@ -3292,13 +3337,12 @@ namespace OpenSourceTeam6.UI.Editor
             }
 
             GameObject monitorPrefab = LoadPrefabByPathOrGuid(CounterMonitorPrefabPath, CounterMonitorPrefabGuid);
-            GameObject monitor2Prefab = LoadPrefabByPathOrGuid(CounterSecondaryMonitorPrefabPath, CounterSecondaryMonitorPrefabGuid);
             GameObject cashRegisterPrefab = LoadPrefabByPathOrGuid(CounterCashRegisterPrefabPath, CounterCashRegisterPrefabGuid);
 
             GameObject posMonitorRoot = new GameObject("Counter_PosMonitorRoot");
             posMonitorRoot.transform.SetParent(stageRoot, false);
 
-            // 2. 메인 계산대(Checkout_2, 상판 y = 1.04) 위에 모니터와 포스기 배치
+            // 2. 공용 단일 계산대(민수 계산대, Checkout_1 상판 y = 1.04) 위에 모니터와 포스기 배치
             GameObject mainMonitor;
             if (monitorPrefab != null)
             {
@@ -3310,8 +3354,8 @@ namespace OpenSourceTeam6.UI.Editor
                 mainMonitor.transform.SetParent(posMonitorRoot.transform, false);
             }
             mainMonitor.name = "Counter_Monitor";
-            mainMonitor.transform.position = new Vector3(-2.96f, 1.04f, -2.35f);
-            mainMonitor.transform.rotation = Quaternion.Euler(0f, 200f, 0f);
+            mainMonitor.transform.position = UnifiedMonitorPos;
+            mainMonitor.transform.rotation = Quaternion.Euler(UnifiedMonitorEuler);
             mainMonitor.transform.localScale = new Vector3(1.12f, 1.12f, 1.12f);
             ConvenienceStoreProductPopulator.EnsureUrpMaterialsOnRenderers(mainMonitor);
 
@@ -3319,32 +3363,10 @@ namespace OpenSourceTeam6.UI.Editor
             {
                 GameObject mainCashReg = (GameObject)PrefabUtility.InstantiatePrefab(cashRegisterPrefab, posMonitorRoot.transform);
                 mainCashReg.name = "Counter_CashRegister";
-                mainCashReg.transform.position = new Vector3(-2.34f, 1.04f, -2.40f);
-                mainCashReg.transform.rotation = Quaternion.Euler(0f, 12f, 0f);
+                mainCashReg.transform.position = UnifiedRegisterPos;
+                mainCashReg.transform.rotation = Quaternion.Euler(UnifiedRegisterEuler);
                 mainCashReg.transform.localScale = Vector3.one;
                 ConvenienceStoreProductPopulator.EnsureUrpMaterialsOnRenderers(mainCashReg);
-            }
-
-            // 3. 보조 계산대(Checkout_1, 상판 y = 1.04) 위에도 서브 모니터 + 포스기 배치
-            GameObject subMonitorAsset = monitor2Prefab != null ? monitor2Prefab : monitorPrefab;
-            if (subMonitorAsset != null)
-            {
-                GameObject subMonitor = (GameObject)PrefabUtility.InstantiatePrefab(subMonitorAsset, posMonitorRoot.transform);
-                subMonitor.name = "Secondary_Counter_Monitor";
-                subMonitor.transform.position = new Vector3(-5.96f, 1.04f, -2.36f);
-                subMonitor.transform.rotation = Quaternion.Euler(0f, 192f, 0f);
-                subMonitor.transform.localScale = Vector3.one;
-                ConvenienceStoreProductPopulator.EnsureUrpMaterialsOnRenderers(subMonitor);
-            }
-
-            if (cashRegisterPrefab != null)
-            {
-                GameObject subCashReg = (GameObject)PrefabUtility.InstantiatePrefab(cashRegisterPrefab, posMonitorRoot.transform);
-                subCashReg.name = "Secondary_Counter_CashRegister";
-                subCashReg.transform.position = new Vector3(-6.52f, 1.04f, -2.40f);
-                subCashReg.transform.rotation = Quaternion.Euler(0f, 8f, 0f);
-                subCashReg.transform.localScale = Vector3.one;
-                ConvenienceStoreProductPopulator.EnsureUrpMaterialsOnRenderers(subCashReg);
             }
 
             // 4. 메인 모니터 전면 스크린 베젤(0.536m x 0.299m)에 맞춘 World-Space Canvas 부착 (시간 · 매출 실시간 표시)
@@ -3690,13 +3712,18 @@ namespace OpenSourceTeam6.UI.Editor
             Transform cleanDest = CreateEmptyWaypoint(destRoot.transform, "Dest_Clean",
                 isExpandedMap ? new Vector3(6.35f, 0f, 0.50f) : new Vector3(4.20f, 0f, 0.50f));
             Transform cashierDest = CreateEmptyWaypoint(destRoot.transform, "Dest_Cashier",
-                isExpandedMap ? new Vector3(-6.00f, 0f, -1.40f) : new Vector3(-3.80f, 0f, -1.55f));
+                isExpandedMap ? UnifiedEmployeeCashierPos : new Vector3(-3.80f, 0f, -1.55f));
 
             Component voiceComp = voiceRoot.AddComponent(voiceType);
             SerializedObject voiceSo = new SerializedObject(voiceComp);
             SetObjProp(voiceSo, "existingUi", uiController);
             SetObjProp(voiceSo, "businessTime", timeController);
             SetObjProp(voiceSo, "employee", employeeMovement);
+            Collider strikeSurface = FindCheckoutCounterStrikeCollider(storeMapRoot);
+            if (strikeSurface != null)
+            {
+                SetObjProp(voiceSo, "angerStrikeSurface", strikeSurface);
+            }
             SetObjProp(voiceSo, "restockDestination", snackDest);
             SetObjProp(voiceSo, "restockSnackDestination", snackDest);
             SetObjProp(voiceSo, "restockRamenDestination", ramenDest);
@@ -3718,6 +3745,12 @@ namespace OpenSourceTeam6.UI.Editor
             if (whisperPathProp != null)
             {
                 whisperPathProp.stringValue = WhisperModelAssetPath;
+            }
+
+            SerializedProperty whisperGpuProp = voiceSo.FindProperty("enableWhisperGpu");
+            if (whisperGpuProp != null)
+            {
+                whisperGpuProp.boolValue = true;
             }
 
             GameObject whisperGpuPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(WhisperGpuPrefabPath);
@@ -3828,11 +3861,1235 @@ namespace OpenSourceTeam6.UI.Editor
             }
         }
 
+        private static void LoadAnimatedCustomerAssets(
+            out GameObject customerPrefab,
+            out GameObject pedestrianPrefab,
+            out NpcCharacterRoster roster,
+            out GameObject productPrefab)
+        {
+            customerPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(AnimatedCustomerPrefabPath)
+                             ?? AssetDatabase.LoadAssetAtPath<GameObject>(CustomerCapsulePrefabPath);
+            pedestrianPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(AnimatedPedestrianPrefabPath)
+                               ?? AssetDatabase.LoadAssetAtPath<GameObject>(PedestrianCapsulePrefabPath);
+            roster = AssetDatabase.LoadAssetAtPath<NpcCharacterRoster>(StoreCharacterRosterPath);
+            productPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(CustomerProductPrefabPath);
+        }
+
+        [MenuItem("OpenSourceTeam6/UI/Sync Unified Shared Counter & Manual")]
+        private static void SyncUnifiedSharedCounterOnActiveScene()
+        {
+            Scene activeScene = SceneManager.GetActiveScene();
+            if (!activeScene.IsValid() || activeScene.path != WorkScenePath) return;
+
+            bool sceneModified = false;
+
+            GameObject secondaryMonitor = GameObject.Find("Secondary_Counter_Monitor");
+            if (secondaryMonitor != null)
+            {
+                Object.DestroyImmediate(secondaryMonitor);
+                sceneModified = true;
+            }
+
+            GameObject secondaryRegister = GameObject.Find("Secondary_Counter_CashRegister");
+            if (secondaryRegister != null)
+            {
+                Object.DestroyImmediate(secondaryRegister);
+                sceneModified = true;
+            }
+
+            GameObject mainMonitor = GameObject.Find("Counter_Monitor");
+            if (mainMonitor != null)
+            {
+                Quaternion targetRot = Quaternion.Euler(UnifiedMonitorEuler);
+                if (Vector3.Distance(mainMonitor.transform.position, UnifiedMonitorPos) > 0.01f ||
+                    Quaternion.Angle(mainMonitor.transform.rotation, targetRot) > 1f)
+                {
+                    mainMonitor.transform.position = UnifiedMonitorPos;
+                    mainMonitor.transform.rotation = targetRot;
+                    mainMonitor.transform.localScale = new Vector3(1.12f, 1.12f, 1.12f);
+                    sceneModified = true;
+                }
+            }
+
+            GameObject mainRegister = GameObject.Find("Counter_CashRegister");
+            if (mainRegister != null)
+            {
+                Quaternion targetRot = Quaternion.Euler(UnifiedRegisterEuler);
+                if (Vector3.Distance(mainRegister.transform.position, UnifiedRegisterPos) > 0.01f ||
+                    Quaternion.Angle(mainRegister.transform.rotation, targetRot) > 1f)
+                {
+                    mainRegister.transform.position = UnifiedRegisterPos;
+                    mainRegister.transform.rotation = targetRot;
+                    mainRegister.transform.localScale = Vector3.one;
+                    sceneModified = true;
+                }
+            }
+
+            GameObject manualCube = GameObject.Find("Counter_ManualCube");
+            if (manualCube != null && Vector3.Distance(manualCube.transform.position, UnifiedManualPos) > 0.05f)
+            {
+                manualCube.transform.position = UnifiedManualPos;
+                manualCube.transform.localEulerAngles = UnifiedManualEuler;
+                manualCube.transform.localScale = Vector3.one;
+
+                Transform bookModel = manualCube.transform.Find("Counter_ManualBookModel");
+                Renderer bookRenderer = bookModel != null ? bookModel.GetComponentInChildren<Renderer>() : null;
+                if (bookRenderer != null)
+                {
+                    float liftY = manualCube.transform.position.y - bookRenderer.bounds.min.y;
+                    bookModel.position += new Vector3(0f, liftY, 0f);
+                }
+                sceneModified = true;
+            }
+
+            GameObject playerRig = GameObject.Find("PlayerRig");
+            if (playerRig != null && Vector3.Distance(playerRig.transform.position, new Vector3(-3.55f, 0f, -3.08f)) < 0.25f)
+            {
+                playerRig.transform.position = UnifiedPlayerSpawnPos;
+                playerRig.transform.rotation = Quaternion.Euler(UnifiedPlayerSpawnEuler);
+                sceneModified = true;
+            }
+
+            GameObject targetCounter = GameObject.Find("Target_Counter");
+            if (targetCounter != null &&
+                (Vector3.Distance(targetCounter.transform.position, new Vector3(-3.80f, 0f, -1.55f)) < 0.25f ||
+                 Vector3.Distance(targetCounter.transform.position, new Vector3(-6.00f, 0f, -1.40f)) < 0.25f))
+            {
+                targetCounter.transform.position = UnifiedEmployeeCashierPos;
+                sceneModified = true;
+            }
+
+            NpcPopulationController population = Object.FindAnyObjectByType<NpcPopulationController>(FindObjectsInactive.Include);
+            if (population != null)
+            {
+                Transform checkoutWp = population.transform.Find("Customer_Checkout");
+                if (checkoutWp == null || Vector3.Distance(checkoutWp.position, UnifiedCheckoutPos) > 0.05f)
+                {
+                    SyncUnifiedCheckoutWaypoints(population.transform, out Transform lookWp, out Transform itemSpotWp);
+                    SerializedObject popSo = new SerializedObject(population);
+                    SetObjProp(popSo, "checkoutLookTarget", lookWp);
+                    SetObjProp(popSo, "checkoutItemSpot", itemSpotWp);
+                    popSo.ApplyModifiedPropertiesWithoutUndo();
+                    EditorUtility.SetDirty(population);
+                    sceneModified = true;
+                }
+            }
+
+            if (sceneModified)
+            {
+                EditorSceneManager.MarkSceneDirty(activeScene);
+                EditorSceneManager.SaveScene(activeScene);
+                AssetDatabase.SaveAssets();
+                Debug.Log("[OpenSourceTeam6.UI] 공용 계산대(민수 계산대 통일) 및 설명서 위치 동기화 완료!");
+            }
+        }
+
+        [MenuItem("OpenSourceTeam6/UI/Sync Animated Customer NPCs (118종)")]
+        private static void SyncAnimatedCustomerNpcSystemOnActiveScene()
+        {
+            Scene activeScene = SceneManager.GetActiveScene();
+            if (!activeScene.IsValid() || activeScene.path != WorkScenePath) return;
+
+            NpcPopulationController population = Object.FindAnyObjectByType<NpcPopulationController>(FindObjectsInactive.Include);
+            if (population == null) return;
+
+            LoadAnimatedCustomerAssets(
+                out GameObject customerPrefab,
+                out GameObject pedestrianPrefab,
+                out NpcCharacterRoster roster,
+                out GameObject productPrefab);
+            if (customerPrefab == null || pedestrianPrefab == null || roster == null) return;
+
+            GameObject storeMapRoot = GameObject.Find("ConvenienceStore_Map");
+            GameObject employeeObj = GameObject.Find("Demo_Employee_NPC");
+            GameObject playerObj = GameObject.Find("PlayerRig");
+
+            SerializedObject checkSo = new SerializedObject(population);
+            SerializedProperty waypointsProp = checkSo.FindProperty("browsingWaypoints");
+            bool missingWaypoints = waypointsProp == null || waypointsProp.arraySize < 4;
+            if (!missingWaypoints)
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    if (waypointsProp.GetArrayElementAtIndex(i).objectReferenceValue == null)
+                    {
+                        missingWaypoints = true;
+                        break;
+                    }
+                }
+            }
+
+            SerializedProperty queueSlotsProp = checkSo.FindProperty("queueSlots");
+            SerializedProperty dayPopProp = checkSo.FindProperty("dayPopulations");
+            int day1Customers = dayPopProp != null && dayPopProp.arraySize > 0
+                ? dayPopProp.GetArrayElementAtIndex(0).FindPropertyRelative("customers")?.intValue ?? 0
+                : 0;
+
+            bool needsSync =
+                checkSo.FindProperty("customerPrefab")?.objectReferenceValue != customerPrefab ||
+                checkSo.FindProperty("pedestrianPrefab")?.objectReferenceValue != pedestrianPrefab ||
+                checkSo.FindProperty("characterRoster")?.objectReferenceValue != roster ||
+                missingWaypoints ||
+                queueSlotsProp == null ||
+                queueSlotsProp.arraySize < UnifiedCheckoutQueueSlotCount ||
+                day1Customers < 4 ||
+                checkSo.FindProperty("checkoutLookTarget")?.objectReferenceValue == null ||
+                checkSo.FindProperty("checkoutItemSpot")?.objectReferenceValue == null ||
+                (employeeObj != null && checkSo.FindProperty("employeeQuestionTarget")?.objectReferenceValue == null) ||
+                (playerObj != null && checkSo.FindProperty("playerQuestionTarget")?.objectReferenceValue == null);
+
+            if (!needsSync) return;
+
+            ConfigureCustomerNpcSystem(population, storeMapRoot, customerPrefab, pedestrianPrefab, roster, productPrefab);
+            EditorUtility.SetDirty(population);
+            EditorSceneManager.MarkSceneDirty(activeScene);
+            EditorSceneManager.SaveScene(activeScene);
+            AssetDatabase.SaveAssets();
+            Debug.Log($"[OpenSourceTeam6.UI] 118종 Polyperfect 캐릭터 로스터({roster.Count}종) 및 손님/행인 애니메이션 씬 동기화 완료!");
+        }
+
+        [MenuItem("OpenSourceTeam6/UI/Sync Employee Skeleton Model & Animations")]
+        private static void SyncAnimatedEmployeeSkeletonOnActiveScene()
+        {
+            Scene activeScene = SceneManager.GetActiveScene();
+            if (!activeScene.IsValid() || activeScene.path != WorkScenePath) return;
+
+            GameObject npcRoot = GameObject.Find("Demo_Employee_NPC");
+            if (npcRoot == null) return;
+
+            GameObject storeMapRoot = GameObject.Find("ConvenienceStore_Map");
+            GameObject cashRegisterObj = GameObject.Find("Counter_CashRegister");
+            GameObject voiceRoot = GameObject.Find(VoiceIntegrationRootName);
+
+            RuntimeAnimatorController storeController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(StoreCharacterControllerPath);
+            GameObject skeletonPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(EmployeeSkeletonPrefabPath);
+            if (storeController == null || skeletonPrefab == null) return;
+
+            bool needsSync = false;
+
+            Transform visualRoot = npcRoot.transform.Find("EmployeeVisualRoot");
+            Animator skelAnim = visualRoot != null ? visualRoot.GetComponentInChildren<Animator>(true) : null;
+            if (visualRoot == null ||
+                skelAnim == null ||
+                skelAnim.runtimeAnimatorController != storeController ||
+                !skelAnim.gameObject.name.StartsWith(skeletonPrefab.name, StringComparison.Ordinal) ||
+                skelAnim.GetComponent<NpcCharacterAnimation>() == null ||
+                HasActiveImportedSkeletonBehaviours(visualRoot.gameObject))
+            {
+                needsSync = true;
+            }
+
+            Transform capsuleTr = npcRoot.transform.Find("EmployeeVisualCapsule");
+            Renderer capsuleRenderer = capsuleTr != null ? capsuleTr.GetComponent<Renderer>() : null;
+            if (capsuleRenderer != null && capsuleRenderer.enabled)
+            {
+                needsSync = true;
+            }
+
+            NpcEmployeeAnimation empAnim = npcRoot.GetComponent<NpcEmployeeAnimation>();
+            if (empAnim == null)
+            {
+                needsSync = true;
+            }
+            else
+            {
+                SerializedObject empCheckSo = new SerializedObject(empAnim);
+                if (empCheckSo.FindProperty("presenter")?.objectReferenceValue == null ||
+                    empCheckSo.FindProperty("characterRoster")?.objectReferenceValue != null ||
+                    (capsuleRenderer != null && empCheckSo.FindProperty("placeholderRenderer")?.objectReferenceValue != capsuleRenderer) ||
+                    (cashRegisterObj != null && empCheckSo.FindProperty("registerTarget")?.objectReferenceValue == null))
+                {
+                    needsSync = true;
+                }
+            }
+
+            Component voiceComp = null;
+            if (voiceRoot != null)
+            {
+                Type voiceType = Type.GetType("EmployeeVoice.VoiceMovementIntegration, Assembly-CSharp");
+                if (voiceType != null)
+                {
+                    voiceComp = voiceRoot.GetComponent(voiceType);
+                    if (voiceComp != null)
+                    {
+                        SerializedObject voiceCheckSo = new SerializedObject(voiceComp);
+                        if (voiceCheckSo.FindProperty("angerStrikeSurface")?.objectReferenceValue == null &&
+                            FindCheckoutCounterStrikeCollider(storeMapRoot) != null)
+                        {
+                            needsSync = true;
+                        }
+                    }
+                }
+            }
+
+            bool isExpandedMap = storeMapRoot != null && storeMapRoot.transform.Find("Layout_Rebuilt_2026") != null;
+            GameObject destCashier = GameObject.Find("Dest_Cashier");
+            if (isExpandedMap &&
+                destCashier != null &&
+                Vector3.Distance(destCashier.transform.position, UnifiedEmployeeCashierPos) > 0.1f)
+            {
+                needsSync = true;
+            }
+
+            GameObject targetCounter = GameObject.Find("Target_Counter");
+            if (isExpandedMap &&
+                targetCounter != null &&
+                Vector3.Distance(targetCounter.transform.position, UnifiedEmployeeCashierPos) > 0.1f)
+            {
+                needsSync = true;
+            }
+
+            if (!needsSync) return;
+
+            ConfigureEmployeeSkeletonVisualAndAnimation(npcRoot, cashRegisterObj);
+
+            if (isExpandedMap && destCashier != null)
+            {
+                destCashier.transform.position = UnifiedEmployeeCashierPos;
+                EditorUtility.SetDirty(destCashier);
+            }
+
+            if (isExpandedMap && targetCounter != null)
+            {
+                targetCounter.transform.position = UnifiedEmployeeCashierPos;
+                EditorUtility.SetDirty(targetCounter);
+            }
+
+            if (voiceComp != null)
+            {
+                SerializedObject voiceSo = new SerializedObject(voiceComp);
+                SerializedProperty strikeProp = voiceSo.FindProperty("angerStrikeSurface");
+                if (strikeProp != null && strikeProp.objectReferenceValue == null)
+                {
+                    Collider strikeSurface = FindCheckoutCounterStrikeCollider(storeMapRoot);
+                    if (strikeSurface != null)
+                    {
+                        strikeProp.objectReferenceValue = strikeSurface;
+                        voiceSo.ApplyModifiedPropertiesWithoutUndo();
+                        EditorUtility.SetDirty(voiceComp);
+                    }
+                }
+            }
+
+            EditorUtility.SetDirty(npcRoot);
+            EditorSceneManager.MarkSceneDirty(activeScene);
+            EditorSceneManager.SaveScene(activeScene);
+            AssetDatabase.SaveAssets();
+            Debug.Log("[OpenSourceTeam6.UI] 직원(Demo_Employee_NPC) 지정 모델(man_paramedic) 및 이동·휴식·체크아웃·분노 4종 애니메이션 동기화 완료!");
+        }
+
+        [MenuItem("OpenSourceTeam6/UI/Sync All Work Scene Systems")]
+        public static void SyncWorkSceneAllBatch()
+        {
+            Scene scene = SceneManager.GetActiveScene();
+            if (!scene.IsValid() || scene.path != WorkScenePath)
+            {
+                scene = EditorSceneManager.OpenScene(WorkScenePath, OpenSceneMode.Single);
+            }
+
+            if (!scene.IsValid())
+            {
+                Debug.LogError("[OpenSourceTeam6.UI] SJM_UI_Work.unity 씬을 열지 못했습니다.");
+                return;
+            }
+
+            SyncBookAndReceiptModelsOnActiveScene();
+            SyncAnimatedCustomerNpcSystemOnActiveScene();
+            SyncUnifiedSharedCounterOnActiveScene();
+            SyncAnimatedEmployeeSkeletonOnActiveScene();
+            SyncPlayerAstronautAndWhisperOnActiveScene();
+            SyncExteriorLobbyStageOnActiveScene();
+            EditorSceneManager.SaveScene(scene);
+            AssetDatabase.SaveAssets();
+            Debug.Log("[OpenSourceTeam6.UI] SJM_UI_Work.unity 전체 동기화 완료!");
+        }
+
+        [MenuItem("OpenSourceTeam6/UI/Sync Player Astronaut Model")]
+        private static void SyncPlayerAstronautAndWhisperOnActiveScene()
+        {
+            Scene activeScene = SceneManager.GetActiveScene();
+            if (!activeScene.IsValid() || activeScene.path != WorkScenePath) return;
+
+            bool dirty = false;
+
+            GameObject playerRigObj = GameObject.Find("PlayerRig");
+            if (playerRigObj != null)
+            {
+                PlayerRigController rigCtrl = playerRigObj.GetComponent<PlayerRigController>();
+                Transform capsuleTr = playerRigObj.transform.Find("PlayerVisualCapsule");
+                Renderer capsuleRenderer = capsuleTr != null ? capsuleTr.GetComponent<Renderer>() : null;
+                Renderer primaryRenderer = ConfigurePlayerAstronautVisual(playerRigObj, rigCtrl, capsuleRenderer);
+
+                WorkSceneCameraAndSensitivityController camCtrl = Object.FindAnyObjectByType<WorkSceneCameraAndSensitivityController>();
+                if (camCtrl != null && primaryRenderer != null)
+                {
+                    SerializedObject camSo = new SerializedObject(camCtrl);
+                    SerializedProperty visProp = camSo.FindProperty("playerVisualRenderer");
+                    if (visProp != null && visProp.objectReferenceValue != primaryRenderer)
+                    {
+                        visProp.objectReferenceValue = primaryRenderer;
+                        camSo.ApplyModifiedPropertiesWithoutUndo();
+                        EditorUtility.SetDirty(camCtrl);
+                    }
+                }
+
+                EditorUtility.SetDirty(playerRigObj);
+                dirty = true;
+            }
+
+            GameObject voiceRoot = GameObject.Find(VoiceIntegrationRootName);
+            if (voiceRoot != null)
+            {
+                Type voiceType = Type.GetType("EmployeeVoice.VoiceMovementIntegration, Assembly-CSharp");
+                Component voiceComp = voiceType != null ? voiceRoot.GetComponent(voiceType) : null;
+                if (voiceComp != null && File.Exists(WhisperModelAssetPath))
+                {
+                    SerializedObject voiceSo = new SerializedObject(voiceComp);
+                    SerializedProperty modelProp = voiceSo.FindProperty("whisperModelPath");
+                    SerializedProperty gpuProp = voiceSo.FindProperty("enableWhisperGpu");
+                    bool voiceChanged = false;
+                    if (modelProp != null && modelProp.stringValue != WhisperModelAssetPath)
+                    {
+                        modelProp.stringValue = WhisperModelAssetPath;
+                        voiceChanged = true;
+                    }
+                    if (gpuProp != null && !gpuProp.boolValue)
+                    {
+                        gpuProp.boolValue = true;
+                        voiceChanged = true;
+                    }
+                    if (voiceChanged)
+                    {
+                        voiceSo.ApplyModifiedPropertiesWithoutUndo();
+                        EditorUtility.SetDirty(voiceComp);
+                        dirty = true;
+                    }
+                }
+            }
+
+            if (dirty)
+            {
+                EditorSceneManager.MarkSceneDirty(activeScene);
+                EditorSceneManager.SaveScene(activeScene);
+                AssetDatabase.SaveAssets();
+                Debug.Log("[OpenSourceTeam6.UI] 플레이어 우주복 모델(man_astronaut) 및 Whisper large-v3-turbo 설정 동기화 완료!");
+            }
+        }
+
+        private static Renderer ConfigurePlayerAstronautVisual(
+            GameObject playerInstance,
+            PlayerRigController rigCtrl,
+            Renderer fallbackCapsuleRenderer)
+        {
+            if (playerInstance == null) return fallbackCapsuleRenderer;
+
+            GameObject astronautPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(PlayerAstronautPrefabPath);
+            if (astronautPrefab == null)
+            {
+                if (rigCtrl != null && fallbackCapsuleRenderer != null)
+                {
+                    SerializedObject fallbackSo = new SerializedObject(rigCtrl);
+                    SerializedProperty visualsProp = fallbackSo.FindProperty("localVisuals");
+                    if (visualsProp != null)
+                    {
+                        visualsProp.arraySize = 1;
+                        visualsProp.GetArrayElementAtIndex(0).objectReferenceValue = fallbackCapsuleRenderer;
+                        fallbackSo.ApplyModifiedPropertiesWithoutUndo();
+                    }
+                }
+                return fallbackCapsuleRenderer;
+            }
+
+            Transform capsuleTr = playerInstance.transform.Find("PlayerVisualCapsule");
+            if (capsuleTr != null)
+            {
+                Renderer capRend = capsuleTr.GetComponent<Renderer>();
+                if (capRend != null) capRend.enabled = false;
+                capsuleTr.gameObject.SetActive(false);
+            }
+
+            Transform visualRootTr = playerInstance.transform.Find("PlayerVisualRoot");
+            if (visualRootTr == null)
+            {
+                GameObject rootObj = new GameObject("PlayerVisualRoot");
+                rootObj.transform.SetParent(playerInstance.transform, false);
+                visualRootTr = rootObj.transform;
+            }
+            visualRootTr.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+            visualRootTr.localScale = Vector3.one;
+
+            Transform existingAstro = null;
+            for (int i = visualRootTr.childCount - 1; i >= 0; i--)
+            {
+                Transform child = visualRootTr.GetChild(i);
+                if (existingAstro == null &&
+                    child != null &&
+                    child.name.StartsWith(astronautPrefab.name, StringComparison.Ordinal))
+                {
+                    existingAstro = child;
+                }
+                else if (child != null)
+                {
+                    Object.DestroyImmediate(child.gameObject);
+                }
+            }
+
+            GameObject astronautInstance;
+            if (existingAstro != null)
+            {
+                astronautInstance = existingAstro.gameObject;
+            }
+            else
+            {
+                astronautInstance = (GameObject)PrefabUtility.InstantiatePrefab(astronautPrefab, visualRootTr);
+                if (astronautInstance == null)
+                {
+                    astronautInstance = Object.Instantiate(astronautPrefab, visualRootTr, false);
+                }
+                astronautInstance.name = astronautPrefab.name;
+            }
+
+            astronautInstance.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+            astronautInstance.transform.localScale = Vector3.one;
+            DisableImportedSkeletonMovement(astronautInstance);
+
+            RuntimeAnimatorController storeController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(StoreCharacterControllerPath);
+            Animator animator = astronautInstance.GetComponentInChildren<Animator>(true);
+            if (animator != null)
+            {
+                if (storeController != null)
+                {
+                    animator.runtimeAnimatorController = storeController;
+                }
+                animator.applyRootMotion = false;
+                animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                animator.enabled = true;
+            }
+
+            Renderer[] renderers = visualRootTr.GetComponentsInChildren<Renderer>(true);
+            if (rigCtrl != null)
+            {
+                SerializedObject rigSo = new SerializedObject(rigCtrl);
+                SerializedProperty visualsProp = rigSo.FindProperty("localVisuals");
+                if (visualsProp != null)
+                {
+                    visualsProp.arraySize = renderers.Length;
+                    for (int i = 0; i < renderers.Length; i++)
+                    {
+                        visualsProp.GetArrayElementAtIndex(i).objectReferenceValue = renderers[i];
+                    }
+                    rigSo.ApplyModifiedPropertiesWithoutUndo();
+                }
+            }
+
+            return renderers.Length > 0 ? renderers[0] : fallbackCapsuleRenderer;
+        }
+
+        private static bool HasActiveImportedSkeletonBehaviours(GameObject visualRoot)
+        {
+            if (visualRoot == null) return false;
+            foreach (Behaviour behaviour in visualRoot.GetComponentsInChildren<Behaviour>(true))
+            {
+                if (behaviour != null && behaviour.enabled &&
+                    (behaviour is NavMeshAgent ||
+                     behaviour.GetType().Name.EndsWith("_WanderScript", StringComparison.Ordinal) ||
+                     behaviour.GetType().Name == "PolyMorpher"))
+                {
+                    return true;
+                }
+            }
+
+            foreach (Collider col in visualRoot.GetComponentsInChildren<Collider>(true))
+            {
+                if (col != null && col.enabled)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static void ConfigureEmployeeSkeletonVisualAndAnimation(GameObject npcRoot, GameObject counterRegisterObj)
+        {
+            if (npcRoot == null) return;
+
+            GameObject skeletonPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(EmployeeSkeletonPrefabPath);
+            RuntimeAnimatorController storeController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(StoreCharacterControllerPath);
+            if (skeletonPrefab == null || storeController == null)
+            {
+                Debug.LogWarning("[OpenSourceTeam6.UI] 지정 직원 모델(man_paramedic.prefab) 또는 HJU_StoreCharacter.controller를 찾지 못해 연결을 건너뜁니다.");
+                return;
+            }
+
+            NavMeshAgent empAgent = npcRoot.GetComponent<NavMeshAgent>();
+            if (empAgent != null)
+            {
+                empAgent.height = 1.75f;
+            }
+
+            Transform capsuleTr = npcRoot.transform.Find("EmployeeVisualCapsule");
+            Renderer capsuleRenderer = capsuleTr != null ? capsuleTr.GetComponent<Renderer>() : null;
+            if (capsuleRenderer != null)
+            {
+                capsuleRenderer.enabled = false;
+            }
+
+            Transform visualRootTr = npcRoot.transform.Find("EmployeeVisualRoot");
+            if (visualRootTr == null)
+            {
+                GameObject visualRootObj = new GameObject("EmployeeVisualRoot");
+                visualRootObj.transform.SetParent(npcRoot.transform, false);
+                visualRootTr = visualRootObj.transform;
+            }
+            visualRootTr.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+            visualRootTr.localScale = Vector3.one;
+
+            Transform existingSkeleton = null;
+            for (int i = visualRootTr.childCount - 1; i >= 0; i--)
+            {
+                Transform child = visualRootTr.GetChild(i);
+                if (existingSkeleton == null &&
+                    child != null &&
+                    child.name.StartsWith(skeletonPrefab.name, StringComparison.Ordinal))
+                {
+                    existingSkeleton = child;
+                }
+                else if (child != null)
+                {
+                    Object.DestroyImmediate(child.gameObject);
+                }
+            }
+
+            GameObject skeletonInstance;
+            if (existingSkeleton != null)
+            {
+                skeletonInstance = existingSkeleton.gameObject;
+            }
+            else
+            {
+                skeletonInstance = (GameObject)PrefabUtility.InstantiatePrefab(skeletonPrefab, visualRootTr);
+                if (skeletonInstance == null)
+                {
+                    skeletonInstance = Object.Instantiate(skeletonPrefab, visualRootTr, false);
+                }
+                skeletonInstance.name = skeletonPrefab.name;
+            }
+
+            skeletonInstance.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+            skeletonInstance.transform.localScale = Vector3.one;
+            DisableImportedSkeletonMovement(skeletonInstance);
+
+            Animator animator = skeletonInstance.GetComponentInChildren<Animator>(true);
+            if (animator != null)
+            {
+                animator.runtimeAnimatorController = storeController;
+                animator.applyRootMotion = false;
+                animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                animator.enabled = true;
+            }
+
+            NpcCharacterAnimation presenter = animator != null
+                ? (animator.GetComponent<NpcCharacterAnimation>() ?? animator.gameObject.AddComponent<NpcCharacterAnimation>())
+                : null;
+
+            Transform registerTapPoint = null;
+            if (counterRegisterObj != null)
+            {
+                Transform existingTap = counterRegisterObj.transform.Find("Employee_RegisterTapPoint");
+                if (existingTap == null)
+                {
+                    GameObject tapObj = new GameObject("Employee_RegisterTapPoint");
+                    tapObj.transform.SetParent(counterRegisterObj.transform, false);
+                    tapObj.transform.localPosition = new Vector3(0f, 0.16f, -0.06f);
+                    tapObj.transform.localRotation = Quaternion.identity;
+                    existingTap = tapObj.transform;
+                }
+                registerTapPoint = existingTap;
+            }
+
+            NpcEmployeeAnimation empAnim = npcRoot.GetComponent<NpcEmployeeAnimation>();
+            if (empAnim == null)
+            {
+                empAnim = npcRoot.AddComponent<NpcEmployeeAnimation>();
+            }
+
+            SerializedObject empSo = new SerializedObject(empAnim);
+            SetObjProp(empSo, "presenter", presenter);
+            SetObjProp(empSo, "characterRoster", null);
+            SetObjProp(empSo, "employeeIdentifierPrefab", null);
+            SetObjProp(empSo, "placeholderRenderer", capsuleRenderer);
+            if (registerTapPoint != null)
+            {
+                SetObjProp(empSo, "registerTarget", registerTapPoint);
+            }
+            empSo.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        private static void DisableImportedSkeletonMovement(GameObject visual)
+        {
+            if (visual == null) return;
+
+            foreach (Behaviour behaviour in visual.GetComponentsInChildren<Behaviour>(true))
+            {
+                if (behaviour != null &&
+                    (behaviour is NavMeshAgent ||
+                     behaviour.GetType().Name.EndsWith("_WanderScript", StringComparison.Ordinal) ||
+                     behaviour.GetType().Name == "PolyMorpher"))
+                {
+                    behaviour.enabled = false;
+                }
+            }
+
+            foreach (Collider col in visual.GetComponentsInChildren<Collider>(true))
+            {
+                if (col != null)
+                {
+                    col.enabled = false;
+                }
+            }
+
+            foreach (Rigidbody body in visual.GetComponentsInChildren<Rigidbody>(true))
+            {
+                if (body != null)
+                {
+                    body.isKinematic = true;
+                }
+            }
+        }
+
+        private static Collider FindCheckoutCounterStrikeCollider(GameObject storeMapRoot)
+        {
+            Transform checkout = storeMapRoot != null ? storeMapRoot.transform.Find("Checkout_1") : null;
+            if (checkout == null)
+            {
+                GameObject checkoutObj = GameObject.Find("Checkout_1");
+                checkout = checkoutObj != null ? checkoutObj.transform : null;
+            }
+            if (checkout == null) return null;
+
+            foreach (string name in new[] { "Counter_Top", "Counter_Base" })
+            {
+                Transform part = checkout.Find(name);
+                Collider col = part != null ? part.GetComponent<Collider>() : null;
+                if (col != null && col.enabled && col.gameObject.activeInHierarchy)
+                {
+                    return col;
+                }
+            }
+
+            foreach (Collider col in checkout.GetComponentsInChildren<Collider>(false))
+            {
+                if (col != null && col.enabled && !col.isTrigger &&
+                    col.bounds.max.y >= 0.65f && col.bounds.max.y <= 1.30f)
+                {
+                    return col;
+                }
+            }
+
+            return null;
+        }
+
+        [MenuItem("OpenSourceTeam6/UI/Sync Exterior Lobby Stage & Smoking Character")]
+        private static void ForceSyncExteriorLobbyStageMenu()
+        {
+            SyncExteriorLobbyStageOnActiveScene(true);
+        }
+
+        private static void SyncExteriorLobbyStageOnActiveScene(bool force = false)
+        {
+            Scene activeScene = SceneManager.GetActiveScene();
+            if (!activeScene.IsValid() || activeScene.path != WorkScenePath) return;
+
+            GameObject storeMapRoot = GameObject.Find("ConvenienceStore_Map");
+            GameObject stageRootObj = GameObject.Find("Demo_StoreStage");
+            GameObject lobbyCamObj = GameObject.Find("LobbyOverviewCamera");
+            if (storeMapRoot == null || stageRootObj == null || lobbyCamObj == null) return;
+
+            Camera lobbyCam = lobbyCamObj.GetComponent<Camera>();
+            WorkSceneCameraAndSensitivityController camSensCtrl = lobbyCamObj.GetComponent<WorkSceneCameraAndSensitivityController>();
+            if (lobbyCam == null || camSensCtrl == null) return;
+
+            RuntimeAnimatorController crouchCtrl = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(LobbyCrouchControllerPath);
+            AnimatorController ac = crouchCtrl as AnimatorController;
+            bool hasValidIk = ac != null && ac.layers != null && ac.layers.Length > 0 && ac.layers[0].iKPass;
+            bool hasSeatedClip = ac != null && ac.layers != null && ac.layers.Length > 0 &&
+                                 ac.layers[0].stateMachine != null &&
+                                 ac.layers[0].stateMachine.defaultState != null &&
+                                 ac.layers[0].stateMachine.defaultState.motion != null &&
+                                 ac.layers[0].stateMachine.defaultState.motion.name == LobbySittingClipName;
+
+            Transform exteriorTr = stageRootObj.transform.Find(LobbyExteriorStageName);
+            Transform heroTr = stageRootObj.transform.Find(LobbyHeroRootName);
+            Transform chairTr = heroTr != null ? heroTr.Find(LobbyChairRootName) : null;
+            LobbySmokingCharacterController smokingCtrl = heroTr != null
+                ? heroTr.GetComponentInChildren<LobbySmokingCharacterController>(true)
+                : null;
+            GameObject expectedHeroPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(LobbyHeroPrefabPath);
+            bool hasExpectedHeroVisual = heroTr != null && expectedHeroPrefab != null &&
+                                         heroTr.Find(expectedHeroPrefab.name + "_LobbyVisual") != null;
+
+            SerializedObject camSo = new SerializedObject(camSensCtrl);
+            GameObject wiredHero = camSo.FindProperty("lobbyHeroCharacterRoot")?.objectReferenceValue as GameObject;
+
+            ComputeExteriorLobbyLayout(storeMapRoot, out Bounds floorBounds, out _, out _, out _, out _, out _);
+
+            bool needsSync =
+                force ||
+                exteriorTr == null ||
+                heroTr == null ||
+                chairTr == null ||
+                smokingCtrl == null ||
+                !hasValidIk ||
+                !hasSeatedClip ||
+                !hasExpectedHeroVisual ||
+                (heroTr != null && heroTr.position.z > floorBounds.max.z + 3.0f) ||
+                lobbyCamObj.transform.position.z < storeMapRoot.transform.position.z + 2.0f ||
+                Mathf.Abs(lobbyCam.fieldOfView - 46f) > 0.5f ||
+                wiredHero != (heroTr != null ? heroTr.gameObject : null);
+
+            if (!needsSync) return;
+
+            Font uiFont = ResolvePrimaryUiFont();
+            BuildOrRefreshExteriorLobbyStage(storeMapRoot, stageRootObj.transform, lobbyCam, camSensCtrl, uiFont);
+
+            EditorUtility.SetDirty(stageRootObj);
+            EditorUtility.SetDirty(lobbyCamObj);
+            EditorUtility.SetDirty(camSensCtrl);
+            EditorSceneManager.MarkSceneDirty(activeScene);
+            EditorSceneManager.SaveScene(activeScene);
+            AssetDatabase.SaveAssets();
+            Debug.Log("[OpenSourceTeam6.UI] 로비 야외 도로·편의점 간판·야외 의자 착석 흡연 캐릭터 및 카메라 구도 동기화 완료!");
+        }
+
+        private static AnimatorController EnsureLobbyCrouchAnimatorController()
+        {
+            EnsureLobbyFolder();
+
+            AnimatorController controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(LobbyCrouchControllerPath);
+            if (controller == null)
+            {
+                controller = AnimatorController.CreateAnimatorControllerAtPath(LobbyCrouchControllerPath);
+            }
+
+            AnimationClip poseClip = LoadLobbyCrouchClip();
+            AnimatorControllerLayer[] layers = controller.layers;
+            if (layers != null && layers.Length > 0)
+            {
+                layers[0].iKPass = true;
+                AnimatorStateMachine sm = layers[0].stateMachine;
+                if (sm != null)
+                {
+                    AnimatorState targetState = sm.defaultState;
+                    if (targetState == null)
+                    {
+                        ChildAnimatorState[] states = sm.states;
+                        for (int i = 0; i < states.Length; i++)
+                        {
+                            if (states[i].state != null)
+                            {
+                                targetState = states[i].state;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (targetState == null)
+                    {
+                        targetState = sm.AddState("Lobby_Sitting_Smoking");
+                    }
+                    else
+                    {
+                        targetState.name = "Lobby_Sitting_Smoking";
+                    }
+
+                    if (poseClip != null)
+                    {
+                        targetState.motion = poseClip;
+                    }
+                    sm.defaultState = targetState;
+                }
+
+                controller.layers = layers;
+            }
+
+            EditorUtility.SetDirty(controller);
+            AssetDatabase.SaveAssets();
+            return controller;
+        }
+
+        private static AnimationClip LoadLobbyCrouchClip()
+        {
+            Object[] sitAssets = AssetDatabase.LoadAllAssetsAtPath(LobbySittingAnimFbxPath);
+            AnimationClip sitFallback = null;
+            for (int i = 0; i < sitAssets.Length; i++)
+            {
+                AnimationClip clip = sitAssets[i] as AnimationClip;
+                if (clip == null || clip.name.StartsWith("__preview__", StringComparison.OrdinalIgnoreCase)) continue;
+                if (clip.name == LobbySittingClipName) return clip;
+                if (clip.name == "Sitting_Floor_Idle") sitFallback = clip;
+            }
+            if (sitFallback != null) return sitFallback;
+
+            Object[] assets = AssetDatabase.LoadAllAssetsAtPath(LobbyCrouchAnimFbxPath);
+            AnimationClip fallback = null;
+            for (int i = 0; i < assets.Length; i++)
+            {
+                AnimationClip clip = assets[i] as AnimationClip;
+                if (clip == null || clip.name.StartsWith("__preview__", StringComparison.OrdinalIgnoreCase)) continue;
+                if (clip.name == "Idle_Crouching") return clip;
+                if (fallback == null) fallback = clip;
+            }
+            return fallback;
+        }
+
+        private static void EnsureLobbyFolder()
+        {
+            if (!AssetDatabase.IsValidFolder("Assets/_Project/SongJaeMyeong/Assets"))
+                AssetDatabase.CreateFolder("Assets/_Project/SongJaeMyeong", "Assets");
+            if (!AssetDatabase.IsValidFolder(LobbyAssetDir))
+                AssetDatabase.CreateFolder("Assets/_Project/SongJaeMyeong/Assets", "Lobby");
+        }
+
+        private static Material EnsureLobbyUrpMaterial(string fileName, Color baseColor, Color emissionColor = default)
+        {
+            EnsureLobbyFolder();
+            string matPath = $"{LobbyAssetDir}/{fileName}.mat";
+            Material mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+            if (mat == null)
+            {
+                Shader litShader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                mat = new Material(litShader);
+                AssetDatabase.CreateAsset(mat, matPath);
+            }
+
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", baseColor);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", baseColor);
+            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.25f);
+            if (emissionColor.maxColorComponent > 0.01f && mat.HasProperty("_EmissionColor"))
+            {
+                mat.EnableKeyword("_EMISSION");
+                mat.SetColor("_EmissionColor", emissionColor);
+            }
+            EditorUtility.SetDirty(mat);
+            return mat;
+        }
+
+        private static void ComputeExteriorLobbyLayout(
+            GameObject storeMapRoot,
+            out Bounds floorBounds,
+            out float doorX,
+            out Vector3 camPos,
+            out Vector3 camLookTarget,
+            out Vector3 charPos,
+            out Quaternion charRot)
+        {
+            floorBounds = new Bounds(new Vector3(0f, -0.12f, 0f), new Vector3(17.0f, 0.24f, 11.0f));
+            doorX = 5.45f;
+            float sidewalkTopY = 0f;
+
+            if (storeMapRoot != null)
+            {
+                Transform floorTr = storeMapRoot.transform.Find("Architecture/Floor");
+                Renderer floorRend = floorTr != null ? floorTr.GetComponent<Renderer>() : null;
+                if (floorRend != null)
+                {
+                    floorBounds = floorRend.bounds;
+                }
+
+                Transform doorTr = storeMapRoot.transform.Find("Storefront/Door_Threshold");
+                if (doorTr != null)
+                {
+                    doorX = doorTr.position.x;
+                }
+
+                Transform sidewalkTr = storeMapRoot.transform.Find("Outdoor_View/Sidewalk");
+                Renderer sidewalkRend = sidewalkTr != null ? sidewalkTr.GetComponent<Renderer>() : null;
+                if (sidewalkRend != null)
+                {
+                    sidewalkTopY = Mathf.Clamp(sidewalkRend.bounds.max.y, -0.08f, 0.12f);
+                }
+            }
+
+            float rightX = floorBounds.max.x;
+            float frontZ = floorBounds.max.z;
+
+            camPos = new Vector3(rightX + 4.1f, 1.22f, frontZ + 7.3f);
+            camLookTarget = new Vector3(rightX - 2.1f, 1.50f, frontZ - 0.2f);
+
+            // 편의점 출입문(doorX) 바로 옆 매장 인도에 의자를 놓고 바깥쪽을 바라보며 앉아 쉬는 구도
+            float charX = Mathf.Min(doorX + 1.75f, rightX - 0.55f);
+            charPos = new Vector3(charX, sidewalkTopY, frontZ + 0.78f);
+            charRot = Quaternion.LookRotation(new Vector3(0.24f, 0f, 1f).normalized, Vector3.up);
+        }
+
+        private static void BuildOrRefreshExteriorLobbyStage(
+            GameObject storeMapRoot,
+            Transform stageRoot,
+            Camera lobbyCam,
+            WorkSceneCameraAndSensitivityController camSensCtrl,
+            Font uiFont)
+        {
+            if (stageRoot == null || lobbyCam == null) return;
+
+            ComputeExteriorLobbyLayout(
+                storeMapRoot,
+                out Bounds floorBounds,
+                out _,
+                out Vector3 camPos,
+                out Vector3 camLookTarget,
+                out Vector3 charPos,
+                out Quaternion charRot);
+
+            lobbyCam.transform.position = camPos;
+            lobbyCam.transform.rotation = Quaternion.LookRotation(camLookTarget - camPos, Vector3.up);
+            lobbyCam.fieldOfView = 46f;
+            lobbyCam.nearClipPlane = 0.08f;
+
+            // 1. 야외 도로·인도 확장 + 편의점 정면 간판 구축 (충돌체 없이 순수 시각 오브젝트)
+            Transform oldExterior = stageRoot.Find(LobbyExteriorStageName);
+            if (oldExterior != null) Object.DestroyImmediate(oldExterior.gameObject);
+
+            GameObject exteriorRoot = new GameObject(LobbyExteriorStageName);
+            exteriorRoot.transform.SetParent(stageRoot, false);
+
+            Material signNavyMat = EnsureLobbyUrpMaterial("Mat_LobbySignNavy", new Color(0.08f, 0.14f, 0.24f, 1f));
+            Material signMintMat = EnsureLobbyUrpMaterial("Mat_LobbySignMint", new Color(0.14f, 0.86f, 0.72f, 1f), new Color(0.04f, 0.24f, 0.20f, 1f));
+            Material signAmberMat = EnsureLobbyUrpMaterial("Mat_LobbySignAmber", new Color(0.96f, 0.68f, 0.18f, 1f), new Color(0.24f, 0.15f, 0.02f, 1f));
+            Material asphaltMat = EnsureLobbyUrpMaterial("Mat_LobbyAsphalt", new Color(0.14f, 0.15f, 0.17f, 1f));
+            Material roadStripeMat = EnsureLobbyUrpMaterial("Mat_LobbyRoadStripe", new Color(0.90f, 0.91f, 0.92f, 1f));
+            Material sidewalkMat = AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/LeeSeungJae/Assets/ConvenienceStoreMaterials/Pavement.mat")
+                                   ?? EnsureLobbyUrpMaterial("Mat_LobbySidewalk", new Color(0.46f, 0.48f, 0.51f, 1f));
+            Material curbMat = EnsureLobbyUrpMaterial("Mat_LobbyCurb", new Color(0.56f, 0.58f, 0.61f, 1f));
+            Material horizonMat = EnsureLobbyUrpMaterial("Mat_LobbyGroundFill", new Color(0.22f, 0.24f, 0.27f, 1f));
+
+            float storeCenterX = floorBounds.center.x;
+            float storeWidth = floorBounds.size.x;
+            float frontZ = floorBounds.max.z;
+
+            // 1-A. 편의점 상단 정면 간판 ("24H 편의점" + 민트/앰버 브랜드 띠)
+            GameObject signRoot = new GameObject("Storefront_RoofSign");
+            signRoot.transform.SetParent(exteriorRoot.transform, false);
+            CreateExteriorBox("SignFascia_Body", signRoot.transform, new Vector3(storeCenterX, 3.39f, frontZ + 0.16f), new Vector3(storeWidth + 0.36f, 0.78f, 0.36f), signNavyMat);
+            CreateExteriorBox("SignStripe_Mint", signRoot.transform, new Vector3(storeCenterX, 3.68f, frontZ + 0.345f), new Vector3(storeWidth + 0.36f, 0.11f, 0.03f), signMintMat);
+            CreateExteriorBox("SignStripe_Amber", signRoot.transform, new Vector3(storeCenterX, 3.09f, frontZ + 0.345f), new Vector3(storeWidth + 0.36f, 0.09f, 0.03f), signAmberMat);
+
+            GameObject signCanvasObj = new GameObject("StorefrontSignCanvas", typeof(RectTransform));
+            signCanvasObj.transform.SetParent(signRoot.transform, false);
+            Canvas signCanvas = signCanvasObj.AddComponent<Canvas>();
+            signCanvas.renderMode = RenderMode.WorldSpace;
+            signCanvas.sortingOrder = 5;
+            RectTransform signRt = signCanvasObj.GetComponent<RectTransform>();
+            signRt.position = new Vector3(storeCenterX + 1.2f, 3.39f, frontZ + 0.365f);
+            signRt.rotation = Quaternion.Euler(0f, 180f, 0f);
+            signRt.sizeDelta = new Vector2(1200f, 220f);
+            signRt.localScale = new Vector3(0.0038f, 0.0038f, 0.0038f);
+
+            Text signTxt = CreateText(
+                "SignTitleText",
+                signCanvasObj.transform,
+                uiFont,
+                "24H  블랙 기업 편의점",
+                116,
+                FontStyle.Bold,
+                Color.white,
+                TextAnchor.MiddleCenter);
+            signTxt.horizontalOverflow = HorizontalWrapMode.Overflow;
+            signTxt.raycastTarget = false;
+            StretchFull(signTxt.rectTransform);
+            Outline signOutline = signTxt.gameObject.AddComponent<Outline>();
+            signOutline.effectColor = new Color(0.03f, 0.08f, 0.12f, 0.9f);
+            signOutline.effectDistance = new Vector2(3f, -3f);
+
+            // 1-B. 야외 인도 확장 + 2차선 도로 + 중앙선 점선 + 카메라 쪽 인도
+            GameObject streetRoot = new GameObject("Exterior_Street");
+            streetRoot.transform.SetParent(exteriorRoot.transform, false);
+
+            // 기존 Outdoor_View/Sidewalk(floorBounds 범위) 좌우 바깥쪽만 메워서 Z-fighting 방지
+            CreateExteriorBox("Sidewalk_StoreRightExt", streetRoot.transform, new Vector3(floorBounds.max.x + 12f, -0.08f, frontZ + 0.95f), new Vector3(24f, 0.14f, 2.2f), sidewalkMat);
+            CreateExteriorBox("Sidewalk_StoreLeftExt", streetRoot.transform, new Vector3(floorBounds.min.x - 12f, -0.08f, frontZ + 0.95f), new Vector3(24f, 0.14f, 2.2f), sidewalkMat);
+            CreateExteriorBox("Curb_StoreSide", streetRoot.transform, new Vector3(storeCenterX, -0.01f, frontZ + 2.08f), new Vector3(72f, 0.08f, 0.14f), curbMat);
+
+            // 2차선 아스팔트 도로 (z = frontZ + 2.15 .. frontZ + 7.15)
+            CreateExteriorBox("Road_Asphalt", streetRoot.transform, new Vector3(storeCenterX, -0.11f, frontZ + 4.65f), new Vector3(72f, 0.10f, 5.0f), asphaltMat);
+            for (int i = -10; i <= 10; i++)
+            {
+                CreateExteriorBox(
+                    $"Road_CenterDash_{i + 10}",
+                    streetRoot.transform,
+                    new Vector3(storeCenterX + i * 3.2f, -0.056f, frontZ + 4.65f),
+                    new Vector3(1.55f, 0.01f, 0.16f),
+                    roadStripeMat);
+            }
+
+            // 카메라·주인공 쪽 연석 + 넓은 인도 (topY = 0.0)
+            CreateExteriorBox("Curb_NearSide", streetRoot.transform, new Vector3(storeCenterX, -0.02f, frontZ + 7.12f), new Vector3(72f, 0.08f, 0.14f), curbMat);
+            CreateExteriorBox("Sidewalk_NearForeground", streetRoot.transform, new Vector3(storeCenterX, -0.05f, frontZ + 14.2f), new Vector3(72f, 0.10f, 14.0f), sidewalkMat);
+            CreateExteriorBox("Ground_HorizonFill", streetRoot.transform, new Vector3(storeCenterX, -0.22f, frontZ + 4.0f), new Vector3(160f, 0.10f, 140f), horizonMat);
+
+            // 2. 로비 전용 야외 의자 + 앉아서 담배 피우는 캐릭터 배치 (게임 시작 시 WorkSceneCameraAndSensitivityController가 SetActive(false))
+            Transform oldHero = stageRoot.Find(LobbyHeroRootName);
+            if (oldHero != null) Object.DestroyImmediate(oldHero.gameObject);
+
+            GameObject heroPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(LobbyHeroPrefabPath)
+                                    ?? AssetDatabase.LoadAssetAtPath<GameObject>(LobbyHeroFallbackPrefabPath);
+            AnimatorController crouchController = EnsureLobbyCrouchAnimatorController();
+
+            GameObject heroRoot = new GameObject(LobbyHeroRootName);
+            heroRoot.transform.SetParent(stageRoot, false);
+            heroRoot.transform.SetPositionAndRotation(charPos, charRot);
+
+            BuildLobbyOutdoorChair(
+                heroRoot.transform,
+                out Transform chairRootTr,
+                out Transform chairSeatAssemblyTr,
+                out Transform chairLegsAssemblyTr);
+
+            if (heroPrefab != null)
+            {
+                GameObject heroVisual = (GameObject)PrefabUtility.InstantiatePrefab(heroPrefab, heroRoot.transform);
+                if (heroVisual == null)
+                {
+                    heroVisual = Object.Instantiate(heroPrefab, heroRoot.transform, false);
+                }
+                heroVisual.name = heroPrefab.name + "_LobbyVisual";
+                heroVisual.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+                heroVisual.transform.localScale = Vector3.one;
+                DisableImportedSkeletonMovement(heroVisual);
+
+                Animator heroAnim = heroVisual.GetComponentInChildren<Animator>(true);
+                if (heroAnim != null)
+                {
+                    if (crouchController != null)
+                    {
+                        heroAnim.runtimeAnimatorController = crouchController;
+                    }
+                    heroAnim.applyRootMotion = false;
+                    heroAnim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                    heroAnim.enabled = true;
+                    LobbySmokingCharacterController smokeCtrl = heroAnim.GetComponent<LobbySmokingCharacterController>()
+                        ?? heroAnim.gameObject.AddComponent<LobbySmokingCharacterController>();
+                    SerializedObject smokeSo = new SerializedObject(smokeCtrl);
+                    SetObjProp(smokeSo, "chairRoot", chairRootTr);
+                    SetObjProp(smokeSo, "chairSeatAssembly", chairSeatAssemblyTr);
+                    SetObjProp(smokeSo, "chairLegsAssembly", chairLegsAssemblyTr);
+                    smokeSo.ApplyModifiedPropertiesWithoutUndo();
+                }
+            }
+
+            if (camSensCtrl != null)
+            {
+                SerializedObject camSo = new SerializedObject(camSensCtrl);
+                SetObjProp(camSo, "lobbyHeroCharacterRoot", heroRoot);
+                SerializedProperty swayProp = camSo.FindProperty("lobbyGentleYawSwayDegrees");
+                if (swayProp != null)
+                {
+                    swayProp.floatValue = 0.6f;
+                }
+                camSo.ApplyModifiedPropertiesWithoutUndo();
+            }
+        }
+
+        private static void BuildLobbyOutdoorChair(
+            Transform heroRoot,
+            out Transform chairRoot,
+            out Transform seatAssembly,
+            out Transform legsAssembly)
+        {
+            GameObject chairObj = new GameObject(LobbyChairRootName);
+            chairObj.transform.SetParent(heroRoot, false);
+            chairObj.transform.SetLocalPositionAndRotation(new Vector3(0f, 0f, 0.04f), Quaternion.identity);
+            chairRoot = chairObj.transform;
+
+            Material seatMat = EnsureLobbyUrpMaterial("Mat_LobbyChairSeat", new Color(0.14f, 0.15f, 0.18f, 1f));
+            Material metalMat = EnsureLobbyUrpMaterial("Mat_LobbyChairMetal", new Color(0.25f, 0.27f, 0.31f, 1f));
+            if (metalMat != null)
+            {
+                if (metalMat.HasProperty("_Metallic")) metalMat.SetFloat("_Metallic", 0.55f);
+                if (metalMat.HasProperty("_Smoothness")) metalMat.SetFloat("_Smoothness", 0.55f);
+                EditorUtility.SetDirty(metalMat);
+            }
+
+            GameObject seatAsmObj = new GameObject("ChairSeatAssembly");
+            seatAsmObj.transform.SetParent(chairRoot, false);
+            seatAsmObj.transform.localPosition = new Vector3(0f, 0.44f, 0f);
+            seatAssembly = seatAsmObj.transform;
+
+            // 좌판 쿠션 + 등받이 프레임/슬랫 (상단 y=0 기준 아래로 -0.05m 두께)
+            CreateLocalChairPart("Seat_Cushion", seatAssembly, new Vector3(0f, -0.025f, 0.02f), Quaternion.identity, new Vector3(0.48f, 0.05f, 0.44f), seatMat);
+            Quaternion backTilt = Quaternion.Euler(-8f, 0f, 0f);
+            CreateLocalChairPart("Back_PostLeft", seatAssembly, new Vector3(-0.20f, 0.20f, -0.18f), backTilt, new Vector3(0.032f, 0.44f, 0.032f), metalMat);
+            CreateLocalChairPart("Back_PostRight", seatAssembly, new Vector3(0.20f, 0.20f, -0.18f), backTilt, new Vector3(0.032f, 0.44f, 0.032f), metalMat);
+            CreateLocalChairPart("Back_SlatUpper", seatAssembly, new Vector3(0f, 0.33f, -0.20f), backTilt, new Vector3(0.44f, 0.13f, 0.032f), seatMat);
+            CreateLocalChairPart("Back_SlatMid", seatAssembly, new Vector3(0f, 0.16f, -0.175f), backTilt, new Vector3(0.44f, 0.10f, 0.032f), seatMat);
+
+            GameObject legsAsmObj = new GameObject("ChairLegsAssembly");
+            legsAsmObj.transform.SetParent(chairRoot, false);
+            legsAsmObj.transform.localPosition = Vector3.zero;
+            legsAssembly = legsAsmObj.transform;
+
+            // 4개 스틸 다리 + 좌우 가로 보강대 (높이 0.44m 기준 스케일링)
+            CreateLocalChairPart("Leg_FL", legsAssembly, new Vector3(-0.20f, 0.20f, 0.19f), Quaternion.identity, new Vector3(0.032f, 0.40f, 0.032f), metalMat);
+            CreateLocalChairPart("Leg_FR", legsAssembly, new Vector3(0.20f, 0.20f, 0.19f), Quaternion.identity, new Vector3(0.032f, 0.40f, 0.032f), metalMat);
+            CreateLocalChairPart("Leg_BL", legsAssembly, new Vector3(-0.20f, 0.20f, -0.17f), Quaternion.identity, new Vector3(0.032f, 0.40f, 0.032f), metalMat);
+            CreateLocalChairPart("Leg_BR", legsAssembly, new Vector3(0.20f, 0.20f, -0.17f), Quaternion.identity, new Vector3(0.032f, 0.40f, 0.032f), metalMat);
+            CreateLocalChairPart("Brace_Left", legsAssembly, new Vector3(-0.20f, 0.13f, 0.01f), Quaternion.identity, new Vector3(0.022f, 0.022f, 0.36f), metalMat);
+            CreateLocalChairPart("Brace_Right", legsAssembly, new Vector3(0.20f, 0.13f, 0.01f), Quaternion.identity, new Vector3(0.022f, 0.022f, 0.36f), metalMat);
+        }
+
+        private static GameObject CreateLocalChairPart(
+            string partName,
+            Transform parent,
+            Vector3 localPos,
+            Quaternion localRot,
+            Vector3 localScale,
+            Material mat)
+        {
+            GameObject part = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            part.name = partName;
+            Collider col = part.GetComponent<Collider>();
+            if (col != null) Object.DestroyImmediate(col);
+            part.transform.SetParent(parent, false);
+            part.transform.localPosition = localPos;
+            part.transform.localRotation = localRot;
+            part.transform.localScale = localScale;
+            Renderer rend = part.GetComponent<Renderer>();
+            if (rend != null && mat != null)
+            {
+                rend.sharedMaterial = mat;
+            }
+            return part;
+        }
+
+        private static GameObject CreateExteriorBox(
+            string objName,
+            Transform parent,
+            Vector3 worldPos,
+            Vector3 worldScale,
+            Material mat)
+        {
+            GameObject box = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            box.name = objName;
+            Collider col = box.GetComponent<Collider>();
+            if (col != null) Object.DestroyImmediate(col);
+            box.transform.SetParent(parent, false);
+            box.transform.position = worldPos;
+            box.transform.localScale = worldScale;
+            Renderer rend = box.GetComponent<Renderer>();
+            if (rend != null && mat != null)
+            {
+                rend.sharedMaterial = mat;
+            }
+            return box;
+        }
+
         private static NpcPopulationController BuildConvenienceStoreCustomerNpcSystem(Transform parent, GameObject storeMapRoot)
         {
-            GameObject customerPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(CustomerCapsulePrefabPath);
-            GameObject pedestrianPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(PedestrianCapsulePrefabPath);
-            GameObject productPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(CustomerProductPrefabPath);
+            LoadAnimatedCustomerAssets(
+                out GameObject customerPrefab,
+                out GameObject pedestrianPrefab,
+                out NpcCharacterRoster roster,
+                out GameObject productPrefab);
             if (customerPrefab == null || pedestrianPrefab == null || productPrefab == null)
             {
                 return null;
@@ -3869,22 +5126,11 @@ namespace OpenSourceTeam6.UI.Editor
             Transform rightSidewalk = CreateEmptyWaypoint(npcSysObj.transform, "Sidewalk_Right", rightSidewalkPos);
             Transform entrance = CreateEmptyWaypoint(npcSysObj.transform, "Customer_Entrance", entrancePos);
             Transform shelf = CreateEmptyWaypoint(npcSysObj.transform, "Customer_Shelf", shelfPos);
-            Transform checkout = CreateEmptyWaypoint(npcSysObj.transform, "Customer_Checkout", new Vector3(-2.55f, 0f, -1.55f));
+            Transform checkout = CreateEmptyWaypoint(npcSysObj.transform, "Customer_Checkout", UnifiedCheckoutPos);
             Transform exit = CreateEmptyWaypoint(npcSysObj.transform, "Customer_Exit", exitPos);
-
-            Transform[] queueSlots =
-            {
-                CreateEmptyWaypoint(npcSysObj.transform, "QueueSlot_0", new Vector3(-1.55f, 0f, -1.55f)),
-                CreateEmptyWaypoint(npcSysObj.transform, "QueueSlot_1", new Vector3(-0.55f, 0f, -1.55f)),
-                CreateEmptyWaypoint(npcSysObj.transform, "QueueSlot_2", new Vector3(0.45f, 0f, -1.55f)),
-                CreateEmptyWaypoint(npcSysObj.transform, "QueueSlot_3", new Vector3(1.45f, 0f, -1.55f))
-            };
 
             NpcPopulationController population = npcSysObj.AddComponent<NpcPopulationController>();
             SerializedObject popSo = new SerializedObject(population);
-            popSo.FindProperty("customerPrefab").objectReferenceValue = customerPrefab;
-            popSo.FindProperty("pedestrianPrefab").objectReferenceValue = pedestrianPrefab;
-            popSo.FindProperty("productPrefab").objectReferenceValue = productPrefab;
             popSo.FindProperty("leftSidewalkZone").objectReferenceValue = leftSidewalk;
             popSo.FindProperty("rightSidewalkZone").objectReferenceValue = rightSidewalk;
             popSo.FindProperty("sidewalkZoneSize").vector2Value = new Vector2(2.2f, 1.3f);
@@ -3893,15 +5139,220 @@ namespace OpenSourceTeam6.UI.Editor
             popSo.FindProperty("checkout").objectReferenceValue = checkout;
             popSo.FindProperty("exit").objectReferenceValue = exit;
 
-            SerializedProperty slotsProp = popSo.FindProperty("queueSlots");
-            slotsProp.arraySize = queueSlots.Length;
-            for (int i = 0; i < queueSlots.Length; i++)
+            ApplyDoubledCustomerPopulationConfig(popSo, npcSysObj.transform);
+
+            popSo.ApplyModifiedPropertiesWithoutUndo();
+            ConfigureCustomerNpcSystem(population, storeMapRoot, customerPrefab, pedestrianPrefab, roster, productPrefab);
+            return population;
+        }
+
+        private static void ConfigureCustomerNpcSystem(
+            NpcPopulationController population,
+            GameObject storeMapRoot,
+            GameObject customerPrefab,
+            GameObject pedestrianPrefab,
+            NpcCharacterRoster roster,
+            GameObject productPrefab)
+        {
+            if (population == null) return;
+
+            Transform root = population.transform;
+            bool isExpandedMap = storeMapRoot != null && storeMapRoot.transform.Find("Layout_Rebuilt_2026") != null;
+
+            (string wpName, Vector3 pos, string shelfObjName)[] aisleSpecs = isExpandedMap
+                ? new[]
+                {
+                    ("BrowseWaypoint_0", new Vector3(-3.25f, 0f, 2.60f), "Snack_Shelf"),
+                    ("BrowseWaypoint_1", new Vector3(-0.75f, 0f, 2.60f), "Ramen_Shelf"),
+                    ("BrowseWaypoint_2", new Vector3(1.75f, 0f, 2.60f), "DailyGoods_Shelf"),
+                    ("BrowseWaypoint_3", new Vector3(4.20f, 0f, 2.60f), "IceCream_Freezer")
+                }
+                : new[]
+                {
+                    ("BrowseWaypoint_0", new Vector3(-2.90f, 0f, 0.65f), "Snack_Shelf"),
+                    ("BrowseWaypoint_1", new Vector3(-0.90f, 0f, 0.65f), "Ramen_Shelf"),
+                    ("BrowseWaypoint_2", new Vector3(1.15f, 0f, 0.65f), "DailyGoods_Shelf"),
+                    ("BrowseWaypoint_3", new Vector3(2.90f, 0f, 0.65f), "IceCream_Freezer")
+                };
+
+            Transform[] browsingWaypoints = new Transform[aisleSpecs.Length];
+            for (int i = 0; i < aisleSpecs.Length; i++)
             {
-                slotsProp.GetArrayElementAtIndex(i).objectReferenceValue = queueSlots[i];
+                Transform wp = FindOrCreateWaypoint(root, aisleSpecs[i].wpName, aisleSpecs[i].pos);
+                OrientWaypointTowardObject(wp, storeMapRoot, aisleSpecs[i].shelfObjName, Vector3.forward);
+                browsingWaypoints[i] = wp;
+            }
+
+            SyncUnifiedCheckoutWaypoints(root, out Transform checkoutLookWp, out Transform checkoutItemSpotWp);
+            GameObject employeeObj = GameObject.Find("Demo_Employee_NPC");
+            GameObject playerObj = GameObject.Find("PlayerRig");
+
+            SerializedObject popSo = new SerializedObject(population);
+            SetObjProp(popSo, "customerPrefab", customerPrefab);
+            SetObjProp(popSo, "pedestrianPrefab", pedestrianPrefab);
+            if (roster != null) SetObjProp(popSo, "characterRoster", roster);
+            if (productPrefab != null) SetObjProp(popSo, "productPrefab", productPrefab);
+            SetObjProp(popSo, "checkoutLookTarget", checkoutLookWp);
+            SetObjProp(popSo, "checkoutItemSpot", checkoutItemSpotWp);
+            if (employeeObj != null) SetObjProp(popSo, "employeeQuestionTarget", employeeObj.transform);
+            if (playerObj != null) SetObjProp(popSo, "playerQuestionTarget", playerObj.transform);
+
+            SetFloatProp(popSo, "browseDuration", 1.0f);
+            SetFloatProp(popSo, "hesitationMinSeconds", 2.0f);
+            SetFloatProp(popSo, "hesitationMaxSeconds", 4.0f);
+            SetFloatProp(popSo, "customerRunChance", 0.3f);
+            SetFloatProp(popSo, "pedestrianRunChance", 0.3f);
+
+            ApplyDoubledCustomerPopulationConfig(popSo, root);
+
+            SerializedProperty browseProp = popSo.FindProperty("browsingWaypoints");
+            if (browseProp != null)
+            {
+                browseProp.arraySize = browsingWaypoints.Length;
+                for (int i = 0; i < browsingWaypoints.Length; i++)
+                {
+                    browseProp.GetArrayElementAtIndex(i).objectReferenceValue = browsingWaypoints[i];
+                }
             }
 
             popSo.ApplyModifiedPropertiesWithoutUndo();
-            return population;
+        }
+
+        private static void ApplyDoubledCustomerPopulationConfig(SerializedObject popSo, Transform npcRoot)
+        {
+            if (popSo == null || npcRoot == null) return;
+
+            SerializedProperty slotsProp = popSo.FindProperty("queueSlots");
+            if (slotsProp != null)
+            {
+                slotsProp.arraySize = UnifiedCheckoutQueueSlotCount;
+                for (int i = 0; i < UnifiedCheckoutQueueSlotCount; i++)
+                {
+                    Transform slot = FindOrCreateWaypoint(
+                        npcRoot,
+                        $"QueueSlot_{i}",
+                        new Vector3(UnifiedCheckoutPos.x + 1.10f + i * 1.00f, 0f, UnifiedCheckoutPos.z));
+                    slotsProp.GetArrayElementAtIndex(i).objectReferenceValue = slot;
+                }
+            }
+
+            SerializedProperty maxPopProp = popSo.FindProperty("maxPopulation");
+            if (maxPopProp != null) maxPopProp.intValue = UnifiedCheckoutQueueSlotCount;
+
+            SetFloatProp(popSo, "spawnInterval", 0.65f);
+
+            SerializedProperty dayPopProp = popSo.FindProperty("dayPopulations");
+            if (dayPopProp != null)
+            {
+                (int day, int customers, int pedestrians)[] doubledSpecs =
+                {
+                    (1, 4, 2),
+                    (2, 6, 4),
+                    (3, 8, 6)
+                };
+                dayPopProp.arraySize = doubledSpecs.Length;
+                for (int i = 0; i < doubledSpecs.Length; i++)
+                {
+                    SerializedProperty entry = dayPopProp.GetArrayElementAtIndex(i);
+                    SerializedProperty d = entry.FindPropertyRelative("day");
+                    SerializedProperty c = entry.FindPropertyRelative("customers");
+                    SerializedProperty p = entry.FindPropertyRelative("pedestrians");
+                    if (d != null) d.intValue = doubledSpecs[i].day;
+                    if (c != null) c.intValue = doubledSpecs[i].customers;
+                    if (p != null) p.intValue = doubledSpecs[i].pedestrians;
+                }
+            }
+        }
+
+        private static void SyncUnifiedCheckoutWaypoints(
+            Transform root,
+            out Transform checkoutLookWp,
+            out Transform checkoutItemSpotWp)
+        {
+            Transform checkoutWp = FindOrCreateWaypoint(root, "Customer_Checkout", UnifiedCheckoutPos);
+            checkoutWp.rotation = Quaternion.Euler(0f, 180f, 0f);
+
+            for (int i = 0; i < UnifiedCheckoutQueueSlotCount; i++)
+            {
+                FindOrCreateWaypoint(
+                    root,
+                    $"QueueSlot_{i}",
+                    new Vector3(UnifiedCheckoutPos.x + 1.10f + i * 1.00f, 0f, UnifiedCheckoutPos.z));
+            }
+
+            checkoutLookWp = FindOrCreateWaypoint(root, "Checkout_LookTarget", UnifiedCheckoutLookPos);
+            checkoutItemSpotWp = FindOrCreateWaypoint(root, "Checkout_ItemSpot", UnifiedCheckoutItemSpotPos);
+            checkoutItemSpotWp.rotation = Quaternion.identity;
+            checkoutItemSpotWp.localScale = Vector3.one;
+        }
+
+        private static Transform FindOrCreateWaypoint(Transform parent, string waypointName, Vector3 worldPos)
+        {
+            Transform existing = parent.Find(waypointName);
+            if (existing != null)
+            {
+                existing.position = worldPos;
+                return existing;
+            }
+
+            return CreateEmptyWaypoint(parent, waypointName, worldPos);
+        }
+
+        private static void OrientWaypointTowardObject(
+            Transform wp,
+            GameObject storeMapRoot,
+            string targetObjectName,
+            Vector3 fallbackDir)
+        {
+            if (wp == null) return;
+
+            Transform targetTr = null;
+            if (storeMapRoot != null && !string.IsNullOrEmpty(targetObjectName))
+            {
+                Transform[] children = storeMapRoot.GetComponentsInChildren<Transform>(true);
+                for (int i = 0; i < children.Length; i++)
+                {
+                    if (children[i] != null && children[i].name == targetObjectName)
+                    {
+                        targetTr = children[i];
+                        break;
+                    }
+                }
+            }
+
+            if (targetTr == null && !string.IsNullOrEmpty(targetObjectName))
+            {
+                GameObject fallbackObj = GameObject.Find(targetObjectName);
+                if (fallbackObj != null) targetTr = fallbackObj.transform;
+            }
+
+            Vector3 dir = fallbackDir;
+            if (targetTr != null)
+            {
+                Renderer rend = targetTr.GetComponentInChildren<Renderer>();
+                Vector3 targetPos = rend != null ? rend.bounds.center : targetTr.position;
+                Vector3 candidate = targetPos - wp.position;
+                candidate.y = 0f;
+                if (candidate.sqrMagnitude > 0.0025f)
+                {
+                    dir = candidate;
+                }
+            }
+
+            dir.y = 0f;
+            if (dir.sqrMagnitude > 0.0025f)
+            {
+                wp.rotation = Quaternion.LookRotation(dir.normalized, Vector3.up);
+            }
+        }
+
+        private static void SetFloatProp(SerializedObject so, string propName, float value)
+        {
+            SerializedProperty prop = so.FindProperty(propName);
+            if (prop != null)
+            {
+                prop.floatValue = value;
+            }
         }
 
         private static Transform CreateEmptyWaypoint(Transform parent, string waypointName, Vector3 worldPos)
@@ -4012,17 +5463,13 @@ namespace OpenSourceTeam6.UI.Editor
             txt.font = font;
             txt.text = content;
             txt.fontSize = fontSize;
-            txt.fontStyle = style;
+            txt.fontStyle = style == FontStyle.Bold
+                ? FontStyle.Normal
+                : (style == FontStyle.BoldAndItalic ? FontStyle.Italic : style);
             txt.color = color;
             txt.alignment = alignment;
             txt.horizontalOverflow = HorizontalWrapMode.Wrap;
             txt.verticalOverflow = VerticalWrapMode.Overflow;
-            if (style == FontStyle.Bold)
-            {
-                Shadow shadow = go.AddComponent<Shadow>();
-                shadow.effectColor = new Color(0f, 0f, 0f, 0.45f);
-                shadow.effectDistance = new Vector2(1f, -1.5f);
-            }
             return txt;
         }
 

@@ -56,6 +56,10 @@ namespace OpenSourceTeam6.UI.Unity
         public bool IsBootIntroActive { get; private set; }
         public bool IsResumeGuideActive { get; private set; }
         public bool IsBlockingInput => IsBootIntroActive || IsResumeGuideActive;
+        public float BootIntroBackdropAlpha =>
+            bootBackdropGroup != null && bootBackdropGroup.gameObject.activeInHierarchy
+                ? bootBackdropGroup.alpha
+                : 0f;
 
         public static string StateFilePath => Path.Combine(Application.persistentDataPath, StateFileName);
 
@@ -308,18 +312,23 @@ namespace OpenSourceTeam6.UI.Unity
 
             Font resolvedFont = uiFont != null ? uiFont : ResolveFallbackFont();
 
-            GameObject backdropObj = new GameObject("FirstLaunchBootIntroOverlay", typeof(RectTransform), typeof(Image), typeof(CanvasGroup));
+            GameObject backdropObj = new GameObject("FirstLaunchBootIntroOverlay", typeof(RectTransform), typeof(Image), typeof(CanvasGroup), typeof(Canvas), typeof(GraphicRaycaster));
             backdropObj.transform.SetParent(transform, false);
             RectTransform backdropRt = backdropObj.GetComponent<RectTransform>();
             backdropRt.anchorMin = Vector2.zero;
             backdropRt.anchorMax = Vector2.one;
             backdropRt.pivot = new Vector2(0.5f, 0.5f);
-            backdropRt.anchoredPosition = Vector2.zero;
-            backdropRt.sizeDelta = Vector2.zero;
+            backdropRt.offsetMin = new Vector2(-128f, -128f);
+            backdropRt.offsetMax = new Vector2(128f, 128f);
 
             Image backdropImage = backdropObj.GetComponent<Image>();
+            backdropImage.sprite = null;
             backdropImage.color = Color.black;
             backdropImage.raycastTarget = true;
+
+            Canvas backdropCanvas = backdropObj.GetComponent<Canvas>();
+            backdropCanvas.overrideSorting = true;
+            backdropCanvas.sortingOrder = 32000;
 
             bootBackdropGroup = backdropObj.GetComponent<CanvasGroup>();
             bootBackdropGroup.alpha = 0f;
@@ -345,7 +354,7 @@ namespace OpenSourceTeam6.UI.Unity
             bootIntroText = textObj.GetComponent<Text>();
             bootIntroText.font = resolvedFont;
             bootIntroText.fontSize = 136;
-            bootIntroText.fontStyle = FontStyle.Bold;
+            bootIntroText.fontStyle = FontStyle.Normal;
             bootIntroText.color = new Color(0.98f, 0.98f, 0.97f, 1f);
             bootIntroText.alignment = TextAnchor.MiddleCenter;
             bootIntroText.horizontalOverflow = HorizontalWrapMode.Overflow;
@@ -428,7 +437,7 @@ namespace OpenSourceTeam6.UI.Unity
             Text titleText = titleObj.GetComponent<Text>();
             titleText.font = resolvedFont;
             titleText.fontSize = 26;
-            titleText.fontStyle = FontStyle.Bold;
+            titleText.fontStyle = FontStyle.Normal;
             titleText.color = new Color(0.98f, 0.84f, 0.42f, 1f);
             titleText.alignment = TextAnchor.MiddleLeft;
             titleText.raycastTarget = false;
@@ -468,7 +477,7 @@ namespace OpenSourceTeam6.UI.Unity
             resumeGuidePromptText = promptObj.GetComponent<Text>();
             resumeGuidePromptText.font = resolvedFont;
             resumeGuidePromptText.fontSize = 20;
-            resumeGuidePromptText.fontStyle = FontStyle.Bold;
+            resumeGuidePromptText.fontStyle = FontStyle.Normal;
             resumeGuidePromptText.color = new Color(0.98f, 0.84f, 0.42f, 1f);
             resumeGuidePromptText.alignment = TextAnchor.MiddleRight;
             resumeGuidePromptText.raycastTarget = false;

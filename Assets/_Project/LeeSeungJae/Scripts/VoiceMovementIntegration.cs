@@ -24,6 +24,8 @@ namespace EmployeeVoice
     // Bridges the existing public movement and UI contracts without changing their owners' assets.
     public sealed class VoiceMovementIntegration : MonoBehaviour
     {
+        private enum DiningBinWork { None, Walking, Cleaning }
+
         [SerializeField] private GameObject uiPrefab = null;
         [Tooltip("Use the scene's existing team UI instead of creating a second UI instance.")]
         [SerializeField] private StoreUiSessionController existingUi = null;
@@ -40,13 +42,15 @@ namespace EmployeeVoice
         [SerializeField] private Transform restockWalkInDestination = null;
         [SerializeField] private Transform restockHotFoodDestination = null;
         [SerializeField] private Transform cleanDestination = null;
+        [SerializeField] private Transform restDestination = null;
+        [SerializeField] private NpcDiningWasteBin diningWasteBin;
         [SerializeField] private Transform paymentDestination = null;
         [SerializeField] private Transform cashierDestination = null;
         [Tooltip("Employee AI gateway URL. Local development uses 127.0.0.1. Remote deployments require HTTPS.")]
         [SerializeField] private string gatewayBaseUrl = GatewayEmployeeAiService.DefaultBaseUrl;
-        [SerializeField] private string whisperModelPath = "Assets/_Project/LeeSeungJae/Assets/ggml-small-q5_1.bin";
+        [SerializeField] private string whisperModelPath = "Assets/_Project/LeeSeungJae/Assets/ggml-large-v3-turbo-q5_0.bin";
         [Tooltip("Optional Vulkan GPU inference trial. Unsupported devices may fall back to CPU.")]
-        [SerializeField] private bool enableWhisperGpu = false;
+        [SerializeField] private bool enableWhisperGpu = true;
         [SerializeField] private WhisperManager whisperGpuPrefab = null;
         [Tooltip("Optional exact microphone device name. Empty uses the system default.")]
         [SerializeField] private string microphoneDeviceName = "";
@@ -67,6 +71,7 @@ namespace EmployeeVoice
         private StoreUiSessionController ui;
         private IAgentMovement movement;
         private NpcEmployeeAnimation employeeAnimation;
+        private bool walkingFallSuspended;
         private float angerTimeRemaining;
         private float angerDuration;
         private int nextAngerGesture;
@@ -98,12 +103,28 @@ namespace EmployeeVoice
         private Vector3? recordedDestination;
         private bool cursorWasLocked;
         private bool activeMoveIsRestock;
+        private DiningBinWork diningBinWork;
         private StaffWorkRole activeWorkRole = StaffWorkRole.Idle;
         private EmployeeAction activeMoveAction = EmployeeAction.ACCEPT_NORMAL;
         private string activeRestockTarget;
+        private NpcStockPlacement? activeRestockPlacement;
         private string activeWork = null;
         private long lastArrivedMove;
         private bool recordingHoldR;
+        private bool isEmployeeResting;
+        private Vector3 employeeHomeRestPosition;
+        private bool hasEmployeeHomeRestPosition;
+        private bool activeMoveIsRest;
+        private const float EmployeeFloorCleanDurationSeconds = 2.6f;
+        private bool activeMoveIsClean;
+        private int activeCleanSpillId = -1;
+        private int pendingCleanFinishSpillId = -1;
+        private float cleanAnimationRemaining;
+        private float cleanAnimationTotalDuration = EmployeeFloorCleanDurationSeconds;
+        private GameObject employeePhoneProp;
+        private float employeePhonePropRemaining;
+        private Material employeePhoneBodyMat;
+        private Material employeePhoneScreenMat;
         private EmployeePersonalityProfile currentProfile = EmployeePersonalityProfile.CreatePreset1Diligent();
         private float stressFloat = 20f;
         private float fatigueFloat = 10f;
@@ -123,6 +144,91 @@ namespace EmployeeVoice
         }
 
         public bool IsPersonaEvaluationPending => personaEvaluationClient != null && personaEvaluationClient.IsPending;
+
+        /// <summary>
+        /// 엔딩 도달 시 입력된 알바생 성격과 최종 스트레스를 바탕으로 AI의 마지막 반응 한마디를 생성한다.
+        /// Gateway 미연결/오프라인 환경에서는 null을 반환해 호출 측 폴백 대사를 사용하도록 한다.
+        /// </summary>
+        public async Task<string> RequestEndingReactionDialogueAsync(
+            StoreEndingType endingType,
+            EmployeePersonaSetupData persona,
+            float endingStress,
+            CancellationToken cancellation = default)
+        {
+            if (aiService == null)
+            {
+                aiService = new GatewayEmployeeAiService(gatewayBaseUrl);
+            }
+
+            EmployeePersonality tempPersona = personality != null
+                ? personality
+                : new EmployeePersonality();
+
+            string safeTraits = string.IsNullOrWhiteSpace(persona.PersonalityTraits)
+                ? (string.IsNullOrWhiteSpace(tempPersona.traits) ? "성실함" : tempPersona.traits)
+                : persona.PersonalityTraits.Trim();
+            int clampedStress = Mathf.Clamp(Mathf.RoundToInt(endingStress), 0, 100);
+            int clampedFatigue = Mathf.Clamp(tempPersona.fatigue, 0, 100);
+            int clampedLoyalty = Mathf.Clamp(Mathf.RoundToInt(persona.Profile.Loyalty), 0, 100);
+
+            EmployeePersonality endingSnapshot = new EmployeePersonality
+            {
+                archetype = MapToVoiceArchetype(persona.Profile.Archetype),
+                traits = safeTraits,
+                stress = clampedStress,
+                fatigue = clampedFatigue,
+                loyalty = clampedLoyalty
+            };
+
+            string promptUtterance;
+            string tone;
+            switch (endingType)
+            {
+                case StoreEndingType.NormalEnding1_SuccessLowStress:
+                    promptUtterance = "7일차까지 목표 매출을 완벽히 달성해서 우리 편의점이 대박 나고 둘 다 억만장자가 됐어! 그동안 정말 고생 많았어, 마지막 소감 한마디 해줘.";
+                    tone = "PRAISE";
+                    break;
+                case StoreEndingType.BadEnding2_StressOverflow:
+                    promptUtterance = "스트레스가 한계를 넘어 결국 편의점을 폭파시키고 떠나게 됐어. 폭발하는 가게를 뒤로하고 사장에게 남기는 마지막 한마디를 말해줘.";
+                    tone = "INSULT";
+                    break;
+                case StoreEndingType.BadEnding3_Arsonist:
+                    promptUtterance = "방화범을 제때 신고하지 못해서 편의점이 불길에 다 타버렸어. 불타는 가게를 바라보며 사장에게 마지막 한마디 해줘.";
+                    tone = "URGENT";
+                    break;
+                default:
+                    promptUtterance = "편의점 영업이 모두 끝났어. 사장에게 마지막 한마디 해줘.";
+                    tone = "NEUTRAL";
+                    break;
+            }
+
+            try
+            {
+                var decision = new EmployeeDecision("TALK", "NONE", tone, "NONE");
+                var request = new EmployeeAiRequest(
+                    Guid.NewGuid().ToString("D"),
+                    promptUtterance,
+                    endingSnapshot,
+                    StaffWorkRole.Idle,
+                    isMoving: false,
+                    decision: decision);
+                string response = await aiService.DialogueAsync(request, cancellation).ConfigureAwait(false);
+                if (TryNormalizeDialogue(response, out string normalized))
+                {
+                    return normalized;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                return null;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[VoiceIntegration] 엔딩 AI 한마디 생성 실패(폴백 사용): " + ex.Message);
+            }
+
+            return null;
+        }
 
         public void CancelPersonaEvaluation()
         {
@@ -289,6 +395,8 @@ namespace EmployeeVoice
             else Debug.LogWarning("[VoiceIntegration] Player input gate unavailable; UI fallback remains active.", this);
             movement = employee;
             employeeAnimation = employee.GetComponentInChildren<NpcEmployeeAnimation>();
+            if (angerStrikeSurface == null)
+                angerStrikeSurface = ResolveCounterStrikeSurfaceFallback();
             Camera viewCam = playerRig != null ? playerRig.GetComponentInChildren<Camera>() : Camera.main;
             ui.BindEmployeeTarget(employee.transform, viewCam != null ? viewCam.transform : null);
             if (employeeStatusAnchor != null)
@@ -308,6 +416,8 @@ namespace EmployeeVoice
             stressFloat = personality.stress;
             fatigueFloat = personality.fatigue;
             currentProfile = EmployeePersonaPresets.InferProfileFromTraits(personality.traits);
+            employeeHomeRestPosition = employee.transform.position;
+            hasEmployeeHomeRestPosition = true;
             Subscribe();
             SetupWhisper();
             aiService = new GatewayEmployeeAiService(gatewayBaseUrl);
@@ -325,17 +435,25 @@ namespace EmployeeVoice
             if (subscribed) return;
             ui.PersonaConfirmed += OnPersonaConfirmed;
             ui.TextCommandSubmitted += SubmitText;
-            ui.CancelWorkRequested += CancelWork;
+            ui.CancelWorkRequested += OnRestWorkRequested;
             ui.VoiceRecordToggleRequested += OnVoiceRecordToggleRequested;
             ui.DayStarted += OnDayStarted;
             ui.EmployeeTaskCompleted += OnEmployeeTaskCompleted;
             movement.Finished += OnMovementFinished;
+            if (employeeAnimation != null)
+            {
+                employeeAnimation.WalkingFallImpacted += OnWalkingFallImpacted;
+                employeeAnimation.DiningBinCleaningFinished += OnDiningBinCleaningFinished;
+            }
             subscribed = true;
         }
 
         private void OnDayStarted()
         {
             CancelWork();
+            isEmployeeResting = false;
+            StopEmployeeCleaningPhase();
+            employeeAnimation?.SetPaused(false);
             EmotionStatRates demoRates = EmotionStatRates.CreateDemoDefault();
             stressFloat = currentProfile.InitialStress;
             fatigueFloat = demoRates.InitialFatigue;
@@ -347,7 +465,8 @@ namespace EmployeeVoice
 
         private void OnVoiceRecordToggleRequested()
         {
-            if (ui == null || ui.CurrentMode != UiScreenMode.InGame || ui.IsCommandOverlayOpen) return;
+            if (ui == null || ui.CurrentMode != UiScreenMode.InGame || ui.IsCommandOverlayOpen ||
+                ui.IsTransitionFading || ui.IsOnboardingBlocking || StoreStartupLoadingWarmup.IsWarmingUp) return;
             if (recording)
             {
                 recordingHoldR = false;
@@ -372,18 +491,35 @@ namespace EmployeeVoice
             try
             {
                 string path = ModelPath(whisperModelPath);
+                if (!string.IsNullOrEmpty(path))
+                {
+                    string dir = Path.GetDirectoryName(path) ?? string.Empty;
+                    string turboPath = Path.Combine(dir, "ggml-large-v3-turbo-q5_0.bin");
+                    string legacySmallPath = Path.Combine(dir, "ggml-small-q5_1.bin");
+
+                    if (path.EndsWith("ggml-small-q5_1.bin", StringComparison.OrdinalIgnoreCase) && File.Exists(turboPath))
+                    {
+                        path = turboPath;
+                    }
+                    else if (!File.Exists(path) && File.Exists(legacySmallPath))
+                    {
+                        path = legacySmallPath;
+                    }
+                }
+
                 if (!File.Exists(path)) { Debug.LogWarning("[VoiceIntegration] Whisper model missing: " + path); return; }
+                bool useGpuRequested = enableWhisperGpu || path.EndsWith("ggml-large-v3-turbo-q5_0.bin", StringComparison.OrdinalIgnoreCase);
                 var root = new GameObject("Whisper runtime");
                 root.transform.SetParent(transform);
                 root.SetActive(false);
-                if (enableWhisperGpu && whisperGpuPrefab != null)
+                if (useGpuRequested && whisperGpuPrefab != null)
                 {
                     whisper = Instantiate(whisperGpuPrefab, root.transform);
                     Debug.Log("[VoiceIntegration] Whisper GPU 가속을 요청합니다. 실제 사용 장치는 Whisper 초기화 로그를 확인하세요.");
                 }
                 else
                 {
-                    if (enableWhisperGpu) Debug.LogWarning("[VoiceIntegration] GPU 설정 프리팹이 없어 CPU 설정을 사용합니다.");
+                    if (useGpuRequested) Debug.LogWarning("[VoiceIntegration] GPU 설정 프리팹이 없어 CPU 설정을 사용합니다.");
                     whisper = root.AddComponent<WhisperManager>();
                     Debug.Log("[VoiceIntegration] Whisper CPU 설정으로 시작합니다.");
                 }
@@ -412,9 +548,25 @@ namespace EmployeeVoice
             {
                 if (processing || recording || activeMove != 0 || dialogueCancellation != null) CancelWork();
                 if (angerTimeRemaining > 0f) EndAngerReaction();
+                CancelEmployeeMistakes();
+                ClearEmployeePhoneProp();
                 return;
             }
+            if (ui.IsTransitionFading || ui.IsOnboardingBlocking || StoreStartupLoadingWarmup.IsWarmingUp)
+            {
+                if (recording)
+                {
+                    recording = false;
+                    recordingHoldR = false;
+                    microphone?.StopRecord();
+                    ui.PushVoiceStage(VoiceProcessStage.Idle, "");
+                }
+                UpdateEmployeeAnimation();
+                return;
+            }
+            TickWalkingMistakes();
             UpdateEmployeeAnimation();
+            TickEmployeePhoneProp(Time.deltaTime);
             if (recording && !Application.isFocused)
             {
                 recording = false;
@@ -516,6 +668,7 @@ namespace EmployeeVoice
                 return false;
             }
 
+            float previousStress = stressFloat;
             stressFloat = StressRules.ClampStat(stressFloat + stressDelta);
             fatigueFloat = StressRules.ClampStat(fatigueFloat + fatigueDelta);
             personality.stress = Mathf.Clamp(Mathf.RoundToInt(stressFloat), 0, 100);
@@ -528,6 +681,9 @@ namespace EmployeeVoice
                 return true;
             }
 
+            if (previousStress < StressRules.AngerThreshold && stressFloat >= StressRules.AngerThreshold)
+                StartAngerReaction();
+
             return false;
         }
 
@@ -539,7 +695,7 @@ namespace EmployeeVoice
                 : rates.WorkFatiguePerSecond * multiplier * deltaTime;
         }
 
-        private bool ApplyCommandStressAndCheckOverflow(UtteranceTone tone, StoreCommandIntent commandIntent, StaffWorkRole targetRole)
+        private bool ApplyCommandStressAndCheckOverflow(UtteranceTone tone, StoreCommandIntent commandIntent, StaffWorkRole targetRole, bool isInsult = false)
         {
             float delta = StressRules.EvaluateCommandStressDelta(
                 commandIntent,
@@ -547,6 +703,12 @@ namespace EmployeeVoice
                 activeWorkRole,
                 targetRole,
                 currentProfile);
+
+            if (isInsult)
+            {
+                delta += StressRules.EvaluateInsultExtraStressDelta(currentProfile);
+                personality.loyalty = Mathf.Clamp(personality.loyalty - 8, 0, 100);
+            }
 
             return ApplyStressAndCheckOverflow(delta);
         }
@@ -562,10 +724,16 @@ namespace EmployeeVoice
             }
         }
 
-        private bool ApplyConversationToneAndCheckOverflow(UtteranceTone tone)
+        private bool ApplyConversationToneAndCheckOverflow(UtteranceTone tone, bool isInsult = false)
         {
             float scale = tone == UtteranceTone.PoliteOrPraise ? conversationStressRecoveryScale : conversationStressIncreaseScale;
-            return ApplyStressAndCheckOverflow(ConversationStressDelta(tone, currentProfile, scale));
+            float delta = ConversationStressDelta(tone, currentProfile, scale);
+            if (isInsult)
+            {
+                delta += StressRules.EvaluateInsultExtraStressDelta(currentProfile) * Mathf.Max(0f, scale);
+                personality.loyalty = Mathf.Clamp(personality.loyalty - 8, 0, 100);
+            }
+            return ApplyStressAndCheckOverflow(delta);
         }
 
         private bool ApplyStressAndCheckOverflow(float delta)
@@ -584,27 +752,105 @@ namespace EmployeeVoice
                 return true;
             }
 
-            if (previousStress < StressRules.AngerThreshold && stressFloat >= StressRules.AngerThreshold)
+            if ((previousStress < StressRules.AngerThreshold && stressFloat >= StressRules.AngerThreshold) ||
+                (stressFloat >= StressRules.AngerThreshold && delta >= 10f && angerTimeRemaining <= 0f))
                 StartAngerReaction();
             return false;
         }
 
+        public bool TryTriggerNextAngerReactionPreview(out AngerGesture playedGesture, out bool fellBackFromCounterStrike)
+        {
+            playedGesture = default;
+            fellBackFromCounterStrike = false;
+            if (employeeAnimation == null && employee != null)
+                employeeAnimation = employee.GetComponentInChildren<NpcEmployeeAnimation>();
+            if (employee == null || employeeAnimation == null || !employeeAnimation.CanPlay(NpcAnimationState.Anger))
+                return false;
+
+            if (angerTimeRemaining > 0f)
+                EndAngerReaction();
+
+            isEmployeeResting = false;
+            return StartAngerReactionInternal(out playedGesture, out fellBackFromCounterStrike);
+        }
+
         private void StartAngerReaction()
         {
-            if (employeeAnimation == null || !employeeAnimation.CanPlay(NpcAnimationState.Anger))
-                return;
+            StartAngerReactionInternal(out _, out _);
+        }
 
+        private bool StartAngerReactionInternal(out AngerGesture playedGesture, out bool fellBackFromCounterStrike)
+        {
+            playedGesture = default;
+            fellBackFromCounterStrike = false;
+            if (employeeAnimation == null || !employeeAnimation.CanPlay(NpcAnimationState.Anger))
+                return false;
+
+            isEmployeeResting = false;
             employee.SetReactionPaused(true);
-            angerGesture = (AngerGesture)(nextAngerGesture++ % 4);
-            if (angerGesture == AngerGesture.CounterStrike && !TryGetCounterStrikeTarget())
-                angerGesture = AngerGesture.Shout;
+            AngerGesture selected = (AngerGesture)(nextAngerGesture++ % 4);
+            if (selected == AngerGesture.CounterStrike && !TryGetCounterStrikeTarget())
+            {
+                fellBackFromCounterStrike = true;
+                selected = AngerGesture.Shout;
+            }
+
+            angerGesture = selected;
+            playedGesture = selected;
+            if (angerGesture != AngerGesture.CounterStrike)
+                FacePlayerHorizontally();
+
             employeeAnimation.Play(angerGesture == AngerGesture.Shout ? NpcAnimationState.Anger : NpcAnimationState.Idle);
             employeeAnimation.SetAngerGesture(angerGesture, 0f, AngerReactionTarget());
             angerTimeRemaining = angerDuration = Mathf.Max(0.1f, angerReactionSeconds);
+            return true;
+        }
+
+        private void FacePlayerHorizontally()
+        {
+            if (employee == null) return;
+            Camera view = playerRig != null ? playerRig.GetComponentInChildren<Camera>() : Camera.main;
+            Vector3 lookPos = playerRig != null
+                ? playerRig.transform.position
+                : (view != null ? view.transform.position : employee.transform.position + employee.transform.forward);
+            Vector3 toward = lookPos - employee.transform.position;
+            toward.y = 0f;
+            if (toward.sqrMagnitude > 0.001f)
+                employee.transform.rotation = Quaternion.LookRotation(toward.normalized, Vector3.up);
+        }
+
+        private Collider ResolveCounterStrikeSurfaceFallback()
+        {
+            GameObject mapRoot = GameObject.Find("ConvenienceStore_Map");
+            Transform checkout = mapRoot != null ? mapRoot.transform.Find("Checkout_1") : null;
+            if (checkout == null)
+                checkout = GameObject.Find("Checkout_1")?.transform;
+            if (checkout == null)
+                return null;
+
+            foreach (string childName in new[] { "Counter_Top", "Counter_Base" })
+            {
+                Transform child = checkout.Find(childName);
+                Collider col = child != null ? child.GetComponent<Collider>() : null;
+                if (col != null && col.enabled && col.gameObject.activeInHierarchy)
+                    return col;
+            }
+
+            foreach (Collider col in checkout.GetComponentsInChildren<Collider>(false))
+            {
+                if (col == null || !col.enabled || col.isTrigger) continue;
+                float topY = col.bounds.max.y - employee.transform.position.y;
+                if (topY >= 0.65f && topY <= 1.30f)
+                    return col;
+            }
+
+            return null;
         }
 
         private bool TryGetCounterStrikeTarget()
         {
+            if (angerStrikeSurface == null)
+                angerStrikeSurface = ResolveCounterStrikeSurfaceFallback();
             if (angerStrikeSurface == null || !angerStrikeSurface.enabled ||
                 !angerStrikeSurface.gameObject.activeInHierarchy) return false;
 
@@ -612,7 +858,7 @@ namespace EmployeeVoice
             var position = employee.transform.position;
             var edge = bounds.ClosestPoint(new Vector3(position.x, bounds.max.y, position.z));
             var toward = edge - new Vector3(position.x, edge.y, position.z);
-            if (toward.sqrMagnitude < 0.001f || toward.sqrMagnitude > 0.42f ||
+            if (toward.sqrMagnitude < 0.001f || toward.sqrMagnitude > 0.90f ||
                 edge.y - position.y < 0.65f || edge.y - position.y > 1.25f)
                 return false;
 
@@ -623,6 +869,12 @@ namespace EmployeeVoice
 
         private void UpdateEmployeeAnimation()
         {
+            bool animationPaused = ui != null && (ui.IsPauseMenuOpen || ui.IsSettingsOpen || ui.IsTransitionFading);
+            if (employeeAnimation != null)
+                employeeAnimation.SetPaused(animationPaused);
+            if (animationPaused)
+                return;
+
             if (angerTimeRemaining > 0f)
             {
                 angerTimeRemaining -= Time.deltaTime;
@@ -639,12 +891,169 @@ namespace EmployeeVoice
 
             var velocity = employee.Snapshot.ActualVelocity;
             float horizontalSpeedSquared = velocity.X * velocity.X + velocity.Z * velocity.Z;
-            if (horizontalSpeedSquared <= 0.01f && activeMove == 0 &&
+            if (employeeAnimation.IsPlayingEvent)
+            {
+                if (!employeeAnimation.IsPlayingWalkingFall &&
+                    !employeeAnimation.IsCleaningDiningBin &&
+                    horizontalSpeedSquared > 0.04f)
+                {
+                    employeeAnimation.ClearEvent();
+                }
+                else
+                {
+                    return;
+                }
+            }
+
+            if (horizontalSpeedSquared > 0.01f)
+            {
+                if (cleanAnimationRemaining > 0f || pendingCleanFinishSpillId >= 0)
+                {
+                    StopEmployeeCleaningPhase();
+                }
+                isEmployeeResting = false;
+                if (employeeAnimation.CurrentState != NpcAnimationState.Walk)
+                    employeeAnimation.Play(NpcAnimationState.Walk);
+                return;
+            }
+
+            if (activeMove == 0 &&
                 (employeeAnimation.CurrentState == NpcAnimationState.Stock ||
                  employeeAnimation.CurrentState == NpcAnimationState.Point))
+            {
                 return;
-            var locomotion = horizontalSpeedSquared > 0.01f ? NpcAnimationState.Walk : NpcAnimationState.Idle;
-            if (employeeAnimation.CurrentState != locomotion) employeeAnimation.Play(locomotion);
+            }
+
+            if (cleanAnimationRemaining > 0f)
+            {
+                cleanAnimationRemaining = Mathf.Max(0f, cleanAnimationRemaining - Time.deltaTime);
+                float totalDur = Mathf.Max(0.1f, cleanAnimationTotalDuration);
+                float progress01 = Mathf.Clamp01(1f - (cleanAnimationRemaining / totalDur));
+                var integratedClean = GetComponent<IntegratedNpcSession>();
+
+                if (pendingCleanFinishSpillId >= 0)
+                {
+                    bool stillExists = integratedClean != null &&
+                        integratedClean.UpdateEmployeeSpillCleaning(
+                            pendingCleanFinishSpillId,
+                            employee.transform.position,
+                            progress01,
+                            isCleaning: cleanAnimationRemaining > 0f);
+                    if (!stillExists && cleanAnimationRemaining > 0f)
+                    {
+                        // 점장이 먼저 청소를 끝냈을 경우 즉시 청소 모션·사운드 종료
+                        StopEmployeeCleaningPhase();
+                        activeWorkRole = StaffWorkRole.Idle;
+                        UpdateHud();
+                        return;
+                    }
+                }
+
+                if (cleanAnimationRemaining > 0f)
+                {
+                    if (employeeAnimation.CanPlay(NpcAnimationState.Clean) &&
+                        employeeAnimation.CurrentState != NpcAnimationState.Clean)
+                    {
+                        employeeAnimation.Play(NpcAnimationState.Clean);
+                    }
+                    return;
+                }
+
+                // 2.6초 청소 모션 완료 시 실제 바닥 오염 제거 및 사운드 종료
+                if (pendingCleanFinishSpillId >= 0)
+                {
+                    int completedSpillId = pendingCleanFinishSpillId;
+                    pendingCleanFinishSpillId = -1;
+                    integratedClean?.UpdateEmployeeSpillCleaning(completedSpillId, employee.transform.position, 1f, isCleaning: false);
+                    int remainingSpills = 0;
+                    bool cleaned = integratedClean != null &&
+                        integratedClean.TryCompleteClean(completedSpillId, employee.transform.position, out remainingSpills);
+                    activeWorkRole = StaffWorkRole.Idle;
+                    string cleanMsg = cleaned
+                        ? (remainingSpills > 0
+                            ? $"바닥 오염 청소를 완료했습니다. (남은 오염 {remainingSpills}곳)"
+                            : "바닥 오염 청소를 완료했습니다.")
+                        : "해당 오염은 이미 처리되었습니다.";
+                    Feedback(CommandFeedbackKind.Accepted, cleanMsg);
+                    UpdateHud();
+                    if (cleaned) ApplyTaskCompletionStressAndFatigue(StaffWorkRole.Other);
+                }
+                else
+                {
+                    integratedClean?.SetEmployeeSweepAudioActive(false);
+                }
+            }
+
+            if (activeMove == 0 &&
+                (employeeAnimation.CurrentState == NpcAnimationState.Stock ||
+                 employeeAnimation.CurrentState == NpcAnimationState.Checkout))
+                return;
+
+            var targetState = isEmployeeResting && activeMove == 0 ? NpcAnimationState.Rest : NpcAnimationState.Idle;
+            if (employeeAnimation.CurrentState != targetState) employeeAnimation.Play(targetState);
+        }
+
+        private void TickWalkingMistakes()
+        {
+            if (walkingFallSuspended)
+            {
+                if (employeeAnimation != null && employeeAnimation.IsPlayingWalkingFall) return;
+                ResumeAfterWalkingFall();
+            }
+
+            if (angerTimeRemaining > 0f || employeeAnimation == null || !employeeAnimation.isActiveAndEnabled ||
+                !employee.isActiveAndEnabled || ui.IsPauseMenuOpen || ui.IsSettingsOpen || ui.IsOnboardingBlocking ||
+                ui.IsTransitionFading || ui.IsExternalModalOpen)
+                return;
+
+            var snapshot = employee.Snapshot;
+            var velocity = snapshot.ActualVelocity;
+            if (snapshot.State != MoveState.Moving || velocity.X * velocity.X + velocity.Z * velocity.Z <= 0.01f)
+            {
+                employeeAnimation.ResetWalkingFallCheck();
+                return;
+            }
+
+            if (!employeeAnimation.TryRollWalkingFall(Time.deltaTime)) return;
+            walkingFallSuspended = true;
+            employee.SetReactionPaused(true);
+        }
+
+        private void OnWalkingFallImpacted(float stressGain)
+        {
+            if (walkingFallSuspended && ui != null && ui.CurrentMode == UiScreenMode.InGame && stressGain > 0f)
+                ApplyStressAndCheckOverflow(stressGain);
+        }
+
+        private void ResumeAfterWalkingFall()
+        {
+            if (!walkingFallSuspended) return;
+            walkingFallSuspended = false;
+            if (employee != null) employee.SetReactionPaused(angerTimeRemaining > 0f);
+        }
+
+        private void CancelEmployeeMistakes()
+        {
+            if (employeeAnimation != null) employeeAnimation.CancelMistakes();
+            ResumeAfterWalkingFall();
+        }
+
+        private bool TryHandleStockSlip(EmployeeAction finishedAction, NpcStockPlacement? placement)
+        {
+            if (employeeAnimation == null) return false;
+            if (finishedAction == EmployeeAction.MISTAKE)
+            {
+                employeeAnimation.PlayStockSlip(placement: placement);
+                return false;
+            }
+            if (!employeeAnimation.TryRollStockSlip(placement: placement)) return false;
+
+            badge = StaffMoveBadge.Arrived;
+            activeWorkRole = StaffWorkRole.Idle;
+            currentAction = "MISTAKE";
+            Feedback(CommandFeedbackKind.SystemOrMoveError, "상품을 놓쳐 이번 진열에 실패했습니다.");
+            UpdateHud();
+            return true;
         }
 
         private Vector3 AngerReactionTarget() => angerGesture == AngerGesture.Finger
@@ -807,13 +1216,21 @@ namespace EmployeeVoice
             }
             bool isRestRequest = IsRestCommand(text, personality.employeeName);
             bool cancelledImmediately = isRestRequest || IsCancelCommand(text, personality.employeeName);
+            bool namedDiningBin = diningWasteBin != null && IsDiningBinCommand(text, personality.employeeName);
             if (cancelledImmediately)
             {
                 bool hadWork = activeMove != 0 || activeWorkRole != StaffWorkRole.Idle || inferenceInFlight;
                 CancelWork();
-                LogDecision("CANCEL");
-                Feedback(CommandFeedbackKind.Info, isRestRequest ? "직원이 현재 위치에서 휴식합니다." :
-                    hadWork ? "직원에게 진행 중인 작업 중지를 요청했습니다." : "현재 진행 중인 작업이 없습니다.");
+                if (isRestRequest)
+                {
+                    StartMovingToRestPosition(emitFeedback: true);
+                    LogDecision("CANCEL");
+                }
+                else
+                {
+                    LogDecision("CANCEL");
+                    Feedback(CommandFeedbackKind.Info, hadWork ? "직원에게 진행 중인 작업 중지를 요청했습니다." : "현재 진행 중인 작업이 없습니다.");
+                }
             }
             if (processing || inferenceInFlight) { Feedback(CommandFeedbackKind.Info, "이전 명령을 처리 중입니다."); return; }
             if (aiService == null) aiService = new GatewayEmployeeAiService(gatewayBaseUrl);
@@ -828,7 +1245,12 @@ namespace EmployeeVoice
                 var snapshot = new EmployeeAiRequest(requestId, text, personality, activeWorkRole, activeMove != 0);
                 EmployeeDecision response;
                 var classifierTimer = Stopwatch.StartNew();
-                try { response = await aiService.ClassifyAsync(snapshot, cancellation.Token); }
+                try
+                {
+                    response = namedDiningBin
+                        ? new EmployeeDecision("CLEAN", "DEFAULT", "NEUTRAL", "ACCEPT_NORMAL")
+                        : await aiService.ClassifyAsync(snapshot, cancellation.Token);
+                }
                 finally
                 {
                     Debug.Log("[VoiceIntegration] timing requestId=" + requestId + " classify_rtt_ms=" + classifierTimer.ElapsedMilliseconds);
@@ -838,31 +1260,66 @@ namespace EmployeeVoice
                 string intent = response.Intent, taskTarget = response.Target, toneName = response.Tone;
                 if (!TryValidateDecision(intent, taskTarget, toneName, response.Reaction, out EmployeeAction proposal) || !TryMapTone(toneName, out UtteranceTone tone))
                 { Fail(CommandFeedbackKind.RecognitionFailed, "명령 해석에 실패했습니다. 다시 말씀해 주세요."); return; }
+                bool isInsult = string.Equals(toneName, "INSULT", StringComparison.OrdinalIgnoreCase);
                 Debug.Log("[VoiceIntegration] 명령 해석: " + intent + "|" + taskTarget + "|" + toneName + "|" + response.Reaction);
                 if (cancelledImmediately) intent = "CANCEL";
                 if (!cancelledImmediately &&
-                    (intent == "RESTOCK" || intent == "CLEAN" || intent == "CASHIER" || intent == "MOVE" || intent == "CANCEL") &&
+                    (intent == "RESTOCK" || intent == "CLEAN" || intent == "CASHIER" || intent == "EVENT" || intent == "MOVE" || intent == "CANCEL") &&
                     (IsMixedCommand(text) || HasNegation(text)))
                 { Fail(CommandFeedbackKind.Info, "중지와 새 업무를 나누어 말씀해 주세요."); return; }
                 if (intent == "CANCEL")
                 {
+                    bool restIntent = isRestRequest || (!HasNegation(text) && (text.Contains("쉬") || text.Contains("휴식")));
                     if (!cancelledImmediately)
                     {
                         bool hadWork = activeMove != 0 || activeWorkRole != StaffWorkRole.Idle;
                         CancelWork();
+                        if (restIntent)
+                        {
+                            StartMovingToRestPosition(emitFeedback: true);
+                        }
+                        else
+                        {
+                            Feedback(CommandFeedbackKind.Info, hadWork ? "직원에게 진행 중인 작업 중지를 요청했습니다." : "현재 진행 중인 작업이 없습니다.");
+                        }
                         LogDecision("CANCEL");
                         request = generation;
-                        Feedback(CommandFeedbackKind.Info, hadWork ? "직원에게 진행 중인 작업 중지를 요청했습니다." : "현재 진행 중인 작업이 없습니다.");
                     }
-                    if (ApplyConversationToneAndCheckOverflow(tone)) return;
-                    StartConversationDialogue(text, intent, toneName, isRestRequest ? "네, 여기서 잠깐 쉴게요." : "네, 멈출게요.", request, requestId);
+                    if (ApplyConversationToneAndCheckOverflow(tone, isInsult)) return;
+                    StartConversationDialogue(text, intent, toneName, restIntent ? "네, 제 자리로 가서 쉴게요." : "네, 멈출게요.", request, requestId);
                     return;
                 }
-                if ((IsVagueCommand(text, personality.employeeName) || IsUnspecifiedRestockCommand(text, personality.employeeName)) && intent != "UNSUPPORTED")
+                if (IsVagueCommand(text, personality.employeeName) && intent != "UNSUPPORTED")
                     intent = "CLARIFY";
+                if ((intent == "CLARIFY" || (intent == "RESTOCK" && !IsRestockTarget(taskTarget))) &&
+                    IsGenericRestockRequest(text, personality.employeeName) && !HasNegation(text) && !IsMixedCommand(text))
+                {
+                    var integrated = GetComponent<IntegratedNpcSession>();
+                    string autoTarget = "SNACK";
+                    if (integrated != null && integrated.TryResolveMostNeededRestockTarget(out string neededTarget))
+                    {
+                        autoTarget = neededTarget;
+                    }
+                    intent = "RESTOCK";
+                    taskTarget = autoTarget;
+                    if (!IsReaction(proposal)) proposal = EmployeeAction.ACCEPT_NORMAL;
+                    Debug.Log("[VoiceIntegration] 품목 미지정 진열 명령 → 부족 매대 자동 선택: " + autoTarget);
+                }
+                if ((intent == "CLARIFY" || intent == "UNSUPPORTED" || intent == "TALK") &&
+                    IsCustomerGuideCommand(text, personality.employeeName) && !HasNegation(text) && !IsMixedCommand(text))
+                {
+                    var integrated = GetComponent<IntegratedNpcSession>();
+                    if (integrated != null && integrated.HasActiveCustomerQuestion())
+                    {
+                        intent = "EVENT";
+                        taskTarget = "GUIDE_CUSTOMER";
+                        if (!IsReaction(proposal)) proposal = EmployeeAction.ACCEPT_NORMAL;
+                        Debug.Log("[VoiceIntegration] 질문 손님 안내 명령 → EVENT/GUIDE_CUSTOMER 연결");
+                    }
+                }
                 if (intent == "TALK")
                 {
-                    if (ApplyConversationToneAndCheckOverflow(tone)) return;
+                    if (ApplyConversationToneAndCheckOverflow(tone, isInsult)) return;
                     LogDecision("TALK");
                     ui.PushVoiceStage(VoiceProcessStage.Completed, text);
                     StartConversationDialogue(text, intent, toneName, "네, 듣고 있어요.", request, requestId);
@@ -870,15 +1327,15 @@ namespace EmployeeVoice
                 }
                 if (intent == "CLARIFY")
                 {
-                    if (ApplyCommandStressAndCheckOverflow(tone, StoreCommandIntent.Clarify, StaffWorkRole.Idle)) return;
+                    if (ApplyCommandStressAndCheckOverflow(tone, StoreCommandIntent.Clarify, StaffWorkRole.Idle, isInsult)) return;
                     LogDecision("CLARIFY");
-                    Fail(CommandFeedbackKind.Info, "어떤 업무와 상품 구역인지 다시 말씀해 주세요.");
+                    Fail(CommandFeedbackKind.Info, "어떤 업무인지 다시 말씀해 주세요.");
                     StartConversationDialogue(text, intent, toneName, "어떤 업무인지 다시 말씀해 주세요.", request, requestId);
                     return;
                 }
                 if (intent == "UNSUPPORTED")
                 {
-                    if (ApplyCommandStressAndCheckOverflow(tone, StoreCommandIntent.Unsupported, StaffWorkRole.Idle)) return;
+                    if (ApplyCommandStressAndCheckOverflow(tone, StoreCommandIntent.Unsupported, StaffWorkRole.Idle, isInsult)) return;
                     LogDecision("UNSUPPORTED");
                     Fail(CommandFeedbackKind.Info, "아직 지원하지 않는 업무입니다. 진열, 청소, 계산, 캐셔 또는 이동을 말씀해 주세요.");
                     StartConversationDialogue(text, intent, toneName, "그 업무는 아직 할 수 없어요.", request, requestId);
@@ -886,8 +1343,10 @@ namespace EmployeeVoice
                 }
                 if (intent == "MOVE")
                 {
-                    if (ApplyConversationToneAndCheckOverflow(tone)) return;
-                    if (activeMove != 0) { Fail(CommandFeedbackKind.Info, "직원이 이미 이동 중입니다. 먼저 취소해 주세요."); return; }
+                    if (ApplyConversationToneAndCheckOverflow(tone, isInsult)) return;
+                    if (activeMove != 0 && activeMoveIsRest) CancelActiveRestMoveIfNeeded();
+                    if (activeMove != 0 || diningBinWork == DiningBinWork.Cleaning)
+                    { Fail(CommandFeedbackKind.Info, "직원이 이미 작업 중입니다. 먼저 취소해 주세요."); return; }
                     if (taskTarget != "CLICKED" || !destination.HasValue)
                     { Fail(CommandFeedbackKind.Info, "이동할 바닥을 조준해 클릭한 뒤 다시 말씀해 주세요."); return; }
                     Vector3 point = destination.Value;
@@ -898,10 +1357,16 @@ namespace EmployeeVoice
                     bool moveDialogueOk = await ShowDialogueBeforeActionAsync(
                         text, response, "네, 그쪽으로 갈게요.", currentAction,
                         CommandFeedbackKind.Accepted, request, cancellation.Token, requestId);
-                    if (!moveDialogueOk || !IsCurrent(request) || activeMove != 0) return;
+                    if (!moveDialogueOk || !IsCurrent(request)) return;
+                    if (activeMove != 0 && activeMoveIsRest) CancelActiveRestMoveIfNeeded();
+                    if (activeMove != 0) return;
 
                     MoveReceipt move = movement.RequestMove(new WorldPoint(point.x, point.y, point.z));
                     if (!move.Accepted) { badge = StaffMoveBadge.Failed; UpdateHud(); Fail(CommandFeedbackKind.SystemOrMoveError, "이동 요청 거절: " + move.RejectReason); return; }
+                    isEmployeeResting = false;
+                    activeMoveIsRest = false;
+                    activeMoveIsClean = false;
+                    activeCleanSpillId = -1;
                     activeMove = move.RequestId;
                     lastArrivedMove = 0;
                     activeMoveIsRestock = false;
@@ -918,18 +1383,89 @@ namespace EmployeeVoice
                 { Fail(CommandFeedbackKind.RecognitionFailed, "업무를 이해하지 못했습니다. 다시 말씀해 주세요."); return; }
                 if (workAction == EmployeeAction.RESTOCK && !IsRestockTarget(taskTarget))
                 { Fail(CommandFeedbackKind.Info, "어떤 상품 구역을 진열할지 다시 말씀해 주세요."); return; }
-                if (workAction != EmployeeAction.RESTOCK && taskTarget != "DEFAULT")
+                if (workAction == EmployeeAction.HANDLE_EVENT && !IsEventTarget(taskTarget))
+                { Fail(CommandFeedbackKind.Info, "어떤 매장 이벤트인지 다시 말씀해 주세요."); return; }
+                if (workAction != EmployeeAction.RESTOCK && workAction != EmployeeAction.HANDLE_EVENT && taskTarget != "DEFAULT")
                 { Fail(CommandFeedbackKind.Info, "해당 업무의 대상은 아직 지정할 수 없습니다. 다시 말씀해 주세요."); return; }
-                Transform workDestination = GetWorkDestination(workAction, taskTarget);
-                if (workAction != EmployeeAction.CASHIER && workDestination == null)
+                int targetCleanSpillId = -1;
+                Vector3? resolvedSpillPosition = null;
+                bool emptyDiningBin = workAction == EmployeeAction.CLEAN && diningWasteBin != null &&
+                    (namedDiningBin || diningWasteBin.IsOverflowing);
+                if (emptyDiningBin && diningWasteBin.WrapperCount == 0)
+                { Fail(CommandFeedbackKind.Info, "쓰레기통이 이미 비어 있습니다."); return; }
+
+                Transform workDestination = emptyDiningBin
+                    ? diningWasteBin.ServicePosition
+                    : GetWorkDestination(workAction, taskTarget);
+                if (workAction == EmployeeAction.HANDLE_EVENT)
+                {
+                    var integratedEvent = GetComponent<IntegratedNpcSession>();
+                    string notActiveMsg = null;
+                    if (integratedEvent != null &&
+                        integratedEvent.TryResolveClassifiedEvent(
+                            taskTarget,
+                            employee.transform.position,
+                            out Vector3 eventPos,
+                            out int eventActionId,
+                            out notActiveMsg))
+                    {
+                        resolvedSpillPosition = eventPos;
+                        targetCleanSpillId = eventActionId;
+                    }
+                    else
+                    {
+                        string fallbackLine = !string.IsNullOrEmpty(notActiveMsg) ? notActiveMsg : "현재 처리할 돌발 이벤트가 없습니다.";
+                        if (ApplyConversationToneAndCheckOverflow(tone, isInsult)) return;
+                        LogDecision("EVENT_IDLE");
+                        ui.PushVoiceStage(VoiceProcessStage.Completed, text);
+                        var notActiveDecision = new EmployeeDecision("EVENT", taskTarget, toneName, "NONE");
+                        StartDialogueRequest(text, notActiveDecision, fallbackLine, currentAction, CommandFeedbackKind.Info, request, 0, requestId);
+                        return;
+                    }
+                }
+                else if (workAction == EmployeeAction.CLEAN && !emptyDiningBin)
+                {
+                    var integratedClean = GetComponent<IntegratedNpcSession>();
+                    if (integratedClean != null)
+                    {
+                        if (integratedClean.TryGetNearestCleanTarget(employee.transform.position, out Vector3 spillPos, out int spillId))
+                        {
+                            resolvedSpillPosition = spillPos;
+                            targetCleanSpillId = spillId;
+                        }
+                        else if (diningWasteBin != null && diningWasteBin.WrapperCount > 0 && diningWasteBin.ServicePosition != null)
+                        {
+                            emptyDiningBin = true;
+                            workDestination = diningWasteBin.ServicePosition;
+                        }
+                        else
+                        {
+                            Fail(CommandFeedbackKind.Info, "현재 바닥이 깨끗합니다. 청소할 오염이 없습니다.");
+                            return;
+                        }
+                    }
+                    else if (workDestination == null)
+                    {
+                        Fail(CommandFeedbackKind.SystemOrMoveError, WorkDescription(workAction, taskTarget) + " 임시 목적지가 설정되지 않았습니다.");
+                        return;
+                    }
+                }
+                else if (workAction != EmployeeAction.CASHIER && workDestination == null)
                 { Fail(CommandFeedbackKind.SystemOrMoveError, WorkDescription(workAction, taskTarget) + " 임시 목적지가 설정되지 않았습니다."); return; }
                 // The API proposal uses the earlier state snapshot; the final
                 // team-weighted selection uses stress after applying this command.
-                if (ApplyCommandStressAndCheckOverflow(tone, ToStoreCommandIntent(workAction), MapToStaffWorkRole(workAction)))
+                if (ApplyCommandStressAndCheckOverflow(tone, ToStoreCommandIntent(workAction), MapToStaffWorkRole(workAction), isInsult))
                 {
                     return;
                 }
-                if (activeMove != 0) { Fail(CommandFeedbackKind.Info, "직원이 이미 이동 중입니다. 먼저 취소해 주세요."); return; }
+                if (activeMove != 0 && activeMoveIsRest) CancelActiveRestMoveIfNeeded();
+                if (activeMove != 0 && workAction == EmployeeAction.HANDLE_EVENT)
+                {
+                    movement.Cancel(activeMove);
+                    activeMove = 0;
+                }
+                if (activeMove != 0 || diningBinWork == DiningBinWork.Cleaning)
+                { Fail(CommandFeedbackKind.Info, "직원이 이미 작업 중입니다. 먼저 취소해 주세요."); return; }
                 EmployeeAction action = SelectTeamReaction(personality, proposal, random.NextDouble());
                 LogDecision(action.ToString());
                 var confirmed = new EmployeeDecision(intent, taskTarget, toneName, action.ToString());
@@ -945,30 +1481,96 @@ namespace EmployeeVoice
                     if (!refuseDialogueOk || !IsCurrent(request)) return;
                     activeWorkRole = StaffWorkRole.Idle;
                     badge = StaffMoveBadge.Idle;
-                    if (action == EmployeeAction.REFUSE_EMOTION) ui.RecordAngerRefusal();
+                    if (action == EmployeeAction.REFUSE_EMOTION)
+                    {
+                        isEmployeeResting = false;
+                        ui.RecordAngerRefusal();
+                        StartAngerReaction();
+                    }
+                    else
+                    {
+                        isEmployeeResting = true;
+                    }
                     UpdateHud();
                     return;
                 }
 
                 // 대사를 먼저 출력한 뒤 실제 업무 이동/행동을 시작한다.
-                bool workDialogueOk = await ShowDialogueBeforeActionAsync(
+                bool workDialogueOk = namedDiningBin || await ShowDialogueBeforeActionAsync(
                     text, confirmed, FallbackDialogue(action), currentAction,
                     CommandFeedbackKind.Accepted, request, cancellation.Token, requestId);
-                if (!workDialogueOk || !IsCurrent(request) || activeMove != 0) return;
+                if (!workDialogueOk || !IsCurrent(request)) return;
+                if (activeMove != 0 && activeMoveIsRest) CancelActiveRestMoveIfNeeded();
+                if (activeMove != 0 && workAction == EmployeeAction.HANDLE_EVENT)
+                {
+                    movement.Cancel(activeMove);
+                    activeMove = 0;
+                }
+                if (activeMove != 0) return;
+
+                // 6일차 방화범 신고(CALL_POLICE, 60000): 알바가 이동하지 않고 제자리에서 휴대폰으로 112 신고 모션 실행 -> 경찰 출동·검거 인계
+                if (workAction == EmployeeAction.HANDLE_EVENT && targetCleanSpillId == 60000)
+                {
+                    var integratedCall = GetComponent<IntegratedNpcSession>();
+                    if (integratedCall != null)
+                    {
+                        isEmployeeResting = false;
+                        activeMoveIsRest = false;
+                        activeMoveIsClean = false;
+                        activeCleanSpillId = -1;
+                        activeMoveIsRestock = false;
+                        diningBinWork = DiningBinWork.None;
+
+                        if (employee != null && integratedCall.TryGetActiveArsonistPosition(out Vector3 arsonistPos))
+                        {
+                            Vector3 lookDir = arsonistPos - employee.transform.position;
+                            lookDir.y = 0f;
+                            if (lookDir.sqrMagnitude > 0.01f)
+                            {
+                                employee.transform.rotation = Quaternion.LookRotation(lookDir.normalized, Vector3.up);
+                            }
+                        }
+
+                        PlayEmployeeEventActionMotion(60000, integratedCall);
+                        Vector3 reportPos = employee != null ? employee.transform.position : Vector3.zero;
+                        bool reported = integratedCall.TryCompleteClean(60000, reportPos, out _);
+                        activeWorkRole = StaffWorkRole.Idle;
+                        badge = StaffMoveBadge.Idle;
+                        UpdateHud();
+                        if (!reported)
+                        {
+                            ClearEmployeePhoneProp();
+                            employeeAnimation?.ClearEvent();
+                            Feedback(CommandFeedbackKind.Info, "이미 112 신고가 접수되었거나 방화범이 없습니다.");
+                            return;
+                        }
+                        Debug.Log("[VoiceIntegration] 직원이 현재 자리에서 휴대폰으로 112 경찰 신고를 완료했습니다.");
+                        if (ApplyTaskCompletionStressAndFatigue(StaffWorkRole.Other)) return;
+                        return;
+                    }
+                }
 
                 Vector3 position = workAction == EmployeeAction.CASHIER
                     ? new Vector3(-6.155f, 0f, -3.1f)
-                    : workDestination.position;
+                    : ((workAction == EmployeeAction.CLEAN || workAction == EmployeeAction.HANDLE_EVENT) && resolvedSpillPosition.HasValue
+                        ? resolvedSpillPosition.Value
+                        : workDestination.position);
                 MoveReceipt receipt = movement.RequestMove(new WorldPoint(position.x, position.y, position.z));
                 if (!receipt.Accepted)
                 { badge = StaffMoveBadge.Failed; UpdateHud(); Fail(CommandFeedbackKind.SystemOrMoveError, "이동 요청 거절: " + receipt.RejectReason); return; }
+                isEmployeeResting = false;
+                activeMoveIsRest = false;
+                activeMoveIsClean = (workAction == EmployeeAction.CLEAN || workAction == EmployeeAction.HANDLE_EVENT) && targetCleanSpillId >= 0;
+                activeCleanSpillId = activeMoveIsClean ? targetCleanSpillId : -1;
                 activeMove = receipt.RequestId;
                 lastArrivedMove = 0;
                 activeMoveIsRestock = workAction == EmployeeAction.RESTOCK;
+                diningBinWork = emptyDiningBin ? DiningBinWork.Walking : DiningBinWork.None;
                 activeRestockTarget = activeMoveIsRestock ? taskTarget : null;
+                activeRestockPlacement = null;
                 activeWorkRole = MapToStaffWorkRole(workAction);
                 activeMoveAction = action;
-                activeWork = WorkDescription(workAction, taskTarget);
+                activeWork = emptyDiningBin ? "쓰레기통 비우기" : WorkDescription(workAction, taskTarget);
                 badge = StaffMoveBadge.Moving;
                 UpdateHud();
                 Debug.Log("[VoiceIntegration] 직원이 " + activeWork + " 목적지로 이동합니다. 행동: " + action + ".");
@@ -1112,6 +1714,7 @@ namespace EmployeeVoice
                 case EmployeeAction.CLEAN: return "네, 청소할게요.";
                 case EmployeeAction.HANDLE_PAYMENT: return "네, 계산할게요.";
                 case EmployeeAction.CASHIER: return "네, 계산대를 맡을게요.";
+                case EmployeeAction.HANDLE_EVENT: return "네, 바로 처리할게요.";
                 case EmployeeAction.ACCEPT_NORMAL: return "네, 할게요.";
                 case EmployeeAction.ACCEPT_COMPLAIN: return "하기 싫지만 할게요.";
                 case EmployeeAction.MISTAKE: return "네, 해볼게요.";
@@ -1135,6 +1738,10 @@ namespace EmployeeVoice
             return Regex.Replace(normalized, @"^(?:" + names + @")(?:야|아|님|씨)?", "");
         }
 
+        private static bool IsDiningBinCommand(string text, string employeeName) =>
+            Regex.IsMatch(NormalizeCommand(text, employeeName),
+                @"^(?:취식)?쓰레기통(?:주변)?(?:을|를)?(?:비워|비워줘|비워주세요|비우고와|비우고와줘|청소해|청소해줘|청소해주세요)$");
+
         public static bool TryParseCombinedCommand(string response, out string intent, out string target,
             out string tone, out EmployeeAction proposal)
         {
@@ -1151,9 +1758,11 @@ namespace EmployeeVoice
         {
             proposal = default;
             if (!TryMapTone(tone, out _)) return false;
-            if (intent == "RESTOCK" || intent == "CLEAN" || intent == "CASHIER")
+            if (intent == "RESTOCK" || intent == "CLEAN" || intent == "CASHIER" || intent == "EVENT")
             {
-                if (intent == "RESTOCK" ? !IsRestockTarget(target) : target != "DEFAULT") return false;
+                if (intent == "RESTOCK" && !IsRestockTarget(target)) return false;
+                if (intent == "EVENT" && !IsEventTarget(target)) return false;
+                if ((intent == "CLEAN" || intent == "CASHIER") && target != "DEFAULT") return false;
                 return Enum.TryParse(reaction, false, out proposal) && string.Equals(reaction, proposal.ToString(), StringComparison.Ordinal) &&
                     (proposal == EmployeeAction.ACCEPT_NORMAL || proposal == EmployeeAction.ACCEPT_COMPLAIN ||
                      proposal == EmployeeAction.SLACK_OFF || proposal == EmployeeAction.REFUSE_EMOTION);
@@ -1191,6 +1800,15 @@ namespace EmployeeVoice
             return Regex.IsMatch(value, @"^(?:진열(?:을|를)?(?:좀)?(?:해|해줘|해라|해요|해줘요|해주세요|하세요|부탁해|부탁해요)?|재고(?:를|좀)?(?:채워|채워줘|채워요|채워주세요|보충해|보충해줘))$");
         }
 
+        public static bool IsGenericRestockRequest(string text, string employeeName = "민수")
+        {
+            if (HasNegation(text) || IsMixedCommand(text)) return false;
+            string value = NormalizeCommand(text, employeeName);
+            if (string.IsNullOrEmpty(value) || value.Contains("버려") || value.Contains("폐기")) return false;
+            if (IsUnspecifiedRestockCommand(text, employeeName)) return true;
+            return Regex.IsMatch(value, @"^(?:(?:빈곳|빈매대|매대|선반|부족한거|진열대|재고|진열)(?:을|를|좀|들)?)(?:확인해서|찾아서|봐서)?(?:진열|보충|정리|채워|채우기)(?:해|해줘|해라|해요|해줘요|해주세요|하세요|줘|줘요|주세요|부탁해|부탁해요)?$");
+        }
+
         public static bool IsMixedCommand(string text)
         {
             if (IsRestCommand(text, "민수")) return false;
@@ -1200,10 +1818,12 @@ namespace EmployeeVoice
 
         public static bool IsRestCommand(string text, string employeeName = "민수")
         {
+            if (HasNegation(text)) return false;
             string value = NormalizeCommand(text, employeeName);
             // The scene has one employee: unfamiliar vocatives still address them.
-            value = Regex.Replace(value, @"^[가-힣]{2,4}(?:야|아|님|씨)(?=(?:이제)?(?:그만하고|저기|거기|여기|저쪽|쉬|휴식|잠깐|좀))", "");
-            return Regex.IsMatch(value, @"^(?:이제)?(?:(?:그만하고)|(?:(?:저기|거기|여기|저쪽|이쪽|그쪽)(?:로|으로)?가서))?(?:잠깐만?|조금|좀)?(?:쉬어(?:요|줘|줘요|주세요)?|쉬세요|휴식(?:해(?:요|줘|줘요|주세요)?|하세요)?)$");
+            value = Regex.Replace(value, @"^[가-힣]{2,4}(?:야|아|님|씨)(?=(?:이제)?(?:그만하고|저기|거기|여기|저쪽|들어가|가서|쉬|휴식|잠깐|좀))", "");
+            if (Regex.IsMatch(value, @"(?:채우고|진열하고|청소하고|계산하고|다음에|하고나서|한뒤)")) return false;
+            return Regex.IsMatch(value, @"^(?:이제)?(?:(?:그만하고)|(?:(?:저기|거기|여기|저쪽|이쪽|그쪽|제자리|자기자리)(?:로|으로)?(?:들어가)?가?서?)|(?:들어가서))?(?:잠깐만?|조금|좀)?(?:쉬어(?:라|요|줘|줘요|주세요)?|쉬세요|쉬러가(?:요|라|자)?|쉬고(?:있어|와)(?:요)?|쉬다와(?:요)?|휴식(?:해(?:라|요|줘|줘요|주세요)?|하세요|취해(?:요|줘)?|하러가(?:요|라|자)?|좀해(?:줘|요)?)?)$");
         }
 
         public static bool HasNegation(string text)
@@ -1222,6 +1842,18 @@ namespace EmployeeVoice
             value = Regex.Replace(value, @"^[가-힣]{2,4}(?:야|아|님|씨)(?=(?:이제)?(?:진열|재고|청소|계산|캐셔|이동|작업|업무|그만|멈춰|멈추|중지|취소|하지마|하지말|가지마|됐어))", "");
             if (value.Contains("취소하지마") || value.Contains("멈추지마") || value.Contains("중지하지마")) return false;
             return Regex.IsMatch(value, @"^(?:이제)?(?:(?:진열|재고|청소|계산|캐셔|이동|작업|업무)(?:을|를)?(?:은|는)?)?(?:그만|그만해|그만해줘|그만해주세요|그만해요|그만하세요|멈춰|멈춰줘|멈춰요|멈춰주세요|멈추세요|중지|중지해|중지해줘|중지해요|취소|취소해|취소해줘|취소해요|취소해주세요|하지마|하지마요|하지말아줘|하지마세요|가지마|가지마요|가지마세요|이동하지마|됐어)$");
+        }
+
+        public static bool IsCustomerGuideCommand(string text, string employeeName = "민수")
+        {
+            if (HasNegation(text)) return false;
+            string value = NormalizeCommand(text, employeeName);
+            if (string.IsNullOrEmpty(value)) return false;
+            if (value.Contains("담배") || value.Contains("도둑") || value.Contains("방화") ||
+                value.Contains("경찰") || value.Contains("신고") || value.Contains("쓰레기") ||
+                value.Contains("청소") || value.Contains("계산") || value.Contains("배수구"))
+                return false;
+            return Regex.IsMatch(value, @"(안내|위치.*알려|어디.*알려|질문.*손님|손님.*응대|손님.*도와|손님.*물어|매대.*알려|알려줘|알려드려)");
         }
 
         public static bool IsMoveCommand(string text)
@@ -1413,6 +2045,7 @@ namespace EmployeeVoice
                     return StoreCommandIntent.Checkout;
                 case EmployeeAction.RESTOCK:
                 case EmployeeAction.CLEAN:
+                case EmployeeAction.HANDLE_EVENT:
                     return StoreCommandIntent.Restock;
                 default:
                     return StoreCommandIntent.Unsupported;
@@ -1429,6 +2062,7 @@ namespace EmployeeVoice
                 case EmployeeAction.RESTOCK:
                     return StaffWorkRole.Restock;
                 case EmployeeAction.CLEAN:
+                case EmployeeAction.HANDLE_EVENT:
                     return StaffWorkRole.Other;
                 default:
                     return StaffWorkRole.Idle;
@@ -1446,6 +2080,7 @@ namespace EmployeeVoice
                 case "CLEAN": action = EmployeeAction.CLEAN; return true;
                 case "HANDLE_PAYMENT": action = EmployeeAction.CASHIER; return true; // Compatibility with older callers.
                 case "CASHIER": action = EmployeeAction.CASHIER; return true;
+                case "EVENT": action = EmployeeAction.HANDLE_EVENT; return true;
                 default: action = default; return false;
             }
         }
@@ -1458,6 +2093,7 @@ namespace EmployeeVoice
                 case EmployeeAction.CLEAN: return "청소";
                 case EmployeeAction.HANDLE_PAYMENT: return "계산";
                 case EmployeeAction.CASHIER: return "캐셔";
+                case EmployeeAction.HANDLE_EVENT: return "돌발 이벤트 대응";
                 default: return "알 수 없는";
             }
         }
@@ -1465,8 +2101,27 @@ namespace EmployeeVoice
         public static bool IsRestockTarget(string target) => target == "SNACK" || target == "RAMEN" ||
             target == "DAILY_GOODS" || target == "ICE_CREAM" || target == "WALK_IN" || target == "HOT_FOOD";
 
+        public static bool IsEventTarget(string target) => target == "CIGARETTE" || target == "DINING_TRASH" ||
+            target == "MESSY_SHELF" || target == "DRAIN_FLOOD" || target == "CATCH_THIEF" ||
+            target == "CALL_POLICE" || target == "GUIDE_CUSTOMER";
+
         private static string WorkDescription(EmployeeAction work, string target)
         {
+            if (work == EmployeeAction.HANDLE_EVENT)
+            {
+                switch (target)
+                {
+                    case "CIGARETTE": return "담배 응대";
+                    case "DINING_TRASH": return "취식 쓰레기 정리";
+                    case "MESSY_SHELF": return "매대 난장판 정리";
+                    case "DRAIN_FLOOD": return "배수구 물 빼기";
+                    case "CATCH_THIEF": return "도둑 검거";
+                    case "CALL_POLICE": return "방화범 112 신고";
+                    case "GUIDE_CUSTOMER": return "질문 손님 매대 안내";
+                    default: return "돌발 이벤트 대응";
+                }
+            }
+
             if (work != EmployeeAction.RESTOCK) return WorkName(work);
             switch (target)
             {
@@ -1502,6 +2157,39 @@ namespace EmployeeVoice
             }
         }
 
+        private bool TryApproachRestockShelf()
+        {
+            if (activeRestockPlacement.HasValue) return false;
+            Transform aisle = GetWorkDestination(EmployeeAction.RESTOCK, activeRestockTarget);
+            if (aisle == null || !(FindRestockPlacement(activeRestockTarget, aisle.position) is NpcStockPlacement placement))
+                return false;
+
+            Vector3 stand = placement.StandPosition;
+            if ((stand - employee.transform.position).sqrMagnitude <= 0.16f * 0.16f)
+            {
+                activeRestockPlacement = placement;
+                return false;
+            }
+
+            MoveReceipt approach = movement.RequestMove(new WorldPoint(stand.x, stand.y, stand.z));
+            if (!approach.Accepted) return false;
+            activeRestockPlacement = placement;
+            activeMove = approach.RequestId;
+            return true;
+        }
+
+        private NpcStockPlacement? FindRestockPlacement(string target, Vector3 aislePosition)
+        {
+            var store = GetComponent<IntegratedNpcSession>();
+            if (store == null || !store.TryGetRestockPlacement(target, aislePosition, out NpcStockPlacement placement))
+                return null;
+
+            var agent = employee.GetComponent<NavMeshAgent>();
+            var path = new NavMeshPath();
+            return agent != null && agent.isOnNavMesh && agent.CalculatePath(placement.StandPosition, path) &&
+                path.status == NavMeshPathStatus.PathComplete ? placement : null;
+        }
+
         public static bool IsWorkAction(EmployeeAction work, EmployeeAction proposal) =>
             TryGetWorkAction(work.ToString(), out _) && (proposal == work || proposal == EmployeeAction.IGNORE_COMMAND ||
                 proposal == EmployeeAction.COMPLAIN || proposal == EmployeeAction.REST);
@@ -1532,19 +2220,41 @@ namespace EmployeeVoice
         private void OnMovementFinished(MoveOutcome outcome)
         {
             if (outcome.RequestId != activeMove) return;
+            if (activeMoveIsRestock && outcome.Status == MoveState.Arrived && TryApproachRestockShelf()) return;
             activeMove = 0;
             lastArrivedMove = outcome.Status == MoveState.Arrived ? outcome.RequestId : 0;
             string finishedWork = activeWork;
             EmployeeAction finishedAction = activeMoveAction;
             bool finishedRestock = activeMoveIsRestock;
+            bool finishedRest = activeMoveIsRest;
+            bool finishedClean = activeMoveIsClean;
+            int finishedCleanSpillId = activeCleanSpillId;
+            bool finishedDiningBin = diningBinWork == DiningBinWork.Walking;
             string finishedTarget = activeRestockTarget;
+            NpcStockPlacement? placement = activeRestockPlacement;
             activeMoveIsRestock = false;
+            activeMoveIsRest = false;
+            activeMoveIsClean = false;
+            activeCleanSpillId = -1;
+            diningBinWork = DiningBinWork.None;
             activeRestockTarget = null;
+            activeRestockPlacement = null;
             activeWork = null;
 
             if (outcome.Status == MoveState.Arrived)
             {
                 badge = StaffMoveBadge.Arrived;
+                if (finishedRest)
+                {
+                    isEmployeeResting = true;
+                    activeWorkRole = StaffWorkRole.Idle;
+                    currentAction = "REST";
+                    badge = StaffMoveBadge.Idle;
+                    Feedback(CommandFeedbackKind.Info, "휴식 위치에 도착해 쉬고 있습니다.");
+                    UpdateHud();
+                    return;
+                }
+
                 var integratedStore = GetComponent<IntegratedNpcSession>();
                 bool canDamageRestock = finishedRestock && integratedStore != null &&
                     integratedStore.VisitReviewsEnabled && ui.CurrentMode == UiScreenMode.InGame;
@@ -1553,8 +2263,12 @@ namespace EmployeeVoice
                     StoreVisitReviews.IsStockingMistake(personality.stress, personality.fatigue, random.NextDouble()))
                     finishedAction = EmployeeAction.MISTAKE;
 
+                if (finishedRestock && (!canDamageRestock || finishedAction == EmployeeAction.MISTAKE) &&
+                    TryHandleStockSlip(finishedAction, placement))
+                    return;
+
                 if (finishedRestock && finishedAction != EmployeeAction.MISTAKE)
-                    employeeAnimation?.PlayStockOnce();
+                    employeeAnimation?.PlayStockOnce(placement);
                 if (finishedWork != null)
                 {
                     if (finishedAction == EmployeeAction.MISTAKE)
@@ -1578,7 +2292,11 @@ namespace EmployeeVoice
                     }
 
                     currentAction = finishedAction.ToString();
-                    if (activeWorkRole == StaffWorkRole.Checkout)
+                    if (finishedDiningBin)
+                    {
+                        BeginDiningBinCleaning();
+                    }
+                    else if (activeWorkRole == StaffWorkRole.Checkout)
                     {
                         Feedback(CommandFeedbackKind.Accepted, "계산대에 도착했습니다. 손님이 오면 결제를 진행합니다.");
                     }
@@ -1587,6 +2305,49 @@ namespace EmployeeVoice
                         activeWorkRole = StaffWorkRole.Idle;
                         Feedback(CommandFeedbackKind.Accepted, finishedWork + " 완료: " + item + " 재고 3개 보충.");
                         if (ApplyTaskCompletionStressAndFatigue(StaffWorkRole.Restock)) return;
+                    }
+                    else if (finishedClean && integratedStore != null)
+                    {
+                        if (finishedCleanSpillId < 10000)
+                        {
+                            // 바닥 오염은 도착 후 2.6초 동안 빗자루 청소 모션·사운드·실시간 닦기를 진행한 뒤 완료한다.
+                            cleanAnimationTotalDuration = EmployeeFloorCleanDurationSeconds;
+                            cleanAnimationRemaining = EmployeeFloorCleanDurationSeconds;
+                            pendingCleanFinishSpillId = finishedCleanSpillId;
+                            activeWorkRole = StaffWorkRole.Other;
+                            if (employeeAnimation != null && employeeAnimation.CanPlay(NpcAnimationState.Clean))
+                            {
+                                employeeAnimation.Play(NpcAnimationState.Clean);
+                            }
+                            bool started = integratedStore.UpdateEmployeeSpillCleaning(
+                                pendingCleanFinishSpillId,
+                                employee.transform.position,
+                                0.02f,
+                                isCleaning: true);
+                            if (!started)
+                            {
+                                StopEmployeeCleaningPhase();
+                                activeWorkRole = StaffWorkRole.Idle;
+                                Feedback(CommandFeedbackKind.Info, "해당 오염은 이미 처리되었습니다.");
+                            }
+                            else
+                            {
+                                Feedback(CommandFeedbackKind.Accepted, "바닥 오염을 닦고 있습니다...");
+                            }
+                        }
+                        else
+                        {
+                            PlayEmployeeEventActionMotion(finishedCleanSpillId, integratedStore);
+                            bool cleaned = integratedStore.TryCompleteClean(finishedCleanSpillId, employee.transform.position, out _);
+                            activeWorkRole = StaffWorkRole.Idle;
+                            if (!cleaned)
+                            {
+                                StopEmployeeCleaningPhase();
+                                employeeAnimation?.ClearEvent();
+                                Feedback(CommandFeedbackKind.Info, $"{finishedWork} 이벤트가 이미 종료되었습니다.");
+                            }
+                            if (cleaned && ApplyTaskCompletionStressAndFatigue(StaffWorkRole.Other)) return;
+                        }
                     }
                     else
                     {
@@ -1623,9 +2384,346 @@ namespace EmployeeVoice
             UpdateHud();
         }
 
+        private void OnRestWorkRequested()
+        {
+            CancelWork();
+            StartMovingToRestPosition(emitFeedback: true);
+        }
+
+        private Vector3 ResolveRestPosition()
+        {
+            if (restDestination != null)
+            {
+                return restDestination.position;
+            }
+
+            Transform targetRest = GameObject.Find("Target_Rest")?.transform;
+            if (targetRest != null)
+            {
+                return targetRest.position;
+            }
+
+            if (hasEmployeeHomeRestPosition)
+            {
+                return employeeHomeRestPosition;
+            }
+
+            return employee != null ? employee.transform.position : Vector3.zero;
+        }
+
+        private void StartMovingToRestPosition(bool emitFeedback)
+        {
+            if (employee == null || movement == null)
+            {
+                isEmployeeResting = true;
+                currentAction = "REST";
+                UpdateHud();
+                return;
+            }
+
+            Vector3 desired = ResolveRestPosition();
+            if (NavMesh.SamplePosition(desired, out NavMeshHit hit, 2.0f, NavMesh.AllAreas))
+            {
+                desired = hit.position;
+            }
+
+            Vector3 diff = desired - employee.transform.position;
+            diff.y = 0f;
+            if (diff.sqrMagnitude <= 0.42f)
+            {
+                activeMoveIsRest = false;
+                isEmployeeResting = true;
+                activeWorkRole = StaffWorkRole.Idle;
+                currentAction = "REST";
+                badge = StaffMoveBadge.Idle;
+                UpdateHud();
+                if (emitFeedback)
+                {
+                    Feedback(CommandFeedbackKind.Info, "직원이 자기 자리에서 휴식합니다.");
+                }
+                return;
+            }
+
+            MoveReceipt receipt = movement.RequestMove(new WorldPoint(desired.x, desired.y, desired.z));
+            if (receipt.Accepted)
+            {
+                activeMove = receipt.RequestId;
+                lastArrivedMove = 0;
+                activeMoveIsRest = true;
+                activeMoveIsRestock = false;
+                activeMoveIsClean = false;
+                activeCleanSpillId = -1;
+                activeRestockTarget = null;
+                activeWork = null;
+                isEmployeeResting = false;
+                activeWorkRole = StaffWorkRole.Idle;
+                currentAction = "REST";
+                badge = StaffMoveBadge.Moving;
+                UpdateHud();
+                if (emitFeedback)
+                {
+                    Feedback(CommandFeedbackKind.Info, "직원이 자기 자리(휴식 위치)로 이동합니다.");
+                }
+            }
+            else
+            {
+                activeMoveIsRest = false;
+                isEmployeeResting = true;
+                currentAction = "REST";
+                UpdateHud();
+                if (emitFeedback)
+                {
+                    Feedback(CommandFeedbackKind.Info, "직원이 현재 위치에서 휴식합니다.");
+                }
+            }
+        }
+
+        private void CancelActiveRestMoveIfNeeded()
+        {
+            if (!activeMoveIsRest) return;
+            activeMoveIsRest = false;
+            isEmployeeResting = false;
+            if (activeMove != 0 && movement != null)
+            {
+                movement.Cancel(activeMove);
+                activeMove = 0;
+            }
+        }
+
+        private void PlayEmployeeEventActionMotion(int encodedEventId, IntegratedNpcSession integratedStore)
+        {
+            if (employeeAnimation == null || !employeeAnimation.isActiveAndEnabled || employee == null)
+            {
+                return;
+            }
+
+            Vector3 empPos = employee.transform.position;
+            Vector3 empForward = employee.transform.forward;
+            if (encodedEventId >= 70000)
+            {
+                // 질문 손님 매대 안내는 도착 직후 TryCompleteQuestionByEmployee에서 실제 매대 방향 Point 모션을 재생한다.
+                return;
+            }
+            if (encodedEventId >= 60000)
+            {
+                // 6일차 방화범 휴대폰 112 전화 신고 (스마트폰 소품 + PhoneCall 모션)
+                const float phoneCallDuration = 2.6f;
+                AttachEmployeePhoneProp(phoneCallDuration);
+                if (!employeeAnimation.PlayEvent(NpcAnimationState.PhoneCall, duration: phoneCallDuration))
+                {
+                    employeeAnimation.PlayEvent(NpcAnimationState.IdleTexting, duration: phoneCallDuration);
+                }
+            }
+            else if (encodedEventId >= 50000)
+            {
+                // 3일차 담배 전달
+                Vector3 handoffTarget = empPos + empForward * 0.65f + Vector3.up * 1.15f;
+                employeeAnimation.PlayEvent(NpcAnimationState.Handoff, handoffTarget, duration: 1.6f);
+            }
+            else if (encodedEventId >= 40000)
+            {
+                // 6일차 도둑 검거 제지 제스처
+                employeeAnimation.PlayEvent(NpcAnimationState.StopGesture, duration: 1.8f);
+            }
+            else if (encodedEventId >= 30000)
+            {
+                // 5일차 배수구 쪼그려 조작
+                Vector3 drainTarget = empPos + empForward * 0.45f + Vector3.up * 0.12f;
+                employeeAnimation.PlayEvent(NpcAnimationState.CrouchInteract, drainTarget, duration: 2.0f);
+            }
+            else if (encodedEventId >= 20000)
+            {
+                // 4일차 진상 매대 바닥 상품 줍기
+                Vector3 pickupTarget = empPos + empForward * 0.50f + Vector3.up * 0.18f;
+                if (!employeeAnimation.PlayEvent(NpcAnimationState.GroundPickup, pickupTarget, duration: 2.0f))
+                {
+                    StartFallbackEmployeeCleanMotion(integratedStore);
+                }
+            }
+            else if (encodedEventId >= 10000)
+            {
+                // 4일차 취식 테이블 쓰레기 닦기
+                if (!employeeAnimation.PlayEvent(NpcAnimationState.CleanTable, duration: 2.2f))
+                {
+                    StartFallbackEmployeeCleanMotion(integratedStore);
+                }
+            }
+        }
+
+        private void AttachEmployeePhoneProp(float durationSeconds)
+        {
+            ClearEmployeePhoneProp();
+            if (employee == null) return;
+
+            Animator empAnimator = employee.GetComponentInChildren<Animator>(true);
+            Transform rightHand = empAnimator != null && empAnimator.isHuman
+                ? empAnimator.GetBoneTransform(HumanBodyBones.RightHand)
+                : null;
+
+            GameObject root = new GameObject("Employee_CallSmartphoneProp");
+            if (rightHand != null)
+            {
+                root.transform.SetParent(rightHand, false);
+                root.transform.localPosition = new Vector3(0.015f, 0.045f, 0.030f);
+                root.transform.localRotation = Quaternion.Euler(14f, 12f, -12f);
+            }
+            else
+            {
+                root.transform.SetParent(employee.transform, false);
+                root.transform.localPosition = new Vector3(0.18f, 1.48f, 0.14f);
+                root.transform.localRotation = Quaternion.Euler(12f, -20f, 18f);
+            }
+
+            if (employeePhoneBodyMat == null)
+            {
+                Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                employeePhoneBodyMat = new Material(shader) { color = new Color(0.10f, 0.12f, 0.16f, 1f) };
+                if (employeePhoneBodyMat.HasProperty("_BaseColor"))
+                {
+                    employeePhoneBodyMat.SetColor("_BaseColor", new Color(0.10f, 0.12f, 0.16f, 1f));
+                }
+            }
+            if (employeePhoneScreenMat == null)
+            {
+                Shader unlit = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
+                employeePhoneScreenMat = new Material(unlit) { color = new Color(0.24f, 0.76f, 1.00f, 1f) };
+                if (employeePhoneScreenMat.HasProperty("_BaseColor"))
+                {
+                    employeePhoneScreenMat.SetColor("_BaseColor", new Color(0.24f, 0.76f, 1.00f, 1f));
+                }
+            }
+
+            GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            body.name = "PhoneBody";
+            body.transform.SetParent(root.transform, false);
+            body.transform.localPosition = Vector3.zero;
+            body.transform.localScale = new Vector3(0.068f, 0.132f, 0.012f);
+            Collider bodyCol = body.GetComponent<Collider>();
+            if (bodyCol != null) Destroy(bodyCol);
+            Renderer bodyRend = body.GetComponent<Renderer>();
+            if (bodyRend != null) bodyRend.sharedMaterial = employeePhoneBodyMat;
+
+            GameObject screen = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            screen.name = "PhoneScreen";
+            screen.transform.SetParent(root.transform, false);
+            screen.transform.localPosition = new Vector3(0f, 0.002f, 0.005f);
+            screen.transform.localScale = new Vector3(0.056f, 0.112f, 0.004f);
+            Collider screenCol = screen.GetComponent<Collider>();
+            if (screenCol != null) Destroy(screenCol);
+            Renderer screenRend = screen.GetComponent<Renderer>();
+            if (screenRend != null) screenRend.sharedMaterial = employeePhoneScreenMat;
+
+            employeePhoneProp = root;
+            employeePhonePropRemaining = Mathf.Max(0.6f, durationSeconds);
+        }
+
+        private void TickEmployeePhoneProp(float dt)
+        {
+            if (employeePhoneProp == null) return;
+            if (ui != null && (ui.IsPauseMenuOpen || ui.IsSettingsOpen || ui.IsTransitionFading)) return;
+
+            employeePhonePropRemaining -= dt;
+            if (employeePhonePropRemaining <= 0f || (employeeAnimation != null && !employeeAnimation.IsPlayingEvent))
+            {
+                ClearEmployeePhoneProp();
+            }
+        }
+
+        private void ClearEmployeePhoneProp(bool destroyMaterials = false)
+        {
+            employeePhonePropRemaining = 0f;
+            if (employeePhoneProp != null)
+            {
+                Destroy(employeePhoneProp);
+                employeePhoneProp = null;
+            }
+            if (destroyMaterials)
+            {
+                if (employeePhoneBodyMat != null)
+                {
+                    Destroy(employeePhoneBodyMat);
+                    employeePhoneBodyMat = null;
+                }
+                if (employeePhoneScreenMat != null)
+                {
+                    Destroy(employeePhoneScreenMat);
+                    employeePhoneScreenMat = null;
+                }
+            }
+        }
+
+        private void StartFallbackEmployeeCleanMotion(IntegratedNpcSession integratedStore)
+        {
+            cleanAnimationTotalDuration = 2.4f;
+            cleanAnimationRemaining = 2.4f;
+            pendingCleanFinishSpillId = -1;
+            if (employeeAnimation != null && employeeAnimation.CanPlay(NpcAnimationState.Clean))
+            {
+                employeeAnimation.Play(NpcAnimationState.Clean);
+            }
+            integratedStore?.SetEmployeeSweepAudioActive(true);
+        }
+
+        private void StopEmployeeCleaningPhase()
+        {
+            cleanAnimationRemaining = 0f;
+            pendingCleanFinishSpillId = -1;
+            var integratedClean = GetComponent<IntegratedNpcSession>();
+            integratedClean?.SetEmployeeSweepAudioActive(false);
+        }
+
+        private void BeginDiningBinCleaning()
+        {
+            if (diningWasteBin == null || employeeAnimation == null)
+            {
+                activeWorkRole = StaffWorkRole.Idle;
+                return;
+            }
+
+            Transform employeeTransform = employee.transform;
+            Vector3 direction = Vector3.ProjectOnPlane(diningWasteBin.transform.position - employeeTransform.position, Vector3.up);
+            if (direction.sqrMagnitude > 0.01f) employeeTransform.rotation = Quaternion.LookRotation(direction);
+            if (employeeAnimation.PlayEvent(NpcAnimationState.Clean, duration: 2.4f))
+            {
+                diningBinWork = DiningBinWork.Cleaning;
+                Feedback(CommandFeedbackKind.Accepted, "쓰레기통에 도착해 비우는 중입니다.");
+                return;
+            }
+
+            activeWorkRole = StaffWorkRole.Idle;
+            Feedback(CommandFeedbackKind.SystemOrMoveError, "쓰레기통 비우기를 시작하지 못했습니다.");
+        }
+
+        private void OnDiningBinCleaningFinished()
+        {
+            if (diningBinWork != DiningBinWork.Cleaning) return;
+
+            diningBinWork = DiningBinWork.None;
+            activeWorkRole = StaffWorkRole.Idle;
+            currentAction = "IDLE";
+            if (diningWasteBin != null) diningWasteBin.Empty();
+            Feedback(CommandFeedbackKind.Accepted, "쓰레기통을 비우고 주변을 청소했습니다.");
+            if (!ApplyTaskCompletionStressAndFatigue(StaffWorkRole.Other)) UpdateHud();
+        }
+
+        private void CancelDiningBinWork()
+        {
+            diningBinWork = DiningBinWork.None;
+            if (employeeAnimation != null && employeeAnimation.IsCleaningDiningBin) employeeAnimation.ClearEvent();
+        }
+
         private void CancelWork()
         {
+            isEmployeeResting = false;
+            activeMoveIsRest = false;
+            activeMoveIsClean = false;
+            activeCleanSpillId = -1;
+            StopEmployeeCleaningPhase();
             generation++;
+            CancelEmployeeMistakes();
+            CancelDiningBinWork();
+            if (employeeAnimation != null && employeeAnimation.IsPlayingEvent)
+                employeeAnimation.ClearEvent();
             lastArrivedMove = 0;
             processing = false;
             recordingHoldR = false;
@@ -1641,6 +2739,7 @@ namespace EmployeeVoice
             activeWork = null;
             activeMoveIsRestock = false;
             activeRestockTarget = null;
+            activeRestockPlacement = null;
             activeWorkRole = StaffWorkRole.Idle;
             currentAction = "IDLE";
             badge = activeMove == 0 ? StaffMoveBadge.Idle : StaffMoveBadge.Cancelled;
@@ -1664,7 +2763,7 @@ namespace EmployeeVoice
             if (ui == null) return;
             StaffWorkRole displayedRole = activeWorkRole != StaffWorkRole.Idle
                 ? activeWorkRole
-                : (activeMove == 0 || badge == StaffMoveBadge.Cancelled ? StaffWorkRole.Idle : (activeMoveIsRestock ? StaffWorkRole.Restock : StaffWorkRole.Other));
+                : (activeMove == 0 || activeMoveIsRest || badge == StaffMoveBadge.Cancelled ? StaffWorkRole.Idle : (activeMoveIsRestock ? StaffWorkRole.Restock : StaffWorkRole.Other));
             ui.UpdateEmployeeHud(new EmployeeHudSnapshot(personality.employeeName, personality.traits,
                 displayedRole, currentAction, badge,
                 personality.stress, personality.fatigue, personality.loyalty));
@@ -1687,7 +2786,23 @@ namespace EmployeeVoice
 
         private void OnDisable()
         {
+            CancelEmployeeMistakes();
+            CancelDiningBinWork();
+            if (employeeAnimation != null && employeeAnimation.IsPlayingEvent)
+                employeeAnimation.ClearEvent();
+            if (employeeAnimation != null)
+            {
+                employeeAnimation.WalkingFallImpacted -= OnWalkingFallImpacted;
+                employeeAnimation.DiningBinCleaningFinished -= OnDiningBinCleaningFinished;
+            }
             if (angerTimeRemaining > 0f) EndAngerReaction();
+            isEmployeeResting = false;
+            activeMoveIsRest = false;
+            activeMoveIsClean = false;
+            activeCleanSpillId = -1;
+            StopEmployeeCleaningPhase();
+            ClearEmployeePhoneProp(destroyMaterials: true);
+            employeeAnimation?.SetPaused(false);
             generation++;
             personaEvaluationClient?.Dispose();
             personaEvaluationClient = null;
@@ -1717,7 +2832,7 @@ namespace EmployeeVoice
             {
                 ui.PersonaConfirmed -= OnPersonaConfirmed;
                 ui.TextCommandSubmitted -= SubmitText;
-                ui.CancelWorkRequested -= CancelWork;
+                ui.CancelWorkRequested -= OnRestWorkRequested;
                 ui.VoiceRecordToggleRequested -= OnVoiceRecordToggleRequested;
                 ui.DayStarted -= OnDayStarted;
                 ui.EmployeeTaskCompleted -= OnEmployeeTaskCompleted;

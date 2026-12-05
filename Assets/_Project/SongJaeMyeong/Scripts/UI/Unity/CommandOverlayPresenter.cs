@@ -6,6 +6,7 @@ using UnityEngine.UI;
 
 namespace OpenSourceTeam6.UI.Unity
 {
+    [DefaultExecutionOrder(100)]
     public sealed class CommandOverlayPresenter : MonoBehaviour
     {
         [SerializeField] private GameObject overlayRoot;
@@ -16,6 +17,8 @@ namespace OpenSourceTeam6.UI.Unity
         [SerializeField] private Button cancelWorkButton;
         [SerializeField] private Button closeButton;
 
+        private KoreanImeInputFieldHelper _commandInputHelper;
+
         public bool IsOpen => (overlayRoot != null ? overlayRoot : gameObject).activeSelf;
 
         public event Action<string> CommandSubmitted;
@@ -24,7 +27,17 @@ namespace OpenSourceTeam6.UI.Unity
 
         private void OnEnable()
         {
-            if (commandInputField != null) commandInputField.onSubmit.AddListener(HandleInputFieldSubmitted);
+            if (commandInputField != null)
+            {
+                _commandInputHelper ??= new KoreanImeInputFieldHelper(
+                    commandInputField,
+                    placeCaretAtEndOnFocus: true,
+                    normalizeNewlinesToSpace: false);
+                _commandInputHelper.ConfigureField();
+                _commandInputHelper.Attach();
+                _commandInputHelper.SyncSnapshot();
+                commandInputField.onSubmit.AddListener(HandleInputFieldSubmitted);
+            }
             if (submitButton != null) submitButton.onClick.AddListener(HandleSubmitClicked);
             if (quickCheckoutButton != null) quickCheckoutButton.onClick.AddListener(HandleQuickCheckout);
             if (quickRestockButton != null) quickRestockButton.onClick.AddListener(HandleQuickRestock);
@@ -32,10 +45,14 @@ namespace OpenSourceTeam6.UI.Unity
             if (closeButton != null) closeButton.onClick.AddListener(HandleCloseClicked);
 
             CleanupLegacyModalHistoryUi();
+            UiCrispTypographyUtility.ApplyToHierarchy(overlayRoot != null ? overlayRoot : gameObject);
         }
 
         private void OnDisable()
         {
+            _commandInputHelper?.Dispose();
+            KoreanImeInputFieldHelper.ClearAndDisableIme();
+
             if (commandInputField != null) commandInputField.onSubmit.RemoveListener(HandleInputFieldSubmitted);
             if (submitButton != null) submitButton.onClick.RemoveListener(HandleSubmitClicked);
             if (quickCheckoutButton != null) quickCheckoutButton.onClick.RemoveListener(HandleQuickCheckout);
@@ -47,6 +64,12 @@ namespace OpenSourceTeam6.UI.Unity
         private void Update()
         {
             if (!IsOpen) return;
+
+            _commandInputHelper?.TickUpdate();
+            if (commandInputField == null || !commandInputField.isFocused)
+            {
+                KoreanImeInputFieldHelper.ClearAndDisableIme();
+            }
 
             // InputField가 포커스 중일 때는 한글 IME 조합이 완료된 뒤 onSubmit으로 제출되도록
             // Update에서 Enter를 가로채지 않는다 (가로채면 마지막 한글 1글자가 누락됨).
@@ -61,6 +84,16 @@ namespace OpenSourceTeam6.UI.Unity
             }
         }
 
+        private void LateUpdate()
+        {
+            if (!IsOpen) return;
+            _commandInputHelper?.TickLateUpdate();
+            if (commandInputField == null || !commandInputField.isFocused)
+            {
+                KoreanImeInputFieldHelper.ClearAndDisableIme();
+            }
+        }
+
         public void SetOpen(bool open)
         {
             GameObject target = overlayRoot != null ? overlayRoot : gameObject;
@@ -72,12 +105,19 @@ namespace OpenSourceTeam6.UI.Unity
             if (open)
             {
                 CleanupLegacyModalHistoryUi();
+                UiCrispTypographyUtility.ApplyToHierarchy(target);
+                KoreanImeInputFieldHelper.ClearAndDisableIme();
                 if (commandInputField != null)
                 {
                     commandInputField.text = string.Empty;
                     commandInputField.Select();
                     commandInputField.ActivateInputField();
+                    _commandInputHelper?.SyncSnapshot();
                 }
+            }
+            else
+            {
+                KoreanImeInputFieldHelper.ClearAndDisableIme();
             }
         }
 
@@ -127,10 +167,7 @@ namespace OpenSourceTeam6.UI.Unity
 
         private static string GetCurrentImeCompositionString()
         {
-            EventSystem es = EventSystem.current;
-            BaseInputModule module = es != null ? es.currentInputModule : null;
-            BaseInput input = module != null ? module.input : null;
-            return input != null ? input.compositionString : string.Empty;
+            return KoreanImeInputFieldHelper.GetCurrentImeCompositionString();
         }
 
         private void HandleQuickCheckout()

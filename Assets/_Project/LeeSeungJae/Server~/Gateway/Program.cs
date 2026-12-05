@@ -26,7 +26,15 @@ namespace EmployeeGateway
                     AllowAutoRedirect = false, UseCookies = false, ActivityHeadersPropagator = null
                 })
                 .RemoveAllLoggers();
-            builder.Services.AddSingleton<IEmployeeModel, OpenAiModel>();
+            builder.Services.AddHttpClient("Gemini", client => client.Timeout = Timeout.InfiniteTimeSpan)
+                .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+                {
+                    AllowAutoRedirect = false, UseCookies = false, ActivityHeadersPropagator = null
+                })
+                .RemoveAllLoggers();
+            builder.Services.AddSingleton<OpenAiModel>();
+            builder.Services.AddSingleton<GeminiModel>();
+            builder.Services.AddSingleton<IEmployeeModel, RoutingEmployeeModel>();
             customize?.Invoke(builder);
 
             if (!int.TryParse(builder.Configuration["Relay:Port"], out int port) || port is < 0 or > 65535)

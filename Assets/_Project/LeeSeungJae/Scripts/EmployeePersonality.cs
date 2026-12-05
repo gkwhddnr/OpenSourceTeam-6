@@ -10,7 +10,8 @@ namespace EmployeeVoice
         DROP_FOOD, WRONG_ORDER, THROW_AWAY_TABLE, KICK_CUSTOMER,
         IGNORE_COMMAND, COMPLAIN, REST,
         CLEAN, HANDLE_PAYMENT, CASHIER,
-        ACCEPT_NORMAL, ACCEPT_COMPLAIN, MISTAKE, SLACK_OFF, REFUSE_EMOTION
+        ACCEPT_NORMAL, ACCEPT_COMPLAIN, MISTAKE, SLACK_OFF, REFUSE_EMOTION,
+        HANDLE_EVENT
     }
 
     public enum EmployeeArchetype { Standard, DiligentStandard, LazyComplainer, FragileTimid, LiteralRigid, PassionateHasty }

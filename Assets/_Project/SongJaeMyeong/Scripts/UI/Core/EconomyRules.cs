@@ -17,6 +17,7 @@ namespace OpenSourceTeam6.UI.Core
         public int FixedOperatingCostWon;
         public float AngerStressThreshold;
         public int MaxAllowedAngerRefusals;
+        public bool UseActualItemSalesOnly;
 
         public static DaySettlementSettings CreateDefault()
         {
@@ -273,6 +274,7 @@ namespace OpenSourceTeam6.UI.Core
         public int TargetBalanceWon => settings.TargetBalanceWon;
         public int TargetSalesRevenueWon => settings.TargetSalesRevenueWon;
         public int FixedOperatingCostWon => settings.FixedOperatingCostWon;
+        public bool UseActualItemSalesOnly => settings.UseActualItemSalesOnly;
         public float RawCheckoutSeconds { get; private set; }
         public float RawRestockSeconds { get; private set; }
         public float EffectiveCheckoutSeconds { get; private set; }
@@ -333,9 +335,19 @@ namespace OpenSourceTeam6.UI.Core
 
         public int EstimateLiveGrossSalesWon()
         {
+            if (settings.UseActualItemSalesOnly)
+            {
+                return 0;
+            }
+
             int checkoutWon = (int)Math.Round(EffectiveCheckoutSeconds * settings.CheckoutWonPerEffectiveSecond);
             int restockWon = (int)Math.Round(EffectiveRestockSeconds * settings.RestockWonPerEffectiveSecond);
             return checkoutWon + restockWon;
+        }
+
+        public void SetUseActualItemSalesOnly(bool enabled)
+        {
+            settings.UseActualItemSalesOnly = enabled;
         }
 
         public void SetTargetBalanceWon(int targetBalanceWon)
@@ -357,6 +369,57 @@ namespace OpenSourceTeam6.UI.Core
         {
             if (IsSettled)
             {
+                return cachedResult;
+            }
+
+            if (settings.UseActualItemSalesOnly)
+            {
+                float clampedStress = StressRules.ClampStat(endingStress);
+                int actualItemSalesWon = Math.Max(0, extraItemSalesRevenueWon);
+                int cogsWon = (int)Math.Round(actualItemSalesWon * settings.CostOfGoodsRatio, MidpointRounding.AwayFromZero);
+                int fixedCostWon = settings.FixedOperatingCostWon;
+                int netProfitWon = actualItemSalesWon - cogsWon - fixedCostWon;
+                int finalBalanceWon = StartingBalanceWon + netProfitWon;
+
+                bool isTargetShortfall = settings.TargetSalesRevenueWon > 0
+                    ? actualItemSalesWon < settings.TargetSalesRevenueWon
+                    : finalBalanceWon < settings.TargetBalanceWon;
+
+                DayOutcomeGrade itemOnlyGrade;
+                if (isTargetShortfall)
+                {
+                    itemOnlyGrade = DayOutcomeGrade.FailedTargetShortfall;
+                }
+                else if (clampedStress >= settings.AngerStressThreshold || AngerRefusalCount > settings.MaxAllowedAngerRefusals)
+                {
+                    itemOnlyGrade = DayOutcomeGrade.UnstableAngerSuccess;
+                }
+                else
+                {
+                    itemOnlyGrade = DayOutcomeGrade.StableSuccess;
+                }
+
+                cachedResult = new DaySettlementResult(
+                    DayNumber,
+                    StartingBalanceWon,
+                    settings.TargetBalanceWon,
+                    EffectiveCheckoutSeconds,
+                    EffectiveRestockSeconds,
+                    checkoutRevenueWon: 0,
+                    restockRevenueWon: 0,
+                    grossBaseRevenueWon: actualItemSalesWon,
+                    restockShortagePenaltyApplied: false,
+                    finalSalesRevenueWon: actualItemSalesWon,
+                    costOfGoodsWon: cogsWon,
+                    fixedOperatingCostWon: fixedCostWon,
+                    netProfitWon: netProfitWon,
+                    finalBalanceWon: finalBalanceWon,
+                    endingStress: clampedStress,
+                    angerRefusalCount: AngerRefusalCount,
+                    outcomeGrade: itemOnlyGrade,
+                    minEffectiveRestockSeconds: settings.MinEffectiveRestockSeconds,
+                    targetSalesRevenueWon: settings.TargetSalesRevenueWon);
+                IsSettled = true;
                 return cachedResult;
             }
 

@@ -9,6 +9,14 @@ using UnityEngine.UI;
 namespace OpenSourceTeam6.UI.Unity
 {
     using Time = UnityEngine.Time;
+
+    public enum ChatLogSenderKind
+    {
+        Player = 0,
+        Employee = 1,
+        System = 2
+    }
+
     public sealed class InGameHudPresenter : MonoBehaviour
     {
         [Header("Root")]
@@ -104,6 +112,7 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 openCommandOverlayButton.onClick.AddListener(HandleOpenOverlayClicked);
             }
+            UiCrispTypographyUtility.ApplyToHierarchy(hudRoot != null ? hudRoot : gameObject);
         }
 
         private void OnDisable()
@@ -157,21 +166,36 @@ namespace OpenSourceTeam6.UI.Unity
                 EnsureDockChatHistoryWidgets();
                 ApplyChatHistoryExpandedState();
                 RefreshChatHistoryView();
+                UiCrispTypographyUtility.ApplyToHierarchy(target);
             }
         }
 
+        private const string PlayerChatColorHex = "#FFFFFF";
+        private const string EmployeeChatColorHex = "#66B8FF";
+        private const string SystemChatColorHex = "#5CE08A";
+
         public void AppendChatLog(string speakerLabel, string message, bool isEmployee = false)
+        {
+            string cleanSpeaker = string.IsNullOrWhiteSpace(speakerLabel) ? string.Empty : speakerLabel.Trim();
+            ChatLogSenderKind senderKind = (cleanSpeaker == "안내" || cleanSpeaker == "시스템")
+                ? ChatLogSenderKind.System
+                : (isEmployee ? ChatLogSenderKind.Employee : ChatLogSenderKind.Player);
+            AppendChatLog(speakerLabel, message, senderKind);
+        }
+
+        public void AppendChatLog(string speakerLabel, string message, ChatLogSenderKind senderKind)
         {
             if (string.IsNullOrWhiteSpace(message)) return;
 
-            string cleanSpeaker = string.IsNullOrWhiteSpace(speakerLabel)
-                ? (isEmployee ? "알바" : "사장")
-                : speakerLabel.Trim();
+            string fallbackSpeaker = senderKind == ChatLogSenderKind.Employee
+                ? "알바"
+                : (senderKind == ChatLogSenderKind.System ? "시스템" : "사장");
+            string cleanSpeaker = string.IsNullOrWhiteSpace(speakerLabel) ? fallbackSpeaker : speakerLabel.Trim();
             string cleanMessage = message.Trim();
-            string tagColor = cleanSpeaker == "안내"
-                ? "#A8C4DF"
-                : (isEmployee ? "#8CE9D4" : "#FFD97D");
-            string entry = $"<color={tagColor}>[{cleanSpeaker}]</color>  {cleanMessage}";
+            string colorHex = senderKind == ChatLogSenderKind.Employee
+                ? EmployeeChatColorHex
+                : (senderKind == ChatLogSenderKind.System ? SystemChatColorHex : PlayerChatColorHex);
+            string entry = $"<color={colorHex}>[{cleanSpeaker}]  {cleanMessage}</color>";
 
             if (chatHistoryEntries.Count > 0 &&
                 string.Equals(chatHistoryEntries[chatHistoryEntries.Count - 1], entry, StringComparison.Ordinal))
@@ -529,11 +553,13 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (transcriptText != null && !string.IsNullOrWhiteSpace(recognizedTranscript))
             {
-                transcriptText.text = $"인식 문장: \"{recognizedTranscript.Trim()}\"";
+                transcriptText.supportRichText = true;
+                transcriptText.text = $"<color={PlayerChatColorHex}>인식 문장: \"{recognizedTranscript.Trim()}\"</color>";
             }
             else if (transcriptText != null && stage == VoiceProcessStage.Listening)
             {
-                transcriptText.text = "인식 문장: (말씀하시는 내용을 듣고 있습니다... [R]을 떼거나 [V]를 누르면 전송)";
+                transcriptText.supportRichText = true;
+                transcriptText.text = $"<color={SystemChatColorHex}>인식 문장: (말씀하시는 내용을 듣고 있습니다... [R]을 떼거나 [V]를 누르면 전송)</color>";
             }
         }
 
@@ -541,10 +567,12 @@ namespace OpenSourceTeam6.UI.Unity
         {
             if (transcriptText != null && !string.IsNullOrWhiteSpace(feedback.RecognizedText))
             {
-                transcriptText.text = $"인식 문장: \"{feedback.RecognizedText.Trim()}\"";
+                transcriptText.supportRichText = true;
+                transcriptText.text = $"<color={PlayerChatColorHex}>인식 문장: \"{feedback.RecognizedText.Trim()}\"</color>";
             }
 
             if (feedbackBannerBg == null || feedbackBannerText == null) return;
+            feedbackBannerText.supportRichText = true;
 
             string prefix;
             switch (feedback.Kind)
@@ -578,17 +606,33 @@ namespace OpenSourceTeam6.UI.Unity
             if (!string.IsNullOrWhiteSpace(feedback.EmployeeDialogue))
             {
                 string trimmedDialogue = feedback.EmployeeDialogue.Trim();
-                bool detailAlreadyHasDialogue =
-                    !string.IsNullOrWhiteSpace(feedback.DetailMessage) &&
-                    feedback.DetailMessage.IndexOf(trimmedDialogue, StringComparison.Ordinal) >= 0;
+                int dlgIndex = !string.IsNullOrWhiteSpace(feedback.DetailMessage)
+                    ? feedback.DetailMessage.IndexOf(trimmedDialogue, StringComparison.Ordinal)
+                    : -1;
 
-                feedbackBannerText.text = detailAlreadyHasDialogue
-                    ? $"{prefix}{actionPart}  {feedback.DetailMessage}"
-                    : $"{prefix}{actionPart}  알바: \"{trimmedDialogue}\"  —  {feedback.DetailMessage}";
+                if (dlgIndex >= 0)
+                {
+                    string beforeDlg = feedback.DetailMessage.Substring(0, dlgIndex);
+                    string afterDlg = feedback.DetailMessage.Substring(dlgIndex + trimmedDialogue.Length);
+                    feedbackBannerText.text =
+                        $"<color={SystemChatColorHex}>{prefix}{actionPart}  {beforeDlg}</color>" +
+                        $"<color={EmployeeChatColorHex}>{trimmedDialogue}</color>" +
+                        $"<color={SystemChatColorHex}>{afterDlg}</color>";
+                }
+                else
+                {
+                    string detailSuffix = string.IsNullOrWhiteSpace(feedback.DetailMessage)
+                        ? string.Empty
+                        : $"  —  {feedback.DetailMessage}";
+                    feedbackBannerText.text =
+                        $"<color={SystemChatColorHex}>{prefix}{actionPart}  </color>" +
+                        $"<color={EmployeeChatColorHex}>알바: \"{trimmedDialogue}\"</color>" +
+                        $"<color={SystemChatColorHex}>{detailSuffix}</color>";
+                }
             }
             else
             {
-                feedbackBannerText.text = $"{prefix}{actionPart}  {feedback.DetailMessage}";
+                feedbackBannerText.text = $"<color={SystemChatColorHex}>{prefix}{actionPart}  {feedback.DetailMessage}</color>";
             }
         }
 
@@ -697,7 +741,7 @@ namespace OpenSourceTeam6.UI.Unity
                     Text hintText = expandedCollapseHintRoot.GetComponent<Text>();
                     hintText.font = uiFont;
                     hintText.fontSize = postItContent != null ? 34 : 17;
-                    hintText.fontStyle = FontStyle.Bold;
+                    hintText.fontStyle = FontStyle.Normal;
                     hintText.color = new Color(0.24f, 0.20f, 0.16f, 0.88f);
                     hintText.alignment = TextAnchor.MiddleRight;
                     hintText.horizontalOverflow = HorizontalWrapMode.Overflow;
@@ -770,7 +814,7 @@ namespace OpenSourceTeam6.UI.Unity
                     Text expandText = expandObj.GetComponent<Text>();
                     expandText.font = uiFont;
                     expandText.fontSize = 36;
-                    expandText.fontStyle = FontStyle.Bold;
+                    expandText.fontStyle = FontStyle.Normal;
                     expandText.color = Color.white;
                     expandText.alignment = TextAnchor.MiddleCenter;
                     expandText.horizontalOverflow = HorizontalWrapMode.Overflow;
@@ -887,7 +931,7 @@ namespace OpenSourceTeam6.UI.Unity
                     Text expandText = expandObj.GetComponent<Text>();
                     expandText.font = uiFont;
                     expandText.fontSize = 36;
-                    expandText.fontStyle = FontStyle.Bold;
+                    expandText.fontStyle = FontStyle.Normal;
                     expandText.color = Color.white;
                     expandText.alignment = TextAnchor.MiddleCenter;
                     expandText.horizontalOverflow = HorizontalWrapMode.Overflow;
@@ -981,7 +1025,7 @@ namespace OpenSourceTeam6.UI.Unity
                     Text titleTxt = titleObj.GetComponent<Text>();
                     titleTxt.font = uiFont;
                     titleTxt.fontSize = 32;
-                    titleTxt.fontStyle = FontStyle.Bold;
+                    titleTxt.fontStyle = FontStyle.Normal;
                     titleTxt.color = new Color(0.86f, 0.94f, 1f, 1f);
                     titleTxt.alignment = TextAnchor.MiddleLeft;
                     titleTxt.raycastTarget = false;
@@ -1000,7 +1044,7 @@ namespace OpenSourceTeam6.UI.Unity
                     Text foldTxt = foldBtnObj.GetComponent<Text>();
                     foldTxt.font = uiFont;
                     foldTxt.fontSize = 32;
-                    foldTxt.fontStyle = FontStyle.Bold;
+                    foldTxt.fontStyle = FontStyle.Normal;
                     foldTxt.color = new Color(0.38f, 0.96f, 0.84f, 1f);
                     foldTxt.alignment = TextAnchor.MiddleRight;
                     foldTxt.raycastTarget = true;
@@ -1028,10 +1072,67 @@ namespace OpenSourceTeam6.UI.Unity
                     Button imgBtn = imgObj.GetComponent<Button>();
                     imgBtn.targetGraphic = bpImg;
                     imgBtn.onClick.AddListener(HandleMapFoldToggleButtonClicked);
+
+                    // 1~7번 매대 번호 뱃지를 설계도 위 해당 구역에 표시
+                    AddStoreMapShelfNumberBadges(imgObj.transform, uiFont);
                 }
             }
 
             SyncStoreMapPosition();
+        }
+
+        private static void AddStoreMapShelfNumberBadges(Transform mapImageTransform, Font font)
+        {
+            if (mapImageTransform == null) return;
+
+            (int num, float u, float v)[] pins =
+            {
+                (1, 0.205f, 0.78f), // 1번: 워크인 냉장고 (음료)
+                (2, 0.305f, 0.67f), // 2번: 스낵류
+                (3, 0.440f, 0.67f), // 3번: 라면류
+                (4, 0.575f, 0.67f), // 4번: 생필품
+                (5, 0.700f, 0.66f), // 5번: 아이스크림
+                (6, 0.650f, 0.23f), // 6번: FF·핫바류
+                (7, 0.155f, 0.34f)  // 7번: 카운터 담배
+            };
+
+            for (int i = 0; i < pins.Length; i++)
+            {
+                GameObject badgeObj = new GameObject($"ShelfBadge_{pins[i].num}", typeof(RectTransform), typeof(Image), typeof(Outline));
+                badgeObj.transform.SetParent(mapImageTransform, false);
+
+                RectTransform rt = badgeObj.GetComponent<RectTransform>();
+                rt.anchorMin = new Vector2(pins[i].u, pins[i].v);
+                rt.anchorMax = new Vector2(pins[i].u, pins[i].v);
+                rt.pivot = new Vector2(0.5f, 0.5f);
+                rt.anchoredPosition = Vector2.zero;
+                rt.sizeDelta = new Vector2(44f, 24f);
+
+                Image bg = badgeObj.GetComponent<Image>();
+                bg.color = new Color(0.08f, 0.14f, 0.24f, 0.94f);
+                bg.raycastTarget = false;
+
+                Outline outline = badgeObj.GetComponent<Outline>();
+                outline.effectColor = new Color(0.98f, 0.78f, 0.24f, 0.95f);
+                outline.effectDistance = new Vector2(1.5f, -1.5f);
+
+                GameObject txtObj = new GameObject("Label", typeof(RectTransform), typeof(Text));
+                txtObj.transform.SetParent(badgeObj.transform, false);
+                RectTransform txtRt = txtObj.GetComponent<RectTransform>();
+                txtRt.anchorMin = Vector2.zero;
+                txtRt.anchorMax = Vector2.one;
+                txtRt.offsetMin = Vector2.zero;
+                txtRt.offsetMax = Vector2.zero;
+
+                Text txt = txtObj.GetComponent<Text>();
+                txt.font = font;
+                txt.text = $"{pins[i].num}번";
+                txt.fontSize = 14;
+                txt.fontStyle = FontStyle.Bold;
+                txt.color = new Color(1.00f, 0.90f, 0.42f, 1f);
+                txt.alignment = TextAnchor.MiddleCenter;
+                txt.raycastTarget = false;
+            }
         }
 
         private void ApplyStoreMapFoldState()

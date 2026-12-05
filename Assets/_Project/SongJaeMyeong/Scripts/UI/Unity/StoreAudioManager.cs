@@ -59,6 +59,23 @@ namespace OpenSourceTeam6.UI.Unity
         [Header("추후 모션(AnimationEvent) 및 매장 상호작용 연동용 효과음")]
         [SerializeField] private AudioClip _employeeFootstepClip;
         [SerializeField] private AudioClip _itemPickupOrPlaceClip;
+        [SerializeField] private AudioClip _spillSplashClip;
+        [SerializeField] private AudioClip _spillSplashSmallClip;
+        [SerializeField] private AudioClip _spillSweepClip;
+        [SerializeField] private AudioClip _diningEatChipsClip;
+        [SerializeField] private AudioClip _diningDrinkClip;
+        [SerializeField] private AudioClip _diningBurpClip;
+        [SerializeField] private AudioClip _rainAmbienceClip;
+
+        private AudioSource _sweepLoopSource;
+        private float _sweepLoopVolumeScale = 0.85f;
+        private AudioSource _rainAmbienceSource;
+        private bool _rainAmbienceTargetActive;
+        private bool _rainAmbiencePaused;
+        private float _rainAmbienceFade01;
+        private float _rainFadeInSeconds = 2.8f;
+        private float _rainFadeOutSeconds = 2.8f;
+        private float _rainAmbienceMaxVolumeScale = 0.72f;
 
         private readonly Dictionary<StoreBgmTrack, AudioClip> _fallbackBgmClips = new Dictionary<StoreBgmTrack, AudioClip>();
         private readonly Dictionary<StoreSfxId, AudioClip> _fallbackSfxClips = new Dictionary<StoreSfxId, AudioClip>();
@@ -90,6 +107,16 @@ namespace OpenSourceTeam6.UI.Unity
             if (_bgmSource != null && _bgmSource.isPlaying)
             {
                 _bgmSource.Stop();
+            }
+
+            if (_sweepLoopSource != null && _sweepLoopSource.isPlaying)
+            {
+                _sweepLoopSource.Stop();
+            }
+
+            if (_rainAmbienceSource != null && _rainAmbienceSource.isPlaying)
+            {
+                _rainAmbienceSource.Stop();
             }
 
             for (int i = 0; i < _createdProceduralClips.Count; i++)
@@ -290,6 +317,138 @@ namespace OpenSourceTeam6.UI.Unity
             PlaySfx(sfxId);
         }
 
+        public AudioClip GetSfxClip(StoreSfxId sfxId)
+        {
+            return ResolveSfxClip(sfxId);
+        }
+
+        public void SetSpillSweepLoopActive(bool active, float volumeScale = 0.85f)
+        {
+            EnsureAudioSources();
+            _sweepLoopVolumeScale = StoreAudioRules.ClampVolume01(volumeScale);
+
+            if (!active)
+            {
+                if (_sweepLoopSource != null && _sweepLoopSource.isPlaying)
+                {
+                    _sweepLoopSource.Stop();
+                }
+                return;
+            }
+
+            AudioClip clip = ResolveSfxClip(StoreSfxId.SpillSweep);
+            if (clip == null || _sweepLoopSource == null) return;
+
+            if (_sweepLoopSource.clip != clip)
+            {
+                _sweepLoopSource.clip = clip;
+            }
+
+            _sweepLoopSource.loop = true;
+            _sweepLoopSource.volume = _volumeState.EffectiveSfxVolume * _sweepLoopVolumeScale;
+            if (!_sweepLoopSource.isPlaying)
+            {
+                _sweepLoopSource.time = 0f;
+                _sweepLoopSource.Play();
+            }
+        }
+
+        public void SetRainAmbienceTarget(
+            bool isRaining,
+            float fadeInSeconds = 2.8f,
+            float fadeOutSeconds = 2.8f,
+            float maxVolumeScale = 0.72f)
+        {
+            _rainAmbienceTargetActive = isRaining;
+            _rainFadeInSeconds = Mathf.Max(0.15f, fadeInSeconds);
+            _rainFadeOutSeconds = Mathf.Max(0.15f, fadeOutSeconds);
+            _rainAmbienceMaxVolumeScale = StoreAudioRules.ClampVolume01(maxVolumeScale);
+
+            if (!isRaining) return;
+
+            EnsureAudioSources();
+            if (_rainAmbienceSource == null) return;
+
+            AudioClip clip = ResolveSfxClip(StoreSfxId.RainAmbience);
+            if (clip == null) return;
+
+            if (_rainAmbienceSource.clip != clip)
+            {
+                _rainAmbienceSource.clip = clip;
+            }
+
+            _rainAmbienceSource.loop = true;
+            if (!_rainAmbienceSource.isPlaying && !_rainAmbiencePaused)
+            {
+                ApplyRainAmbienceVolume();
+                _rainAmbienceSource.Play();
+            }
+        }
+
+        public void SetRainAmbiencePaused(bool paused)
+        {
+            if (_rainAmbiencePaused == paused) return;
+            _rainAmbiencePaused = paused;
+            if (_rainAmbienceSource == null) return;
+
+            if (paused)
+            {
+                if (_rainAmbienceSource.isPlaying)
+                {
+                    _rainAmbienceSource.Pause();
+                }
+            }
+            else if (_rainAmbienceTargetActive || _rainAmbienceFade01 > 0.001f)
+            {
+                _rainAmbienceSource.UnPause();
+                if (!_rainAmbienceSource.isPlaying && _rainAmbienceSource.clip != null)
+                {
+                    _rainAmbienceSource.Play();
+                }
+            }
+        }
+
+        private void Update()
+        {
+            if (_rainAmbienceSource == null || _rainAmbiencePaused) return;
+
+            float dt = Time.unscaledDeltaTime;
+            if (_rainAmbienceTargetActive)
+            {
+                if (_rainAmbienceFade01 < 1f)
+                {
+                    _rainAmbienceFade01 = Mathf.MoveTowards(_rainAmbienceFade01, 1f, dt / Mathf.Max(0.15f, _rainFadeInSeconds));
+                }
+
+                if (!_rainAmbienceSource.isPlaying && _rainAmbienceSource.clip != null)
+                {
+                    _rainAmbienceSource.Play();
+                }
+                ApplyRainAmbienceVolume();
+            }
+            else if (_rainAmbienceFade01 > 0f)
+            {
+                _rainAmbienceFade01 = Mathf.MoveTowards(_rainAmbienceFade01, 0f, dt / Mathf.Max(0.15f, _rainFadeOutSeconds));
+                ApplyRainAmbienceVolume();
+                if (_rainAmbienceFade01 <= 0.0001f && _rainAmbienceSource.isPlaying)
+                {
+                    _rainAmbienceSource.Stop();
+                }
+            }
+            else if (_rainAmbienceSource.isPlaying)
+            {
+                _rainAmbienceSource.Stop();
+            }
+        }
+
+        private void ApplyRainAmbienceVolume()
+        {
+            if (_rainAmbienceSource == null) return;
+            float t = Mathf.Clamp01(_rainAmbienceFade01);
+            float smooth = t * t * (3f - 2f * t);
+            _rainAmbienceSource.volume = _volumeState.EffectiveSfxVolume * _rainAmbienceMaxVolumeScale * smooth;
+        }
+
         public void SetMasterVolume(float volume01)
         {
             _volumeState = new StoreAudioVolumeState(
@@ -366,6 +525,31 @@ namespace OpenSourceTeam6.UI.Unity
                 _sfxSource.loop = false;
                 _sfxSource.spatialBlend = 0f;
             }
+
+            if (_sweepLoopSource == null)
+            {
+                Transform existingSweep = transform.Find("SweepLoopAudioSource");
+                GameObject sweepObj = existingSweep != null ? existingSweep.gameObject : new GameObject("SweepLoopAudioSource");
+                sweepObj.transform.SetParent(transform, false);
+                _sweepLoopSource = sweepObj.GetComponent<AudioSource>();
+                if (_sweepLoopSource == null) _sweepLoopSource = sweepObj.AddComponent<AudioSource>();
+                _sweepLoopSource.playOnAwake = false;
+                _sweepLoopSource.loop = true;
+                _sweepLoopSource.spatialBlend = 0f;
+            }
+
+            if (_rainAmbienceSource == null)
+            {
+                Transform existingRain = transform.Find("RainAmbienceAudioSource");
+                GameObject rainObj = existingRain != null ? existingRain.gameObject : new GameObject("RainAmbienceAudioSource");
+                rainObj.transform.SetParent(transform, false);
+                _rainAmbienceSource = rainObj.GetComponent<AudioSource>();
+                if (_rainAmbienceSource == null) _rainAmbienceSource = rainObj.AddComponent<AudioSource>();
+                _rainAmbienceSource.playOnAwake = false;
+                _rainAmbienceSource.loop = true;
+                _rainAmbienceSource.spatialBlend = 0f;
+                _rainAmbienceSource.volume = 0f;
+            }
         }
 
         private void ApplyVolumeToSources()
@@ -382,6 +566,13 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 _sfxSource.volume = _volumeState.EffectiveSfxVolume;
             }
+
+            if (_sweepLoopSource != null)
+            {
+                _sweepLoopSource.volume = _volumeState.EffectiveSfxVolume * _sweepLoopVolumeScale;
+            }
+
+            ApplyRainAmbienceVolume();
         }
 
         private AudioClip ResolveBgmClip(StoreBgmTrack track)
@@ -473,6 +664,34 @@ namespace OpenSourceTeam6.UI.Unity
                     break;
                 case StoreSfxId.ItemPickupOrPlace:
                     assigned = _itemPickupOrPlaceClip;
+                    break;
+                case StoreSfxId.SpillSplash:
+                    if (_spillSplashClip == null) _spillSplashClip = Resources.Load<AudioClip>("Spills/SFX_SpillSplash");
+                    assigned = _spillSplashClip;
+                    break;
+                case StoreSfxId.SpillSplashSmall:
+                    if (_spillSplashSmallClip == null) _spillSplashSmallClip = Resources.Load<AudioClip>("Spills/SFX_SpillSplashSmall");
+                    assigned = _spillSplashSmallClip;
+                    break;
+                case StoreSfxId.SpillSweep:
+                    if (_spillSweepClip == null) _spillSweepClip = Resources.Load<AudioClip>("Spills/SFX_SpillSweepLoop");
+                    assigned = _spillSweepClip;
+                    break;
+                case StoreSfxId.DiningEatChips:
+                    if (_diningEatChipsClip == null) _diningEatChipsClip = Resources.Load<AudioClip>("Dining/SFX_DiningEatChips");
+                    assigned = _diningEatChipsClip;
+                    break;
+                case StoreSfxId.DiningDrink:
+                    if (_diningDrinkClip == null) _diningDrinkClip = Resources.Load<AudioClip>("Dining/SFX_DiningDrink");
+                    assigned = _diningDrinkClip;
+                    break;
+                case StoreSfxId.DiningBurp:
+                    if (_diningBurpClip == null) _diningBurpClip = Resources.Load<AudioClip>("Dining/SFX_DiningBurp");
+                    assigned = _diningBurpClip;
+                    break;
+                case StoreSfxId.RainAmbience:
+                    if (_rainAmbienceClip == null) _rainAmbienceClip = Resources.Load<AudioClip>("Weather/SFX_RainAmbienceLoop");
+                    assigned = _rainAmbienceClip;
                     break;
             }
 

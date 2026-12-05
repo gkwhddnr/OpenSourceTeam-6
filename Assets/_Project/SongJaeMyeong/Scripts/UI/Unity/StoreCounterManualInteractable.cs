@@ -7,6 +7,7 @@ using UnityEngine.UI;
 namespace OpenSourceTeam6.UI.Unity
 {
     using Camera = UnityEngine.Camera;
+    using Time = UnityEngine.Time;
     /// <summary>
     /// 계산대 위 설명서 큐브 오브젝트와 E 키로 상호작용해 편의점 운영 설명서 패널을 여닫는 컴포넌트.
     /// </summary>
@@ -21,8 +22,13 @@ namespace OpenSourceTeam6.UI.Unity
         [SerializeField] private float maxInteractDistance = 1.85f;
 
         private bool isManualOpen;
+        private bool hasDismissedWorldLabel;
         private IDisposable modalLockLease;
         private bool hasNormalizedManualLayout;
+        private GameObject floatingLabelRoot;
+        private Canvas floatingLabelCanvas;
+        private float floatingLabelBobPhase;
+        private const float FloatingLabelBaseHeight = 0.25f;
 
         private void OnEnable()
         {
@@ -38,6 +44,7 @@ namespace OpenSourceTeam6.UI.Unity
                 existingBox.size = new Vector3(0.34f, 0.085f, 0.24f);
             }
             NormalizeManualModalLayout();
+            EnsureFloatingWorldLabel();
             SetPromptVisible(false);
             if (manualPanelRoot != null)
             {
@@ -65,7 +72,7 @@ namespace OpenSourceTeam6.UI.Unity
             Transform oldSpine = transform.Find("ManualSpineAccent");
             if (oldSpine != null) oldSpine.gameObject.SetActive(false);
 
-            transform.position = new Vector3(-3.60f, 1.042f, -2.42f);
+            transform.position = new Vector3(-5.30f, 1.042f, -2.42f);
             transform.localScale = Vector3.one;
             transform.localEulerAngles = new Vector3(0f, -14f, 0f);
 
@@ -209,14 +216,24 @@ namespace OpenSourceTeam6.UI.Unity
                 }
             }
 
-            // 영업 중 화면이 아니거나 화면 전환(N일차 페이드) 중에는 상호작용 프롬프트·입력을 숨긴다.
-            if (uiController.CurrentMode != UiScreenMode.InGame || uiController.IsTransitionFading)
+            // 로비로 돌아간 뒤 새 회차를 시작할 때는 설명서 안내 텍스트를 다시 표시한다.
+            if (uiController.CurrentMode == UiScreenMode.Lobby)
+            {
+                hasDismissedWorldLabel = false;
+            }
+
+            // 영업 중 화면이 아니거나 화면 전환(N일차 페이드·워밍업) 중에는 상호작용 프롬프트·입력을 숨긴다.
+            if (uiController.CurrentMode != UiScreenMode.InGame ||
+                uiController.IsTransitionFading ||
+                uiController.IsOnboardingBlocking ||
+                StoreStartupLoadingWarmup.IsWarmingUp)
             {
                 if (isManualOpen)
                 {
                     ForceCloseWithoutAudio();
                 }
                 SetPromptVisible(false);
+                SetFloatingLabelVisible(false);
                 return;
             }
 
@@ -225,6 +242,7 @@ namespace OpenSourceTeam6.UI.Unity
             if (isManualOpen)
             {
                 SetPromptVisible(false);
+                SetFloatingLabelVisible(false);
                 if (kb != null && (kb.eKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame))
                 {
                     CloseManual();
@@ -235,15 +253,32 @@ namespace OpenSourceTeam6.UI.Unity
             if (uiController.IsCommandOverlayOpen || uiController.IsPauseMenuOpen || uiController.IsSettingsOpen)
             {
                 SetPromptVisible(false);
+                SetFloatingLabelVisible(false);
                 return;
             }
 
-            bool canInteract = IsPlayerLookingAtObject();
-            SetPromptVisible(canInteract);
+            // 기존 하단 화면 프롬프트 대신 설명서 위 월드 텍스트("설명서 [E]")로 안내하고, 누르면 즉시 숨긴다.
+            SetPromptVisible(false);
+            SetFloatingLabelVisible(!hasDismissedWorldLabel);
 
+            bool canInteract = IsPlayerLookingAtObject();
             if (canInteract && kb != null && kb.eKey.wasPressedThisFrame)
             {
                 OpenManual();
+            }
+        }
+
+        private void LateUpdate()
+        {
+            if (floatingLabelRoot == null || floatingLabelCanvas == null || !floatingLabelCanvas.enabled) return;
+
+            float bobY = FloatingLabelBaseHeight + Mathf.Sin(Time.time * 2.5f + floatingLabelBobPhase) * 0.018f;
+            floatingLabelRoot.transform.position = transform.position + new Vector3(0f, bobY, 0f);
+
+            Camera cam = playerCamera != null && playerCamera.isActiveAndEnabled ? playerCamera : Camera.main;
+            if (cam != null)
+            {
+                floatingLabelRoot.transform.rotation = cam.transform.rotation;
             }
         }
 
@@ -280,7 +315,9 @@ namespace OpenSourceTeam6.UI.Unity
         {
             if (isManualOpen) return;
             isManualOpen = true;
+            hasDismissedWorldLabel = true;
             SetPromptVisible(false);
+            SetFloatingLabelVisible(false);
             NormalizeManualModalLayout();
 
             if (uiController != null)
@@ -332,6 +369,10 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     titleText.fontStyle = FontStyle.Normal;
                     titleText.fontSize = 68;
+                    if (!string.IsNullOrEmpty(titleText.text) && titleText.text.Contains("설명서"))
+                    {
+                        titleText.text = titleText.text.Replace("설명서", "메뉴얼");
+                    }
                 }
 
                 Transform bodyTr = contentTr.Find("ManualBodyText");
@@ -347,7 +388,7 @@ namespace OpenSourceTeam6.UI.Unity
                     bodyText.text =
                         "1. 매장 이동 및 시점 조작\n" +
                         "   • WASD : 편의점 내부 자유 이동 (계산대 통로로 출입 가능)\n" +
-                        "   • 마우스 이동 : 1인칭 시점 회전  /  E 키 : 포스기 결제 · 설명서 열기/닫기\n\n" +
+                        "   • 마우스 이동 : 1인칭 시점 회전  /  E 키 : 포스기 결제 · 메뉴얼 열기/닫기\n\n" +
                         "2. 알바생 업무 지시 및 대화 기록\n" +
                         "   • R 키(누른 채 말하기) 또는 V 키 : 마이크로 알바생에게 직접 음성 지시\n" +
                         "   • Tab 키 : 보조 텍스트 명령창  /  H 키 : 하단 대화 기록 창 열기·접기\n\n" +
@@ -365,7 +406,7 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     footerText.fontStyle = FontStyle.Normal;
                     footerText.fontSize = 32;
-                    footerText.text = "※ 카운터 위 운영 설명서 책을 화면 중앙 포인터로 조준하고 [E]를 누르면 언제든 다시 확인할 수 있습니다.";
+                    footerText.text = "※ 카운터 위 운영 메뉴얼 책을 화면 중앙 포인터로 조준하고 [E]를 누르면 언제든 다시 확인할 수 있습니다.";
                     footerText.rectTransform.anchoredPosition = new Vector2(0f, 14f);
                     footerText.rectTransform.sizeDelta = new Vector2(0f, 60f);
                 }
@@ -406,6 +447,132 @@ namespace OpenSourceTeam6.UI.Unity
             if (promptRoot != null && promptRoot.activeSelf != visible)
             {
                 promptRoot.SetActive(visible);
+            }
+        }
+
+        private void EnsureFloatingWorldLabel()
+        {
+            if (floatingLabelRoot != null) return;
+
+            Transform existing = transform.Find("ManualFloatingLabel");
+            if (existing != null)
+            {
+                floatingLabelRoot = existing.gameObject;
+                floatingLabelCanvas = existing.GetComponent<Canvas>();
+                return;
+            }
+
+            GameObject labelObj = new GameObject("ManualFloatingLabel", typeof(RectTransform));
+            labelObj.transform.SetParent(transform, false);
+            labelObj.transform.position = transform.position + new Vector3(0f, FloatingLabelBaseHeight, 0f);
+            labelObj.transform.localScale = Vector3.one * 0.00175f;
+
+            Canvas canvas = labelObj.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.WorldSpace;
+            canvas.sortingOrder = 45;
+
+            RectTransform canvasRt = labelObj.GetComponent<RectTransform>();
+            canvasRt.sizeDelta = new Vector2(216f, 56f);
+
+            GameObject bgObj = new GameObject("BadgeBg", typeof(RectTransform), typeof(Image), typeof(Outline));
+            bgObj.transform.SetParent(labelObj.transform, false);
+            RectTransform bgRt = bgObj.GetComponent<RectTransform>();
+            bgRt.anchorMin = Vector2.zero;
+            bgRt.anchorMax = Vector2.one;
+            bgRt.offsetMin = Vector2.zero;
+            bgRt.offsetMax = Vector2.zero;
+
+            Image bgImg = bgObj.GetComponent<Image>();
+            bgImg.color = new Color(0.11f, 0.14f, 0.21f, 0.92f);
+            bgImg.raycastTarget = false;
+
+            Outline border = bgObj.GetComponent<Outline>();
+            border.effectColor = new Color(0.96f, 0.78f, 0.30f, 0.92f);
+            border.effectDistance = new Vector2(2f, -2f);
+
+            GameObject txtObj = new GameObject("LabelText", typeof(RectTransform), typeof(Text));
+            txtObj.transform.SetParent(bgObj.transform, false);
+            RectTransform txtRt = txtObj.GetComponent<RectTransform>();
+            txtRt.anchorMin = Vector2.zero;
+            txtRt.anchorMax = Vector2.one;
+            txtRt.offsetMin = new Vector2(10f, 4f);
+            txtRt.offsetMax = new Vector2(-10f, -4f);
+
+            Font uiFont = ResolveManualUiFont();
+            Text txt = txtObj.GetComponent<Text>();
+            txt.font = uiFont;
+            txt.fontSize = 28;
+            txt.fontStyle = FontStyle.Normal;
+            txt.alignment = TextAnchor.MiddleCenter;
+            txt.color = new Color(1f, 0.96f, 0.86f, 1f);
+            txt.horizontalOverflow = HorizontalWrapMode.Overflow;
+            txt.verticalOverflow = VerticalWrapMode.Overflow;
+            txt.raycastTarget = false;
+            txt.text = "메뉴얼 [E]";
+
+            UiCrispTypographyUtility.ApplyToHierarchy(labelObj);
+
+            // 기존 씬 포스트잇 안내 문구에 '설명서'가 남아있으면 런타임에서도 '메뉴얼'로 통일한다.
+            Text[] sceneTexts = FindObjectsByType<Text>(FindObjectsInactive.Include);
+            for (int i = 0; i < sceneTexts.Length; i++)
+            {
+                Text st = sceneTexts[i];
+                if (st != null && !string.IsNullOrEmpty(st.text) && st.text.Contains("포스기 결제 / 설명서"))
+                {
+                    st.text = st.text.Replace("포스기 결제 / 설명서", "포스기 결제 / 메뉴얼");
+                }
+            }
+
+            floatingLabelRoot = labelObj;
+            floatingLabelCanvas = canvas;
+            floatingLabelBobPhase = UnityEngine.Random.Range(0f, Mathf.PI * 2f);
+            SetFloatingLabelVisible(false);
+        }
+
+        private Font ResolveManualUiFont()
+        {
+            Text[] allTexts = FindObjectsByType<Text>(FindObjectsInactive.Include);
+            Font fallback = null;
+            for (int i = 0; i < allTexts.Length; i++)
+            {
+                Font f = allTexts[i] != null ? allTexts[i].font : null;
+                if (f == null) continue;
+                string fn = f.name ?? string.Empty;
+                bool isHandwriting =
+                    fn.IndexOf("Kyobo", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    fn.IndexOf("Hand", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    fn.IndexOf("Paper", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (!isHandwriting)
+                {
+                    if (fn.IndexOf("Busan", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        fn.IndexOf("Noto", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        fn.IndexOf("Pretendard", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        fn.IndexOf("Nanum", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        fn.IndexOf("Malgun", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        return f;
+                    }
+                    if (fallback == null) fallback = f;
+                }
+            }
+
+            if (fallback != null) return fallback;
+
+            Font loaded = Resources.Load<Font>("Fonts/NotoSansKR-Regular");
+            if (loaded != null) return loaded;
+
+            return Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        }
+
+        private void SetFloatingLabelVisible(bool visible)
+        {
+            if (floatingLabelCanvas != null && floatingLabelCanvas.enabled != visible)
+            {
+                floatingLabelCanvas.enabled = visible;
+            }
+            if (floatingLabelRoot != null && floatingLabelRoot.activeSelf != visible)
+            {
+                floatingLabelRoot.SetActive(visible);
             }
         }
     }
