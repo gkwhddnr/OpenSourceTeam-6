@@ -14,6 +14,7 @@ namespace EmployeeVoice
         [SerializeField] private StoreUiSessionController ui;
         [SerializeField] private NpcPopulationController population;
         [SerializeField] private bool enableVisitReviews;
+        [SerializeField] private bool includeCleanlinessInVisitReviews;
         private bool? lastPaused;
         private int lastDay = -1;
         private StoreInventoryManager inventory;
@@ -56,7 +57,7 @@ namespace EmployeeVoice
 
             ui.DayStarted += OnReviewDayStarted;
             ui.AppendDaySettlementDetails += OnSettlementDetails;
-            population.CustomerEntered += reviews.Enter;
+            population.CustomerEntered += OnCustomerEntered;
             population.CustomerExited += OnCustomerExited;
             population.CustomerRemoved += reviews.Discard;
             if (inventory != null)
@@ -76,7 +77,7 @@ namespace EmployeeVoice
             }
             if (population != null)
             {
-                population.CustomerEntered -= reviews.Enter;
+                population.CustomerEntered -= OnCustomerEntered;
                 population.CustomerExited -= OnCustomerExited;
                 population.CustomerRemoved -= reviews.Discard;
             }
@@ -112,6 +113,16 @@ namespace EmployeeVoice
             reviews.Purchase(id, itemTag, seconds);
         }
 
+        private void OnCustomerEntered(int id) => reviews.Enter(id, ReadCurrentDirt());
+
+        private float? ReadCurrentDirt()
+        {
+            if (!includeCleanlinessInVisitReviews || inventory == null) return null;
+            StoreDailyEventsController events = inventory.DailyEventsController;
+            return StoreVisitReviews.DirtScore(inventory.ActiveSpillCount, events.ActiveTrashCount,
+                events.ActiveMessyShelfCount, events.FloodLevel01);
+        }
+
         private void OnCustomerExited(int id, string wantedTag, bool confirmedStockout, CustomerQuestionResult result)
         {
             VisitReply reply = result switch
@@ -121,7 +132,7 @@ namespace EmployeeVoice
                 CustomerQuestionResult.TimedOut => VisitReply.TimedOut,
                 _ => VisitReply.None
             };
-            reviews.Exit(id, wantedTag, confirmedStockout, reply);
+            reviews.Exit(id, wantedTag, confirmedStockout, reply, ReadCurrentDirt());
         }
 
         private void OnSettlementDetails(StringBuilder report)

@@ -86,6 +86,7 @@ namespace EmployeeVoice
         private bool processing;
         private bool recording;
         private bool subscribed;
+        private bool isQuitting;
         private bool transcriptionInFlight;
         private bool inferenceInFlight;
         private long activeMove;
@@ -2784,6 +2785,8 @@ namespace EmployeeVoice
 
         private bool IsCurrent(int request) => this != null && isActiveAndEnabled && request == generation && ui != null && ui.CurrentMode == UiScreenMode.InGame;
 
+        private void OnApplicationQuit() => isQuitting = true;
+
         private void OnDisable()
         {
             CancelEmployeeMistakes();
@@ -2802,7 +2805,8 @@ namespace EmployeeVoice
             activeCleanSpillId = -1;
             StopEmployeeCleaningPhase();
             ClearEmployeePhoneProp(destroyMaterials: true);
-            employeeAnimation?.SetPaused(false);
+            if (!isQuitting && employeeAnimation != null && employeeAnimation.isActiveAndEnabled)
+                employeeAnimation.SetPaused(false);
             generation++;
             personaEvaluationClient?.Dispose();
             personaEvaluationClient = null;

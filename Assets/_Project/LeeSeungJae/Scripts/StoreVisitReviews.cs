@@ -12,6 +12,7 @@ namespace EmployeeVoice
             public string AcquiredTag;
             public float? CheckoutSeconds;
             public bool Purchased;
+            public float? ArrivalDirt;
         }
 
         private readonly Dictionary<int, Visit> openVisits = new();
@@ -19,7 +20,7 @@ namespace EmployeeVoice
         private int day;
         private bool closed;
         private double total;
-        private double checkoutLoss, productLoss, replyLoss;
+        private double checkoutLoss, productLoss, replyLoss, cleanlinessLoss;
 
         public int ReviewCount { get; private set; }
         public double Average => ReviewCount == 0 ? 0d : total / ReviewCount;
@@ -34,14 +35,14 @@ namespace EmployeeVoice
             closed = false;
             openVisits.Clear();
             finishedVisits.Clear();
-            total = checkoutLoss = productLoss = replyLoss = 0d;
+            total = checkoutLoss = productLoss = replyLoss = cleanlinessLoss = 0d;
             ReviewCount = 0;
         }
 
-        public void Enter(int id)
+        public void Enter(int id, float? arrivalDirt = null)
         {
             if (day > 0 && !closed && !finishedVisits.Contains(id))
-                openVisits.TryAdd(id, new Visit());
+                openVisits.TryAdd(id, new Visit { ArrivalDirt = arrivalDirt });
         }
 
         public void Acquired(int id, string itemTag)
@@ -62,7 +63,7 @@ namespace EmployeeVoice
             if (openVisits.Remove(id)) finishedVisits.Add(id);
         }
 
-        public bool Exit(int id, string wantedTag, bool confirmedStockout, VisitReply reply)
+        public bool Exit(int id, string wantedTag, bool confirmedStockout, VisitReply reply, float? departureDirt = null)
         {
             if (!openVisits.Remove(id, out var visit)) return false;
             finishedVisits.Add(id);
@@ -88,6 +89,8 @@ namespace EmployeeVoice
                 Add(0d, 20, ref points, ref weights, ref replyLoss);
 
             if (weights == 0) return false;
+            if (visit.ArrivalDirt is float arrival && departureDirt is float departure)
+                Add(100d - (arrival + departure) / 2d, 15, ref points, ref weights, ref cleanlinessLoss);
             total += points / weights;
             ReviewCount++;
             return true;
@@ -106,15 +109,19 @@ namespace EmployeeVoice
         {
             get
             {
-                double max = Math.Max(checkoutLoss, Math.Max(productLoss, replyLoss));
+                double max = Math.Max(Math.Max(checkoutLoss, productLoss), Math.Max(replyLoss, cleanlinessLoss));
                 if (max == 0d) return "없음";
                 if (max == checkoutLoss) return "결제 지연";
-                return max == productLoss ? "상품 부족" : "상품 안내";
+                if (max == productLoss) return "상품 부족";
+                return max == replyLoss ? "상품 안내" : "매장 청결";
             }
         }
 
         public static double CheckoutScore(float seconds) =>
             100d - 80d * Math.Clamp((seconds - 6d) / 14d, 0d, 1d);
+
+        public static float DirtScore(int spills, int trash, int messyShelves, float floodLevel01) =>
+            Math.Clamp(15f * spills + 10f * trash + 10f * messyShelves + 35f * floodLevel01, 0f, 100f);
 
         public static bool IsStockingMistake(int stress, int fatigue, double roll)
         {

@@ -92,6 +92,16 @@ internal static class Checks
             reviews.CloseDay();
         }
         Check(reviews.ArrivalIntervalFactor == 0.8f, "high reputation speeds the next day");
+
+        reviews.BeginDay(1);
+        reviews.Enter(1, StoreVisitReviews.DirtScore(2, 1, 1, 1f));
+        reviews.Acquired(1, ramen);
+        Check(reviews.Exit(1, ramen, false, VisitReply.None, StoreVisitReviews.DirtScore(1, 0, 0, 0f)) &&
+            Math.Abs(reviews.Average - 250d / 3d) < 0.001d && reviews.MainIssue == "매장 청결",
+            "cleanliness uses both ends of the visit");
+        reviews.Enter(2, 100f);
+        Check(!reviews.Exit(2, null, false, VisitReply.None, 100f), "cleanliness alone does not rate a passerby-style visit");
+        Check(StoreVisitReviews.DirtScore(4, 4, 4, 1f) == 100f, "dirt score is capped");
         Check(StoreVisitReviews.IsStockingMistake(0, 0, .029) &&
             !StoreVisitReviews.IsStockingMistake(0, 0, .03) &&
             StoreVisitReviews.IsStockingMistake(100, 100, .119) &&
