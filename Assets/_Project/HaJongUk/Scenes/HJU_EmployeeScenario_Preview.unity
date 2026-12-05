@@ -3885,6 +3885,7 @@ MonoBehaviour:
   droppedProp: {fileID: 807281743}
   drinkProp: {fileID: 543696546}
   phoneProp: {fileID: 829891092}
+  eventRoster: {fileID: 11400000, guid: a11a20263a5d4cdcaecfd70124f4cb1e, type: 2}
 --- !u!4 &961863557
 Transform:
   m_ObjectHideFlags: 0

@@ -45,7 +45,10 @@ namespace OpenSourceTeam6.Customers.Unity
         StockSlip,
         WalkFall,
         WalkFallRecover,
-        DiningStandUp
+        DiningStandUp,
+        EscortedWalk,
+        FireRecoil,
+        CuffedIdle
     }
 
     public enum AngerGesture { Shout, Finger, Frown, CounterStrike }
@@ -177,8 +180,9 @@ namespace OpenSourceTeam6.Customers.Unity
         {
             var clip = state switch
             {
-                NpcAnimationState.Checkout or NpcAnimationState.DiscardTrash => NpcAnimationState.Idle,
-                NpcAnimationState.CarryTrash => NpcAnimationState.Walk,
+                NpcAnimationState.Checkout or NpcAnimationState.DiscardTrash or NpcAnimationState.FireRecoil
+                    or NpcAnimationState.CuffedIdle => NpcAnimationState.Idle,
+                NpcAnimationState.CarryTrash or NpcAnimationState.EscortedWalk => NpcAnimationState.Walk,
                 _ => state
             };
             return Animator.StringToHash(animator.GetLayerName(BaseLayer) + "." + clip);
@@ -287,6 +291,12 @@ namespace OpenSourceTeam6.Customers.Unity
             float reach = (Vector3.Distance(upperArm.position, forearm.position) +
                            Vector3.Distance(forearm.position, rightHand.position)) * 0.94f;
             ApplyEventLookAndLeftHand();
+            if (shownState == NpcAnimationState.FireRecoil)
+            {
+                float recoil = FireRecoilWeight(interactionProgress);
+                BendTorso(HumanBodyBones.Spine, transform.right, -12f * recoil);
+                BendTorso(HumanBodyBones.Chest, transform.right, -7f * recoil);
+            }
             animator.SetIKRotationWeight(AvatarIKGoal.RightHand, 0f);
             animator.SetIKHintPositionWeight(AvatarIKHint.RightElbow, 0f);
             if (angerGesture is AngerGesture.Finger or AngerGesture.CounterStrike)
@@ -383,6 +393,7 @@ namespace OpenSourceTeam6.Customers.Unity
                     break;
                 case NpcAnimationState.StopGesture:
                 case NpcAnimationState.Surrender:
+                case NpcAnimationState.FireRecoil:
                     PoseRightHand(Quaternion.LookRotation(transform.up, -transform.forward),
                         HumanBodyBones.LastBone, smoothedWeight, openPalm: true);
                     break;
@@ -448,6 +459,11 @@ namespace OpenSourceTeam6.Customers.Unity
                 animator.SetLookAtPosition(lookAt);
                 animator.SetLookAtWeight(0.68f, 0.10f, 0.85f, 0.10f, 0.58f);
             }
+            else if (shownState == NpcAnimationState.FireRecoil && interactionTarget.HasValue)
+            {
+                animator.SetLookAtPosition(interactionTarget.Value);
+                animator.SetLookAtWeight(FireRecoilWeight(progress) * 0.75f, 0f, 0.8f);
+            }
             else if (shownState is NpcAnimationState.Suspicious or NpcAnimationState.ShelfSweep)
             {
                 Vector3 forward = interactionTarget ?? (transform.position + transform.forward * 2f + transform.up * 1.5f);
@@ -462,13 +478,26 @@ namespace OpenSourceTeam6.Customers.Unity
                 return;
 
             animator.SetIKRotationWeight(AvatarIKGoal.LeftHand, 0f);
-            float weight = handsUp || celebration ? RaisedHandWeight(handsUp, progress) : 0f;
+            animator.SetIKHintPositionWeight(AvatarIKHint.LeftElbow, 0f);
+            bool escorted = shownState is NpcAnimationState.CuffedIdle or NpcAnimationState.EscortedWalk;
+            float weight = escorted ? EscortGripWeight(progress) :
+                handsUp || celebration ? RaisedHandWeight(handsUp, progress) : 0f;
             animator.SetIKPositionWeight(AvatarIKGoal.LeftHand, weight);
             if (weight <= 0f)
                 return;
 
             float reach = (Vector3.Distance(leftUpperArm.position, leftForearm.position) +
                            Vector3.Distance(leftForearm.position, leftHand.position)) * 0.9f;
+            if (escorted)
+            {
+                Vector3 wrist = EscortWrist(-transform.right, reach);
+                animator.SetIKPosition(AvatarIKGoal.LeftHand,
+                    leftUpperArm.position + Vector3.ClampMagnitude(wrist - leftUpperArm.position, reach));
+                animator.SetIKHintPositionWeight(AvatarIKHint.LeftElbow, weight);
+                animator.SetIKHintPosition(AvatarIKHint.LeftElbow,
+                    leftUpperArm.position + reach * (-transform.right * 0.5f - transform.up * 0.42f));
+                return;
+            }
             Vector3 lift = RaisedHandDirection(handsUp, -transform.right) * reach;
             animator.SetIKPosition(AvatarIKGoal.LeftHand, leftUpperArm.position + lift);
         }
@@ -538,6 +567,14 @@ namespace OpenSourceTeam6.Customers.Unity
                 case NpcAnimationState.StopGesture:
                     return new HandTarget(shoulder + reach * (transform.forward * 0.65f + transform.up * 0.2f),
                         ReachEnvelope(progress));
+                case NpcAnimationState.EscortedWalk:
+                case NpcAnimationState.CuffedIdle:
+                    return new HandTarget(EscortWrist(transform.right, reach),
+                        EscortGripWeight(progress), guideElbow: true);
+                case NpcAnimationState.FireRecoil:
+                    return new HandTarget(shoulder + reach *
+                        (transform.forward * 0.4f + transform.right * 0.32f + transform.up * 0.48f),
+                        FireRecoilWeight(progress), guideElbow: true);
                 case NpcAnimationState.Surrender:
                 case NpcAnimationState.Confetti:
                     bool surrender = shownState == NpcAnimationState.Surrender;
@@ -581,6 +618,21 @@ namespace OpenSourceTeam6.Customers.Unity
 
         private static float RaisedHandWeight(bool surrender, float progress) =>
             surrender ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, 0.35f, progress)) : ReachEnvelope(progress);
+
+        private Vector3 EscortWrist(Vector3 outward, float reach)
+        {
+            Vector3 center = leftUpperArm != null
+                ? (upperArm.position + leftUpperArm.position) * 0.5f
+                : upperArm.position - transform.right * (reach * 0.33f);
+            return center + reach * (transform.forward * 0.52f + outward * 0.15f - transform.up * 0.56f);
+        }
+
+        private static float EscortGripWeight(float progress) =>
+            Mathf.SmoothStep(0f, 0.92f, Mathf.InverseLerp(0f, 0.3f, progress));
+
+        private static float FireRecoilWeight(float progress) =>
+            Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, 0.22f, progress)) *
+            (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.45f, 1f, progress)));
 
         private static float StockSlipRecoil(float progress) =>
             Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(NpcMistakeMotion.StockReleaseProgress, 0.57f, progress)) *
