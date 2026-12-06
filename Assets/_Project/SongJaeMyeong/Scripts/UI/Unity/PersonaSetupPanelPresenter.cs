@@ -5,9 +5,11 @@ using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using OpenSourceTeam6.Customers.Unity;
 using OpenSourceTeam6.UI.Core;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.Rendering;
 using UnityEngine.UI;
 
 namespace OpenSourceTeam6.UI.Unity
@@ -59,6 +61,18 @@ namespace OpenSourceTeam6.UI.Unity
         private EmployeePersonaSetupData _verifiedPersonaData;
         private KoreanImeInputFieldHelper _nameInputHelper;
         private KoreanImeInputFieldHelper _traitInputHelper;
+
+        private const int PortraitPreviewLayer = 30;
+        private CharacterAppearance _boundEmployeeAppearance;
+        private RawImage _portraitLiveImage;
+        private RenderTexture _portraitRenderTexture;
+        private GameObject _portraitStage;
+        private GameObject _portraitClone;
+        private Camera _portraitCamera;
+        private Transform _portraitHeadBone;
+        private SkinnedMeshRenderer _portraitSkin;
+        private int _lastPortraitSelectionHash = int.MinValue;
+        private int _portraitCameraSyncFrames;
 
         public bool IsVisible => (_panelRoot != null ? _panelRoot : gameObject).activeSelf;
         public bool IsEvaluating => _isEvaluating;
@@ -140,6 +154,8 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 _confirmStartButton.onClick.AddListener(HandleConfirmStartClicked);
             }
+
+            BindAndRefreshEmployeePortrait();
         }
 
         private void OnDisable()
@@ -185,6 +201,21 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 _confirmStartButton.onClick.RemoveListener(HandleConfirmStartClicked);
             }
+
+            UnbindEmployeePortraitEvents();
+            StopPortraitCaptureStage();
+        }
+
+        private void OnDestroy()
+        {
+            UnbindEmployeePortraitEvents();
+            StopPortraitCaptureStage();
+            if (_portraitRenderTexture != null)
+            {
+                _portraitRenderTexture.Release();
+                Destroy(_portraitRenderTexture);
+                _portraitRenderTexture = null;
+            }
         }
 
         private void Update()
@@ -205,6 +236,8 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 KoreanImeInputFieldHelper.SetImeCompositionMode(IMECompositionMode.Off);
             }
+
+            TickEmployeePortraitSync();
         }
 
         private bool IsAnyInputFieldFocused()
@@ -219,6 +252,8 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 CancelPendingEvaluation();
                 KoreanImeInputFieldHelper.ClearAndDisableIme();
+                UnbindEmployeePortraitEvents();
+                StopPortraitCaptureStage();
             }
 
             GameObject target = _panelRoot != null ? _panelRoot : gameObject;
@@ -241,6 +276,7 @@ namespace OpenSourceTeam6.UI.Unity
                     KoreanImeInputFieldHelper.ClearAndDisableIme();
                 }
                 RefreshCounterAndWage();
+                BindAndRefreshEmployeePortrait();
             }
         }
 
@@ -1147,6 +1183,404 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             return replaced;
+        }
+
+        private void BindAndRefreshEmployeePortrait()
+        {
+            if (_portraitImage == null)
+            {
+                Transform targetRoot = _panelRoot != null ? _panelRoot.transform : transform;
+                Transform found = targetRoot.Find("ResumeClipboard/PaperContentArea/PortraitFrameBorder/PortraitPhotoMat/PortraitImage");
+                if (found != null)
+                {
+                    _portraitImage = found.GetComponent<Image>();
+                }
+            }
+
+            if (_portraitImage == null)
+            {
+                return;
+            }
+
+            CharacterAppearance resolved = ResolveEmployeeAppearance();
+            if (_boundEmployeeAppearance != resolved)
+            {
+                UnbindEmployeePortraitEvents();
+                _boundEmployeeAppearance = resolved;
+                if (_boundEmployeeAppearance != null)
+                {
+                    _boundEmployeeAppearance.AppearanceChanged += HandleEmployeeAppearanceChanged;
+                }
+            }
+
+            RebuildEmployeePortraitStage();
+        }
+
+        private void UnbindEmployeePortraitEvents()
+        {
+            if (_boundEmployeeAppearance != null)
+            {
+                _boundEmployeeAppearance.AppearanceChanged -= HandleEmployeeAppearanceChanged;
+                _boundEmployeeAppearance = null;
+            }
+        }
+
+        private void HandleEmployeeAppearanceChanged()
+        {
+            RebuildEmployeePortraitStage();
+        }
+
+        private void StopPortraitCaptureStage()
+        {
+            if (_portraitStage != null)
+            {
+                _portraitStage.SetActive(false);
+                Destroy(_portraitStage);
+                _portraitStage = null;
+            }
+
+            _portraitClone = null;
+            _portraitCamera = null;
+            _portraitHeadBone = null;
+            _portraitSkin = null;
+            _portraitCameraSyncFrames = 0;
+            _lastPortraitSelectionHash = int.MinValue;
+        }
+
+        private void TickEmployeePortraitSync()
+        {
+            if (!IsVisible || _portraitImage == null)
+            {
+                return;
+            }
+
+            if (_boundEmployeeAppearance == null)
+            {
+                CharacterAppearance resolved = ResolveEmployeeAppearance();
+                if (resolved != null)
+                {
+                    _boundEmployeeAppearance = resolved;
+                    _boundEmployeeAppearance.AppearanceChanged += HandleEmployeeAppearanceChanged;
+                }
+            }
+
+            int currentHash = ComputeAppearanceSelectionHash(_boundEmployeeAppearance);
+            if (_portraitStage == null || _portraitClone == null || currentHash != _lastPortraitSelectionHash)
+            {
+                RebuildEmployeePortraitStage();
+            }
+            else if (_portraitCamera != null && _portraitCameraSyncFrames > 0)
+            {
+                _portraitCameraSyncFrames--;
+                UpdatePortraitCameraFraming();
+            }
+        }
+
+        private static int ComputeAppearanceSelectionHash(CharacterAppearance appearance)
+        {
+            if (appearance == null) return 0;
+            int h = 17;
+            h = h * 31 + appearance.SelectedIndex(AppearancePart.Model);
+            h = h * 31 + appearance.SelectedIndex(AppearancePart.Hair);
+            h = h * 31 + appearance.SelectedIndex(AppearancePart.Top);
+            h = h * 31 + appearance.SelectedIndex(AppearancePart.Trousers);
+            return h;
+        }
+
+        private static CharacterAppearance ResolveEmployeeAppearance()
+        {
+            GameObject empObj = GameObject.Find("Demo_Employee_NPC");
+            if (empObj != null)
+            {
+                CharacterAppearance onEmp = empObj.GetComponent<CharacterAppearance>();
+                if (onEmp != null) return onEmp;
+            }
+
+            CharacterAppearance[] all = FindObjectsByType<CharacterAppearance>(FindObjectsInactive.Include);
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (all[i] != null && all[i].IsEmployeeRole)
+                {
+                    return all[i];
+                }
+            }
+
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (all[i] != null && all[i].gameObject.name.IndexOf("Employee", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return all[i];
+                }
+            }
+
+            return null;
+        }
+
+        private static GameObject ResolveEmployeePortraitVisualSource(CharacterAppearance appearance)
+        {
+            if (appearance != null && appearance.ActiveVisual != null)
+            {
+                return appearance.ActiveVisual;
+            }
+
+            GameObject empObj = GameObject.Find("Demo_Employee_NPC");
+            if (empObj != null)
+            {
+                SkinnedMeshRenderer smr = empObj.GetComponentInChildren<SkinnedMeshRenderer>(false);
+                if (smr != null)
+                {
+                    Animator anim = smr.GetComponentInParent<Animator>();
+                    return anim != null ? anim.gameObject : smr.gameObject;
+                }
+            }
+
+            return null;
+        }
+
+        private void EnsurePortraitRawImage()
+        {
+            if (_portraitImage == null) return;
+
+            // CharacterCustomizationPanel과 동일한 기본 RenderTexture 설정(antiAliasing = 1)을 사용해
+            // URP(m_MSAA = 1) 환경에서 MSAA 불일치로 텍스처가 비어 보이는 현상을 방지한다.
+            if (_portraitRenderTexture == null)
+            {
+                _portraitRenderTexture = new RenderTexture(300, 384, 24);
+                _portraitRenderTexture.Create();
+            }
+            else if (!_portraitRenderTexture.IsCreated())
+            {
+                _portraitRenderTexture.Create();
+            }
+
+            Transform container = _portraitImage.transform.parent != null
+                ? _portraitImage.transform.parent
+                : _portraitImage.transform;
+
+            if (_portraitLiveImage == null)
+            {
+                Transform existing = container.Find("EmployeeLivePortrait");
+                if (existing != null)
+                {
+                    _portraitLiveImage = existing.GetComponent<RawImage>();
+                }
+            }
+
+            if (_portraitLiveImage == null)
+            {
+                GameObject rawObj = new GameObject("EmployeeLivePortrait", typeof(RectTransform), typeof(RawImage));
+                rawObj.transform.SetParent(container, false);
+                _portraitLiveImage = rawObj.GetComponent<RawImage>();
+            }
+
+            RectTransform srcRect = _portraitImage.rectTransform;
+            RectTransform dstRect = _portraitLiveImage.rectTransform;
+            if (container == _portraitImage.transform.parent)
+            {
+                dstRect.anchorMin = srcRect.anchorMin;
+                dstRect.anchorMax = srcRect.anchorMax;
+                dstRect.pivot = srcRect.pivot;
+                dstRect.anchoredPosition = srcRect.anchoredPosition;
+                dstRect.sizeDelta = srcRect.sizeDelta;
+                dstRect.localScale = Vector3.one;
+                dstRect.SetSiblingIndex(_portraitImage.transform.GetSiblingIndex() + 1);
+            }
+            else
+            {
+                dstRect.anchorMin = Vector2.zero;
+                dstRect.anchorMax = Vector2.one;
+                dstRect.offsetMin = Vector2.zero;
+                dstRect.offsetMax = Vector2.zero;
+                dstRect.localScale = Vector3.one;
+            }
+
+            _portraitLiveImage.texture = _portraitRenderTexture;
+            _portraitLiveImage.uvRect = new Rect(0f, 0f, 1f, 1f);
+            _portraitLiveImage.color = Color.white;
+            _portraitLiveImage.raycastTarget = false;
+            _portraitLiveImage.enabled = true;
+            _portraitImage.enabled = false;
+        }
+
+        private void RebuildEmployeePortraitStage()
+        {
+            if (!isActiveAndEnabled || !IsVisible || _portraitImage == null)
+            {
+                return;
+            }
+
+            CharacterAppearance appearance = _boundEmployeeAppearance != null
+                ? _boundEmployeeAppearance
+                : ResolveEmployeeAppearance();
+            GameObject visualSource = ResolveEmployeePortraitVisualSource(appearance);
+            if (visualSource == null)
+            {
+                return;
+            }
+
+            StopPortraitCaptureStage();
+            EnsurePortraitRawImage();
+
+            // 이력서 화면이 열려 있는 동안만 전용 레이어(30) 카메라가 RenderTexture를 실시간 유지한다.
+            // (OnDisable / SetVisible(false) / OnDestroy 시 즉시 파괴되어 인게임 부하 0 유지)
+            _portraitStage = new GameObject("ResumeEmployeePortraitStage");
+            _portraitStage.transform.position = new Vector3(0f, -2100f, 0f);
+
+            GameObject staging = new GameObject("PortraitModelStaging");
+            staging.transform.SetParent(_portraitStage.transform, false);
+            staging.SetActive(false);
+
+            _portraitClone = Instantiate(visualSource, staging.transform, false);
+            _portraitClone.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+
+            foreach (Behaviour b in _portraitClone.GetComponentsInChildren<Behaviour>(true))
+            {
+                if (b != null && !(b is Animator))
+                {
+                    b.enabled = false;
+                }
+            }
+
+            foreach (Collider col in _portraitClone.GetComponentsInChildren<Collider>(true))
+            {
+                if (col != null) col.enabled = false;
+            }
+
+            foreach (Rigidbody rb in _portraitClone.GetComponentsInChildren<Rigidbody>(true))
+            {
+                if (rb != null) rb.isKinematic = true;
+            }
+
+            _portraitSkin = _portraitClone.GetComponentInChildren<SkinnedMeshRenderer>(true);
+            if (_portraitSkin != null)
+            {
+                _portraitSkin.shadowCastingMode = ShadowCastingMode.Off;
+                _portraitSkin.updateWhenOffscreen = true;
+                if (appearance != null)
+                {
+                    appearance.ApplyCurrentSelectionTo(_portraitClone, forceVisibleShadows: false);
+                }
+            }
+
+            foreach (Transform tr in _portraitClone.GetComponentsInChildren<Transform>(true))
+            {
+                if (tr != null) tr.gameObject.layer = PortraitPreviewLayer;
+            }
+
+            foreach (Renderer r in _portraitClone.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r != null)
+                {
+                    r.enabled = true;
+                    r.shadowCastingMode = ShadowCastingMode.Off;
+                }
+            }
+
+            _portraitClone.SetActive(true);
+            _portraitClone.transform.SetParent(_portraitStage.transform, false);
+            Destroy(staging);
+
+            Animator anim = _portraitClone.GetComponentInChildren<Animator>(true);
+            if (anim != null)
+            {
+                anim.applyRootMotion = false;
+                anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                anim.enabled = true;
+            }
+
+            _portraitHeadBone = ResolvePortraitHeadBone(_portraitClone, anim);
+
+            GameObject camObj = new GameObject("PortraitCamera", typeof(Camera));
+            camObj.transform.SetParent(_portraitStage.transform, false);
+            _portraitCamera = camObj.GetComponent<Camera>();
+            _portraitCamera.clearFlags = CameraClearFlags.SolidColor;
+            _portraitCamera.backgroundColor = new Color(0.84f, 0.89f, 0.94f, 1f);
+            _portraitCamera.cullingMask = 1 << PortraitPreviewLayer;
+            _portraitCamera.orthographic = true;
+            _portraitCamera.orthographicSize = 0.31f;
+            _portraitCamera.nearClipPlane = 0.1f;
+            _portraitCamera.farClipPlane = 8f;
+            _portraitCamera.allowMSAA = false;
+            _portraitCamera.targetTexture = _portraitRenderTexture;
+
+            GameObject keyLightObj = new GameObject("PortraitKeyLight", typeof(Light));
+            keyLightObj.transform.SetParent(_portraitStage.transform, false);
+            keyLightObj.transform.localPosition = new Vector3(0.75f, 2.25f, 2.4f);
+            Light keyLight = keyLightObj.GetComponent<Light>();
+            keyLight.type = LightType.Point;
+            keyLight.color = new Color(1.00f, 0.98f, 0.95f, 1f);
+            keyLight.shadows = LightShadows.None;
+            keyLight.cullingMask = 1 << PortraitPreviewLayer;
+            keyLight.range = 8f;
+            keyLight.intensity = 5.5f;
+
+            GameObject fillLightObj = new GameObject("PortraitFillLight", typeof(Light));
+            fillLightObj.transform.SetParent(_portraitStage.transform, false);
+            fillLightObj.transform.localPosition = new Vector3(-0.80f, 1.70f, 2.1f);
+            Light fillLight = fillLightObj.GetComponent<Light>();
+            fillLight.type = LightType.Point;
+            fillLight.color = new Color(0.92f, 0.96f, 1.00f, 1f);
+            fillLight.shadows = LightShadows.None;
+            fillLight.cullingMask = 1 << PortraitPreviewLayer;
+            fillLight.range = 8f;
+            fillLight.intensity = 2.4f;
+
+            _lastPortraitSelectionHash = ComputeAppearanceSelectionHash(appearance);
+            _portraitCameraSyncFrames = 3;
+            UpdatePortraitCameraFraming();
+        }
+
+        private static Transform ResolvePortraitHeadBone(GameObject clone, Animator anim)
+        {
+            if (anim != null && anim.isHuman)
+            {
+                Transform humanHead = anim.GetBoneTransform(HumanBodyBones.Head);
+                if (humanHead != null) return humanHead;
+            }
+
+            if (clone != null)
+            {
+                foreach (Transform tr in clone.GetComponentsInChildren<Transform>(true))
+                {
+                    if (tr != null && (tr.name == "Head_M" || tr.name == "Head"))
+                    {
+                        return tr;
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        private void UpdatePortraitCameraFraming()
+        {
+            if (_portraitStage == null || _portraitCamera == null)
+            {
+                return;
+            }
+
+            Vector3 headLocalFocus = new Vector3(0f, 1.56f, 0f);
+            if (_portraitHeadBone != null)
+            {
+                Vector3 localBone = _portraitStage.transform.InverseTransformPoint(_portraitHeadBone.position);
+                if (localBone.y >= 0.8f && localBone.y <= 2.3f)
+                {
+                    headLocalFocus = new Vector3(localBone.x, localBone.y + 0.04f, localBone.z);
+                }
+            }
+            else if (_portraitSkin != null)
+            {
+                Bounds b = _portraitSkin.bounds;
+                Vector3 localTop = _portraitStage.transform.InverseTransformPoint(new Vector3(b.center.x, b.max.y - 0.24f, b.center.z));
+                if (localTop.y >= 0.8f && localTop.y <= 2.3f)
+                {
+                    headLocalFocus = localTop;
+                }
+            }
+
+            _portraitCamera.transform.SetLocalPositionAndRotation(
+                headLocalFocus + Vector3.forward * 3.2f,
+                Quaternion.LookRotation(Vector3.back, Vector3.up));
         }
     }
 

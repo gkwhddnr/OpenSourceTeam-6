@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Text;
+using OpenSourceTeam6.Customers.Demo;
 using OpenSourceTeam6.Customers.Unity;
 using OpenSourceTeam6.UI.Core;
 using UnityEngine;
@@ -229,6 +230,7 @@ namespace OpenSourceTeam6.UI.Unity
             public Vector3 CounterStandPos;
             public bool PickedUpItemProp;
             public float StaffCheckoutTimer;
+            public float CheckoutPatienceSeconds;
             public GameObject NpcRoot;
             public NpcCharacterAnimation Animation;
             public AudioSource EatAudioSource;
@@ -292,29 +294,29 @@ namespace OpenSourceTeam6.UI.Unity
         [SerializeField, Min(5f)] private float autoEventMaxIntervalSeconds = 28f;
         [SerializeField, Min(1.5f)] private float playerInteractDistance = 3.2f;
 
-        [Header("Base Timers & Penalties (Scaled by Day 7 Auditor)")]
+        [Header("Base Timers & Reputation Penalties (Scaled by Day 7 Auditor)")]
         [SerializeField] private float cigaretteOrderLimitSeconds = 25f;
         [SerializeField] private int cigaretteRewardWon = 4500;
-        [SerializeField] private int cigaretteFailPenaltyWon = 1500;
+        [SerializeField, Min(1f)] private float cigaretteFailReputationPenalty = 12f;
 
         [SerializeField] private float diningEatDurationSeconds = 7.5f;
         [SerializeField] private float trashGraceSeconds = 20f;
         [SerializeField] private float trashPenaltyIntervalSeconds = 12f;
-        [SerializeField] private int trashPenaltyWon = 500;
+        [SerializeField, Min(1f)] private float trashReputationPenalty = 5f;
 
         [SerializeField] private float messyShelfGraceSeconds = 20f;
         [SerializeField] private float messyShelfPenaltyIntervalSeconds = 12f;
-        [SerializeField] private int messyShelfPenaltyWon = 1200;
+        [SerializeField, Min(1f)] private float messyShelfReputationPenalty = 8f;
         [SerializeField, Min(1f)] private float messyShelfCleanHoldSeconds = 3.5f;
 
         [SerializeField] private float rainStormDurationSeconds = 26f;
         [SerializeField] private float floodRisePerSecond = 0.055f;
         [SerializeField] private float floodDrainHoldPerSecond = 0.36f;
         [SerializeField] private float floodCustomerEvictThreshold = 0.75f;
-        [SerializeField] private int floodPenaltyWon = 800;
+        [SerializeField, Min(1f)] private float floodReputationPenalty = 8f;
 
         [SerializeField] private float shoplifterLimitSeconds = 13f;
-        [SerializeField] private int shoplifterEscapePenaltyWon = 3500;
+        [SerializeField, Min(1f)] private float shoplifterEscapeReputationPenalty = 18f;
         [SerializeField] private float arsonistLimitSeconds = 18f;
 
         private StoreInventoryManager inventoryManager;
@@ -396,18 +398,28 @@ namespace OpenSourceTeam6.UI.Unity
         private GameObject arsonistObj;
         private NpcCharacterAnimation arsonistAnim;
         private GameObject arsonistFlameRoot;
+        private GameObject arsonistGasCanRoot;
+        private Transform arsonistGasSpoutTip;
+        private GameObject arsonistGasStreamObj;
+        private GameObject arsonistGasPuddleObj;
+        private bool arsonistGasPouringActive;
+        private float arsonistPourElapsed;
         private Vector3[] arsonistPathCorners;
         private int arsonistPathCornerIndex;
         private float arsonistRemainingSeconds;
 
         // Day 6-B Police arrest & escort + 112 Keypad Modal
-        private const float PoliceArrestDurationSeconds = 1.65f;
+        private const float PoliceArrestDurationSeconds = 2.65f;
+        private const float PoliceCuffStartSeconds = 1.10f;
+        private const float PoliceCuffSnapSeconds = 1.75f;
         private GameObject policeOfficerObj;
         private NpcCharacterAnimation policeOfficerAnim;
         private Vector3[] policePathCorners;
         private int policePathCornerIndex;
         private bool policePlayedDoorEnterChime;
         private bool policePlayedDoorExitChime;
+        private bool policeHandcuffsSnapped;
+        private EscortHandcuffs arsonistHandcuffs;
 
         private GameObject emergencyKeypadCanvasObj;
         private GameObject emergencyKeypadModalRootObj;
@@ -599,6 +611,7 @@ namespace OpenSourceTeam6.UI.Unity
         private void OnDestroy()
         {
             CloseEmergencyPhoneKeypad(playCloseSfx: false);
+            ReleaseArsonistHandcuffs();
             if (employeeDialToneCoroutine != null)
             {
                 StopCoroutine(employeeDialToneCoroutine);
@@ -687,6 +700,12 @@ namespace OpenSourceTeam6.UI.Unity
             TickEmergencyPhoneKeypad();
             TickHqAuditor(dt);
             UpdateAlertBanner();
+        }
+
+        private void LateUpdate()
+        {
+            arsonistHandcuffs?.UpdatePose();
+            SyncArsonistGasCanToHandPose(Time.deltaTime);
         }
 
         private void SetAllEventAnimationsPaused(bool paused)
@@ -1070,7 +1089,7 @@ namespace OpenSourceTeam6.UI.Unity
                     string brand = requestedCigaretteIndex >= 0 && requestedCigaretteIndex < CigaretteBrandNames.Length
                         ? CigaretteBrandNames[requestedCigaretteIndex]
                         : "담배";
-                    int penalty = ApplyEventPenalty(cigaretteFailPenaltyWon);
+                    float repPenalty = ApplyEventReputationPenalty("담배 응대 실패", cigaretteFailReputationPenalty);
                     hasCigaretteOrder = false;
                     playerHeldCigaretteIndex = -1;
                     DisableEventInteractCollider(cigaretteCustomerObj);
@@ -1084,7 +1103,7 @@ namespace OpenSourceTeam6.UI.Unity
                     NotifyFeedback(
                         CommandFeedbackKind.SystemOrMoveError,
                         "CIGARETTE_TIMEOUT",
-                        $"[담배 판매 실패] '{brand}' 응대 시간 초과! 손님이 화를 내며 나갑니다. (매출 -{penalty:N0}원)");
+                        $"[담배 판매 실패] '{brand}' 응대 시간 초과! 손님이 화를 내며 나갑니다. (매장 평가 -{repPenalty:0.#}점)");
                     break;
                 }
 
@@ -1465,6 +1484,7 @@ namespace OpenSourceTeam6.UI.Unity
                             diner.Phase = DiningCustomerPhase.WaitingCheckout;
                             diner.PhaseTimer = 0f;
                             diner.StaffCheckoutTimer = 0f;
+                            diner.CheckoutPatienceSeconds = UnityEngine.Random.Range(5f, 8f);
 
                             Vector3 counterLookPos = new Vector3(diner.CounterStandPos.x, 1.30f, -2.45f);
                             RotateYawToward(diner.NpcRoot.transform, counterLookPos, 999f);
@@ -1502,7 +1522,15 @@ namespace OpenSourceTeam6.UI.Unity
                             if (diner.StaffCheckoutTimer >= StaffDiningCheckoutSeconds)
                             {
                                 CompleteDiningCustomerCheckout(diner, byEmployee: true);
+                                break;
                             }
+                        }
+
+                        if (!diner.CheckoutCommitted &&
+                            diner.CheckoutPatienceSeconds > 0f &&
+                            diner.PhaseTimer >= diner.CheckoutPatienceSeconds)
+                        {
+                            AbandonDiningCustomerCheckout(diner);
                         }
                         break;
                     }
@@ -1662,6 +1690,40 @@ namespace OpenSourceTeam6.UI.Unity
                     }
                 }
             }
+        }
+
+        private void AbandonDiningCustomerCheckout(ActiveDiningCustomer diner)
+        {
+            if (diner == null || diner.NpcRoot == null || diner.CheckoutCommitted) return;
+
+            DisableEventInteractCollider(diner.NpcRoot);
+            if (!string.IsNullOrEmpty(diner.PickedItemId))
+            {
+                inventoryManager?.ReturnEventPickedShelfItem(diner.PickedItemId, diner.HiddenShelfVisual);
+                diner.PickedItemId = null;
+                diner.HiddenShelfVisual = null;
+            }
+            if (diner.CarriedItemRoot != null)
+            {
+                Destroy(diner.CarriedItemRoot);
+                diner.CarriedItemRoot = null;
+            }
+
+            float waitedSeconds = diner.PhaseTimer;
+            float repPenalty = ApplyEventReputationPenalty("계산 대기 이탈", 10f);
+            uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionComplain);
+            NotifyFeedback(
+                CommandFeedbackKind.SystemOrMoveError,
+                "DINING_CHECKOUT_TIMEOUT",
+                $"[계산 대기 이탈] 취식 손님이 {waitedSeconds:0.#}초간 계산을 기다리다 그냥 나갔습니다! (매장 평가 -{repPenalty:0.#}점)",
+                playSfx: false);
+
+            Vector3 currentPos = diner.NpcRoot.transform.position;
+            diner.PathCorners = ComputeExitPath(currentPos);
+            diner.PathCornerIndex = 0;
+            diner.Phase = DiningCustomerPhase.Leaving;
+            diner.PhaseTimer = 0f;
+            diner.Animation?.Show(NpcAnimationState.Walk);
         }
 
         private void BeginDiningCustomerExit(ActiveDiningCustomer diner)
@@ -2023,12 +2085,12 @@ namespace OpenSourceTeam6.UI.Unity
                 if (spot.AgeSeconds < spot.NextPenaltyAt) continue;
 
                 spot.NextPenaltyAt += interval;
-                int penalty = ApplyEventPenalty(trashPenaltyWon);
+                float repPenalty = ApplyEventReputationPenalty("취식 쓰레기 방치", trashReputationPenalty);
                 uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionComplain);
                 NotifyFeedback(
                     CommandFeedbackKind.SystemOrMoveError,
                     "TRASH_PENALTY",
-                    $"[취식 쓰레기 방치] 테이블 쓰레기 미처리로 매출 -{penalty:N0}원 차감!");
+                    $"[취식 쓰레기 방치] 테이블 쓰레기 미처리로 매장 평가가 하락했습니다! (매장 평가 -{repPenalty:0.#}점)");
             }
         }
 
@@ -2945,12 +3007,12 @@ namespace OpenSourceTeam6.UI.Unity
                 if (isHoldingThis || mess.AgeSeconds < mess.NextPenaltyAt) continue;
 
                 mess.NextPenaltyAt += interval;
-                int penalty = ApplyEventPenalty(messyShelfPenaltyWon);
+                float repPenalty = ApplyEventReputationPenalty("매대 난장판 방치", messyShelfReputationPenalty);
                 uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionComplain);
                 NotifyFeedback(
                     CommandFeedbackKind.SystemOrMoveError,
                     "MESSY_SHELF_PENALTY",
-                    $"[매대 난장판 방치] {mess.ShelfLabel} 미정리로 매출 -{penalty:N0}원 차감!");
+                    $"[매대 난장판 방치] {mess.ShelfLabel} 미정리로 매장 평가가 하락했습니다! (매장 평가 -{repPenalty:0.#}점)");
             }
         }
 
@@ -3125,11 +3187,11 @@ namespace OpenSourceTeam6.UI.Unity
                 if (floodPenaltyTickTimer >= tickInterval)
                 {
                     floodPenaltyTickTimer = 0f;
-                    int penalty = ApplyEventPenalty(floodPenaltyWon);
+                    float repPenalty = ApplyEventReputationPenalty("침수 방치", floodReputationPenalty);
                     NotifyFeedback(
                         CommandFeedbackKind.SystemOrMoveError,
                         "FLOOD_PENALTY",
-                        $"[침수 영업 중단] 수위 {Mathf.RoundToInt(floodLevel01 * 100f)}%! 손님이 들어오지 못해 매출 -{penalty:N0}원 손실!");
+                        $"[침수 영업 중단] 수위 {Mathf.RoundToInt(floodLevel01 * 100f)}%! 손님이 들어오지 못해 매장 평가가 하락했습니다! (매장 평가 -{repPenalty:0.#}점)");
                 }
             }
             else
@@ -3413,13 +3475,13 @@ namespace OpenSourceTeam6.UI.Unity
 
                     if (escapedDoor || shoplifterRemainingSeconds <= 0f)
                     {
-                        int penalty = ApplyEventPenalty(shoplifterEscapePenaltyWon);
+                        float repPenalty = ApplyEventReputationPenalty("도둑 도주", shoplifterEscapeReputationPenalty);
                         ClearShoplifter();
                         uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionRefuseOrCrisis);
                         NotifyFeedback(
                             CommandFeedbackKind.SystemOrMoveError,
                             "SHOPLIFTER_ESCAPED",
-                            $"[도둑 도주!] 도둑이 문 밖으로 달아났습니다! 도난 피해로 매출 -{penalty:N0}원 손실!");
+                            $"[도둑 도주!] 도둑이 문 밖으로 달아났습니다! 매장 보안 미흡으로 평가가 하락했습니다! (매장 평가 -{repPenalty:0.#}점)");
                     }
                     break;
                 }
@@ -3550,16 +3612,18 @@ namespace OpenSourceTeam6.UI.Unity
             hasArsonist = false;
             arsonistPhase = ArsonistPhase.EnteringStore;
             arsonistPhaseTimer = 0f;
+            arsonistPourElapsed = 0f;
             arsonistRemainingSeconds = DailyEventRules.ComputeEffectiveTimeLimitSeconds(arsonistLimitSeconds, isAuditorActive);
             arsonistPathCorners = ComputeEntrancePath(spawnOutside, threatPos);
             arsonistPathCornerIndex = 0;
             arsonistAnim?.Show(NpcAnimationState.Run);
+            AttachArsonistGasCanProp();
 
             uiController?.AudioPlayer?.PlaySfx(StoreSfxId.StoreDoorChime);
             NotifyFeedback(
                 CommandFeedbackKind.SystemOrMoveError,
                 "ARSONIST_ENTER",
-                "[6일차 긴급!] 수상한 인물이 매장 안으로 뛰어들어오고 있습니다!");
+                "[6일차 긴급!] 기름통을 든 수상한 인물이 매장 안으로 뛰어들어오고 있습니다!");
             return true;
         }
 
@@ -3586,6 +3650,7 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     Destroy(policeOfficerObj);
                     policeOfficerObj = null;
+                    ReleaseArsonistHandcuffs();
                     policeOfficerAnim = null;
                 }
                 hasArsonist = false;
@@ -3606,24 +3671,27 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     arsonistAnim?.Show(NpcAnimationState.Run);
                     bool arrived = AdvanceAlongCorners(arsonistObj.transform, arsonistPathCorners, ref arsonistPathCornerIndex, 2.75f, dt);
+                    UpdateArsonistGasPourVisual(pouring: false, dt: dt);
                     if (arrived || arsonistPhaseTimer >= 12f)
                     {
                         arsonistPhase = ArsonistPhase.Threatening;
                         arsonistPhaseTimer = 0f;
+                        arsonistPourElapsed = 0f;
                         hasArsonist = true;
                         arsonistRemainingSeconds = DailyEventRules.ComputeEffectiveTimeLimitSeconds(arsonistLimitSeconds, isAuditorActive);
 
-                        Vector3 counterLookPos = new Vector3(-5.2f, 1.35f, -2.0f);
+                        Vector3 counterLookPos = new Vector3(-5.2f, 0.30f, -2.0f);
                         RotateYawToward(arsonistObj.transform, counterLookPos, 999f);
-                        ShowPreferredAnimation(arsonistAnim, NpcAnimationState.Warn, NpcAnimationState.Anger, counterLookPos);
+                        UpdateArsonistGasPourVisual(pouring: true, dt: 0f);
+                        ShowPreferredAnimation(arsonistAnim, NpcAnimationState.CleanTable, NpcAnimationState.DiscardTrash, counterLookPos, 0.50f);
                         if (badgeTr != null) badgeTr.gameObject.SetActive(true);
-                        arsonistFlameRoot = BuildArsonistFlamesVisual(arsonistObj.transform);
+                        EnsureArsonistGasPuddleSpawned();
 
                         uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionRefuseOrCrisis);
                         NotifyFeedback(
                             CommandFeedbackKind.SystemOrMoveError,
                             "ARSONIST_ALERT",
-                            $"[6일차 긴급! 방화범 침입] {Mathf.CeilToInt(arsonistRemainingSeconds)}초 안에 카운터 전화기 [E] → 112 입력 또는 알바에게 '신고해/경찰 불러' 지시! 실패 시 방화범 엔딩!");
+                            $"[6일차 긴급! 방화범 침입] 매장에 기름을 붓고 있습니다! {Mathf.CeilToInt(arsonistRemainingSeconds)}초 안에 카운터 전화기 [E] → 112 입력 또는 알바에게 '신고해/경찰 불러' 지시!");
                     }
                     break;
                 }
@@ -3631,16 +3699,20 @@ namespace OpenSourceTeam6.UI.Unity
                 case ArsonistPhase.Threatening:
                 {
                     arsonistRemainingSeconds -= dt;
-                    Vector3 counterLookPos = new Vector3(-5.2f, 1.35f, -2.0f);
-                    RotateYawToward(arsonistObj.transform, counterLookPos, 240f * dt);
-                    ShowPreferredAnimation(arsonistAnim, NpcAnimationState.Warn, NpcAnimationState.Anger, counterLookPos);
+                    arsonistPourElapsed += dt;
 
-                    if (arsonistFlameRoot != null)
-                    {
-                        float pulse = 0.85f + Mathf.Sin(Time.unscaledTime * 16f) * 0.22f;
-                        arsonistFlameRoot.transform.localScale = new Vector3(1f, pulse, 1f);
-                        arsonistFlameRoot.transform.Rotate(0f, 120f * dt, 0f);
-                    }
+                    // 바닥 좌우로 휘발유를 뿌리는 대체 모션(CleanTable / DiscardTrash) + 기울어진 빨간 기름통·기름 줄기·확산 웅덩이 연출
+                    float sway = Mathf.Sin(arsonistPourElapsed * 2.15f);
+                    Vector3 baseForward = new Vector3(-5.2f, 0.25f, -2.0f) - arsonistObj.transform.position;
+                    baseForward.y = 0f;
+                    Vector3 forwardDir = baseForward.sqrMagnitude > 0.01f ? baseForward.normalized : Vector3.back;
+                    Vector3 rightDir = Vector3.Cross(Vector3.up, forwardDir).normalized;
+                    Vector3 pourTarget = arsonistObj.transform.position + forwardDir * 0.72f + rightDir * (sway * 0.42f) + Vector3.up * 0.26f;
+
+                    RotateYawToward(arsonistObj.transform, pourTarget, 165f * dt);
+                    float pourProgress = 0.44f + 0.14f * (0.5f + 0.5f * Mathf.Sin(arsonistPourElapsed * 3.1f));
+                    ShowPreferredAnimation(arsonistAnim, NpcAnimationState.CleanTable, NpcAnimationState.DiscardTrash, pourTarget, pourProgress);
+                    UpdateArsonistGasPourVisual(pouring: true, dt: dt);
 
                     if (arsonistRemainingSeconds > 0f) return;
 
@@ -3682,28 +3754,33 @@ namespace OpenSourceTeam6.UI.Unity
                     {
                         arsonistAnim?.Show(NpcAnimationState.Walk);
                         AdvanceAlongCorners(arsonistObj.transform, arsonistPathCorners, ref arsonistPathCornerIndex, 2.0f, dt);
+                        UpdateArsonistGasPourVisual(pouring: false, dt: dt);
+                    }
+                    else if (distToArsonist > 3.6f)
+                    {
+                        arsonistPourElapsed += dt;
+                        float sway = Mathf.Sin(arsonistPourElapsed * 2.15f);
+                        Vector3 pourTarget = arsonistObj.transform.position + arsonistObj.transform.forward * 0.72f +
+                                             arsonistObj.transform.right * (sway * 0.35f) + Vector3.up * 0.26f;
+                        float pourProgress = 0.44f + 0.14f * (0.5f + 0.5f * Mathf.Sin(arsonistPourElapsed * 3.1f));
+                        ShowPreferredAnimation(arsonistAnim, NpcAnimationState.CleanTable, NpcAnimationState.DiscardTrash, pourTarget, pourProgress);
+                        UpdateArsonistGasPourVisual(pouring: true, dt: dt);
                     }
                     else
                     {
-                        Vector3 lookTarget = distToArsonist <= 4.2f
-                            ? policeOfficerObj.transform.position + Vector3.up * 1.35f
-                            : new Vector3(-5.2f, 1.35f, -2.0f);
-                        RotateYawToward(arsonistObj.transform, lookTarget, 300f * dt);
-                        ShowPreferredAnimation(arsonistAnim, NpcAnimationState.Warn, NpcAnimationState.Anger, lookTarget);
-                    }
-
-                    if (arsonistFlameRoot != null)
-                    {
-                        float pulse = 0.85f + Mathf.Sin(Time.unscaledTime * 16f) * 0.20f;
-                        arsonistFlameRoot.transform.localScale = new Vector3(1f, pulse, 1f);
-                        arsonistFlameRoot.transform.Rotate(0f, 110f * dt, 0f);
+                        Vector3 lookTarget = policeOfficerObj.transform.position + Vector3.up * 1.35f;
+                        RotateYawToward(arsonistObj.transform, lookTarget, 340f * dt);
+                        ShowPreferredAnimation(arsonistAnim, NpcAnimationState.Suspicious, NpcAnimationState.Warn, lookTarget, 0.5f);
+                        UpdateArsonistGasPourVisual(pouring: false, dt: dt);
                     }
 
                     if (policeArrived || distToArsonist <= 1.35f || arsonistPhaseTimer >= 10f)
                     {
                         arsonistPhase = ArsonistPhase.PoliceArresting;
                         arsonistPhaseTimer = 0f;
+                        policeHandcuffsSnapped = false;
 
+                        DestroyArsonistGasCanProp();
                         if (arsonistFlameRoot != null)
                         {
                             Destroy(arsonistFlameRoot);
@@ -3714,11 +3791,18 @@ namespace OpenSourceTeam6.UI.Unity
                             badgeTr.gameObject.SetActive(false);
                         }
 
+                        if (arsonistHandcuffs == null && arsonistAnim != null)
+                        {
+                            EnsureStaticPropsCreated();
+                            arsonistHandcuffs = new EscortHandcuffs(propsRoot != null ? propsRoot : transform, arsonistAnim);
+                            arsonistHandcuffs.SetVisible(false);
+                        }
+
                         uiController?.AudioPlayer?.PlaySfx(StoreSfxId.WorkTaskComplete, 0.95f);
                         NotifyFeedback(
                             CommandFeedbackKind.Accepted,
                             "POLICE_ARREST",
-                            "[경찰 검거!] 출동한 경찰관이 방화범을 제압했습니다! 매장 밖으로 연행합니다.");
+                            "[경찰 검거!] 출동한 경찰관이 방화범을 제압해 수갑을 채웁니다!");
                     }
                     break;
                 }
@@ -3731,18 +3815,57 @@ namespace OpenSourceTeam6.UI.Unity
                         break;
                     }
 
-                    float progress = Mathf.Clamp01(arsonistPhaseTimer / PoliceArrestDurationSeconds);
-                    Vector3 arsonistHead = arsonistObj.transform.position + Vector3.up * 1.35f;
-                    Vector3 policeHead = policeOfficerObj.transform.position + Vector3.up * 1.35f;
+                    Vector3 arsonistPos = arsonistObj.transform.position;
+                    Vector3 policePos = policeOfficerObj.transform.position;
+                    Vector3 arsonistHead = arsonistPos + Vector3.up * 1.35f;
+                    Vector3 policeHead = policePos + Vector3.up * 1.35f;
 
                     RotateYawToward(policeOfficerObj.transform, arsonistHead, 420f * dt);
                     RotateYawToward(arsonistObj.transform, policeHead, 420f * dt);
 
-                    ShowPreferredAnimation(policeOfficerAnim, NpcAnimationState.StopGesture, NpcAnimationState.Warn, arsonistHead, progress);
-                    ShowPreferredAnimation(arsonistAnim, NpcAnimationState.Surrender, NpcAnimationState.Wait, policeHead, progress);
+                    if (arsonistPhaseTimer < PoliceCuffStartSeconds)
+                    {
+                        // 1단계: 경찰 제지 제스처(StopGesture) + 방화범 양손 항복(Surrender)
+                        float p = Mathf.Clamp01(arsonistPhaseTimer / PoliceCuffStartSeconds);
+                        ShowPreferredAnimation(policeOfficerAnim, NpcAnimationState.StopGesture, NpcAnimationState.Warn, arsonistHead, Mathf.Min(p, 0.62f));
+                        ShowPreferredAnimation(arsonistAnim, NpcAnimationState.Surrender, NpcAnimationState.Wait, policeHead, p);
+                    }
+                    else
+                    {
+                        // 2단계: 경찰이 한 걸음 다가가 방화범 양손목에 수갑 채우기 (CuffedIdle + Handoff + EscortHandcuffs)
+                        Vector3 toPolice = policePos - arsonistPos;
+                        toPolice.y = 0f;
+                        float dist = toPolice.magnitude;
+                        if (dist > 0.78f && toPolice.sqrMagnitude > 0.001f)
+                        {
+                            Vector3 stepDir = -toPolice.normalized;
+                            float moveDist = Mathf.Min(dist - 0.74f, 1.45f * dt);
+                            policeOfficerObj.transform.position = new Vector3(
+                                policePos.x + stepDir.x * moveDist,
+                                0f,
+                                policePos.z + stepDir.z * moveDist);
+                        }
+
+                        float cuffT = Mathf.Clamp01((arsonistPhaseTimer - PoliceCuffStartSeconds) / (PoliceArrestDurationSeconds - PoliceCuffStartSeconds));
+                        Vector3 wristContact = arsonistPos + arsonistObj.transform.forward * 0.24f + Vector3.up * 1.00f;
+                        ShowPreferredAnimation(arsonistAnim, NpcAnimationState.CuffedIdle, NpcAnimationState.Wait, policeHead, cuffT);
+                        ShowPreferredAnimation(policeOfficerAnim, NpcAnimationState.Handoff, NpcAnimationState.StopGesture, wristContact, cuffT);
+
+                        if (!policeHandcuffsSnapped && arsonistPhaseTimer >= PoliceCuffSnapSeconds)
+                        {
+                            policeHandcuffsSnapped = true;
+                            arsonistHandcuffs?.SetVisible(true);
+                            uiController?.AudioPlayer?.PlaySfx(StoreSfxId.CheckoutClick, 0.85f);
+                        }
+                    }
 
                     if (arsonistPhaseTimer >= PoliceArrestDurationSeconds)
                     {
+                        if (!policeHandcuffsSnapped)
+                        {
+                            policeHandcuffsSnapped = true;
+                            arsonistHandcuffs?.SetVisible(true);
+                        }
                         BeginPoliceEscortOut();
                     }
                     break;
@@ -3750,8 +3873,9 @@ namespace OpenSourceTeam6.UI.Unity
 
                 case ArsonistPhase.PoliceEscortingOut:
                 {
-                    ShowPreferredAnimation(arsonistAnim, NpcAnimationState.Walk, NpcAnimationState.Wait);
-                    bool arsonistExited = AdvanceAlongCorners(arsonistObj.transform, arsonistPathCorners, ref arsonistPathCornerIndex, 1.85f, dt);
+                    // 수갑을 찬 상태로 연행 보행(EscortedWalk)
+                    ShowPreferredAnimation(arsonistAnim, NpcAnimationState.EscortedWalk, NpcAnimationState.Walk, progress: 1f);
+                    bool arsonistExited = AdvanceAlongCorners(arsonistObj.transform, arsonistPathCorners, ref arsonistPathCornerIndex, 1.65f, dt);
 
                     bool policeExited = true;
                     if (policeOfficerObj != null)
@@ -3760,11 +3884,11 @@ namespace OpenSourceTeam6.UI.Unity
                         diff.y = 0f;
                         float followDist = diff.magnitude;
 
-                        if (arsonistPhaseTimer >= 0.40f || followDist >= 1.15f || arsonistExited)
+                        if (arsonistPhaseTimer >= 0.35f || followDist >= 1.05f || arsonistExited)
                         {
                             float escortSpeed = arsonistExited
-                                ? 2.05f
-                                : (followDist < 0.85f ? 1.45f : (followDist > 1.40f ? 2.15f : 1.85f));
+                                ? 1.85f
+                                : (followDist < 0.82f ? 1.35f : (followDist > 1.30f ? 1.95f : 1.65f));
                             ShowPreferredAnimation(policeOfficerAnim, NpcAnimationState.Walk, NpcAnimationState.Wait);
                             policeExited = AdvanceAlongCorners(policeOfficerObj.transform, policePathCorners, ref policePathCornerIndex, escortSpeed, dt);
                         }
@@ -3772,7 +3896,7 @@ namespace OpenSourceTeam6.UI.Unity
                         {
                             Vector3 arsonistHead = arsonistObj.transform.position + Vector3.up * 1.35f;
                             RotateYawToward(policeOfficerObj.transform, arsonistHead, 360f * dt);
-                            ShowPreferredAnimation(policeOfficerAnim, NpcAnimationState.StopGesture, NpcAnimationState.Wait, arsonistHead, 0.55f);
+                            ShowPreferredAnimation(policeOfficerAnim, NpcAnimationState.Point, NpcAnimationState.Wait, arsonistHead, 0.65f);
                             policeExited = false;
                         }
                     }
@@ -3860,6 +3984,180 @@ namespace OpenSourceTeam6.UI.Unity
                 addWarningBeacon: true);
         }
 
+        private void AttachArsonistGasCanProp()
+        {
+            DestroyArsonistGasCanProp();
+            if (arsonistObj == null) return;
+
+            EnsureStaticPropsCreated();
+            arsonistGasPouringActive = false;
+
+            // 손잡이(CanHandle) 중심을 로컬 원점(0,0,0)으로 맞춰 회전·기울기 시에도 손바닥에 정확히 밀착되게 구성
+            arsonistGasCanRoot = new GameObject("Arsonist_GasCan");
+            arsonistGasCanRoot.transform.SetParent(propsRoot != null ? propsRoot : transform, true);
+
+            Material redCanMat = CreateLitMaterial(new Color(0.84f, 0.11f, 0.10f, 1f));
+            Material metalMat = CreateLitMaterial(new Color(0.24f, 0.26f, 0.30f, 1f));
+            Material hazardYellowMat = CreateLitMaterial(new Color(0.96f, 0.78f, 0.12f, 1f));
+            Material streamMat = CreateLitMaterial(new Color(0.92f, 0.68f, 0.18f, 0.85f));
+
+            // 손잡이 가로바(원점) + 양쪽 연결 기둥 + 아래로 매달린 빨간 휘발유통 본체 + 노란 위험 띠 + 주입구 노즐
+            CreateVisualPartWithRotation("CanHandleGrip", arsonistGasCanRoot.transform, Vector3.zero, Quaternion.identity, new Vector3(0.026f, 0.026f, 0.115f), redCanMat);
+            CreateVisualPartWithRotation("CanHandlePostF", arsonistGasCanRoot.transform, new Vector3(0f, -0.024f, 0.048f), Quaternion.identity, new Vector3(0.026f, 0.044f, 0.024f), redCanMat);
+            CreateVisualPartWithRotation("CanHandlePostB", arsonistGasCanRoot.transform, new Vector3(0f, -0.024f, -0.048f), Quaternion.identity, new Vector3(0.026f, 0.044f, 0.024f), redCanMat);
+            CreateVisualPartWithRotation("CanBody", arsonistGasCanRoot.transform, new Vector3(0f, -0.145f, 0f), Quaternion.identity, new Vector3(0.115f, 0.220f, 0.170f), redCanMat);
+            CreateVisualPartWithRotation("HazardStripeL", arsonistGasCanRoot.transform, new Vector3(-0.059f, -0.155f, 0f), Quaternion.identity, new Vector3(0.008f, 0.050f, 0.145f), hazardYellowMat);
+            CreateVisualPartWithRotation("HazardStripeR", arsonistGasCanRoot.transform, new Vector3(0.059f, -0.155f, 0f), Quaternion.identity, new Vector3(0.008f, 0.050f, 0.145f), hazardYellowMat);
+            CreateVisualPartWithRotation("SpoutCap", arsonistGasCanRoot.transform, new Vector3(0f, -0.015f, 0.072f), Quaternion.Euler(34f, 0f, 0f), new Vector3(0.040f, 0.076f, 0.040f), metalMat);
+
+            GameObject spoutTipObj = new GameObject("SpoutTip");
+            spoutTipObj.transform.SetParent(arsonistGasCanRoot.transform, false);
+            spoutTipObj.transform.localPosition = new Vector3(0f, 0.022f, 0.098f);
+            arsonistGasSpoutTip = spoutTipObj.transform;
+
+            // 중력 방향(수직 아래)으로 바닥 웅덩이까지 이어지는 휘발유 줄기 (월드 공간 기준)
+            GameObject streamObj = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            streamObj.name = "GasPourStream";
+            Collider streamCol = streamObj.GetComponent<Collider>();
+            if (streamCol != null) Destroy(streamCol);
+            streamObj.transform.SetParent(propsRoot != null ? propsRoot : transform, true);
+            streamObj.transform.localScale = new Vector3(0.022f, 0.35f, 0.022f);
+            Renderer streamRen = streamObj.GetComponent<Renderer>();
+            if (streamRen != null && streamMat != null)
+            {
+                streamRen.sharedMaterial = streamMat;
+                streamRen.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+            streamObj.SetActive(false);
+            arsonistGasStreamObj = streamObj;
+
+            SyncArsonistGasCanToHandPose(0f);
+        }
+
+        private void EnsureArsonistGasPuddleSpawned()
+        {
+            if (arsonistGasPuddleObj != null || arsonistObj == null) return;
+
+            EnsureStaticPropsCreated();
+            Vector3 puddlePos = arsonistObj.transform.position + arsonistObj.transform.forward * 0.68f;
+            puddlePos.y = 0.014f;
+
+            GameObject puddle = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            puddle.name = "Arsonist_GasPuddle";
+            Collider col = puddle.GetComponent<Collider>();
+            if (col != null) Destroy(col);
+            puddle.transform.SetParent(propsRoot != null ? propsRoot : transform, true);
+            puddle.transform.position = puddlePos;
+            puddle.transform.rotation = Quaternion.identity;
+            puddle.transform.localScale = new Vector3(0.45f, 0.004f, 0.45f);
+
+            Material puddleMat = CreateLitMaterial(new Color(0.14f, 0.11f, 0.06f, 0.92f));
+            if (puddleMat != null)
+            {
+                if (puddleMat.HasProperty("_Smoothness")) puddleMat.SetFloat("_Smoothness", 0.92f);
+                if (puddleMat.HasProperty("_Metallic")) puddleMat.SetFloat("_Metallic", 0.35f);
+            }
+
+            Renderer ren = puddle.GetComponent<Renderer>();
+            if (ren != null && puddleMat != null)
+            {
+                ren.sharedMaterial = puddleMat;
+                ren.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+
+            arsonistGasPuddleObj = puddle;
+        }
+
+        private void UpdateArsonistGasPourVisual(bool pouring, float dt)
+        {
+            arsonistGasPouringActive = pouring;
+
+            if (pouring && arsonistGasPuddleObj != null)
+            {
+                float spread = Mathf.Lerp(0.48f, 1.85f, Mathf.Clamp01(arsonistPourElapsed / 10f));
+                float wobble = 1f + Mathf.Sin(arsonistPourElapsed * 2.4f) * 0.04f;
+                arsonistGasPuddleObj.transform.localScale = new Vector3(spread * wobble, 0.004f, spread / wobble);
+            }
+        }
+
+        private void SyncArsonistGasCanToHandPose(float dt)
+        {
+            if (arsonistGasCanRoot == null || arsonistObj == null) return;
+
+            Vector3 handGripPos;
+            if (arsonistAnim != null && arsonistAnim.TryGetRightHandPalmFrame(out Vector3 palmCenter, out _, out Vector3 back))
+            {
+                handGripPos = palmCenter - back * 0.015f;
+            }
+            else if (arsonistAnim != null && arsonistAnim.RightHand != null)
+            {
+                handGripPos = arsonistAnim.RightHand.position;
+            }
+            else
+            {
+                handGripPos = arsonistObj.transform.TransformPoint(new Vector3(0.26f, 0.90f, 0.28f));
+            }
+
+            arsonistGasCanRoot.transform.position = handGripPos;
+
+            Quaternion facingRot = Quaternion.LookRotation(arsonistObj.transform.forward, Vector3.up);
+            if (arsonistGasPouringActive)
+            {
+                float pourRock = Mathf.Sin(arsonistPourElapsed * 5.2f) * 8f;
+                Quaternion worldPourRot = facingRot * Quaternion.Euler(102f + pourRock, 0f, -10f);
+                arsonistGasCanRoot.transform.rotation = dt > 0f
+                    ? Quaternion.Slerp(arsonistGasCanRoot.transform.rotation, worldPourRot, dt * 12f)
+                    : worldPourRot;
+            }
+            else
+            {
+                arsonistGasCanRoot.transform.rotation = dt > 0f
+                    ? Quaternion.Slerp(arsonistGasCanRoot.transform.rotation, facingRot, dt * 12f)
+                    : facingRot;
+            }
+
+            if (arsonistGasStreamObj != null)
+            {
+                bool showStream = arsonistGasPouringActive && arsonistGasSpoutTip != null;
+                arsonistGasStreamObj.SetActive(showStream);
+                if (showStream)
+                {
+                    Vector3 top = arsonistGasSpoutTip.position;
+                    Vector3 bottom = new Vector3(top.x, 0.015f, top.z);
+                    float height = Mathf.Max(0.08f, top.y - bottom.y);
+                    float pulse = 0.84f + Mathf.Sin(Time.unscaledTime * 22f) * 0.18f;
+                    arsonistGasStreamObj.transform.position = (top + bottom) * 0.5f;
+                    arsonistGasStreamObj.transform.rotation = Quaternion.identity;
+                    arsonistGasStreamObj.transform.localScale = new Vector3(0.022f * pulse, height * 0.5f, 0.022f * pulse);
+                }
+            }
+        }
+
+        private void DestroyArsonistGasCanProp()
+        {
+            if (arsonistGasStreamObj != null)
+            {
+                Destroy(arsonistGasStreamObj);
+                arsonistGasStreamObj = null;
+            }
+            if (arsonistGasCanRoot != null)
+            {
+                Destroy(arsonistGasCanRoot);
+                arsonistGasCanRoot = null;
+            }
+            arsonistGasSpoutTip = null;
+            arsonistGasPouringActive = false;
+        }
+
+        private void DestroyArsonistGasPuddle()
+        {
+            if (arsonistGasPuddleObj != null)
+            {
+                Destroy(arsonistGasPuddleObj);
+                arsonistGasPuddleObj = null;
+            }
+        }
+
         private GameObject BuildArsonistFlamesVisual(Transform parent)
         {
             GameObject flames = new GameObject("Arsonist_FlameProps");
@@ -3929,6 +4227,7 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 Destroy(policeOfficerObj);
                 policeOfficerObj = null;
+                ReleaseArsonistHandcuffs();
                 policeOfficerAnim = null;
             }
 
@@ -4642,6 +4941,16 @@ namespace OpenSourceTeam6.UI.Unity
             }
         }
 
+        private void ReleaseArsonistHandcuffs()
+        {
+            if (arsonistHandcuffs != null)
+            {
+                arsonistHandcuffs.Release();
+                arsonistHandcuffs = null;
+            }
+            policeHandcuffsSnapped = false;
+        }
+
         private void ClearArsonist()
         {
             CloseEmergencyPhoneKeypad(playCloseSfx: false);
@@ -4657,6 +4966,9 @@ namespace OpenSourceTeam6.UI.Unity
             arsonistPathCorners = null;
             arsonistPathCornerIndex = 0;
             arsonistAnim = null;
+            arsonistPourElapsed = 0f;
+            DestroyArsonistGasCanProp();
+            DestroyArsonistGasPuddle();
             if (arsonistFlameRoot != null)
             {
                 Destroy(arsonistFlameRoot);
@@ -4672,6 +4984,7 @@ namespace OpenSourceTeam6.UI.Unity
                 Destroy(policeOfficerObj);
                 policeOfficerObj = null;
             }
+            ReleaseArsonistHandcuffs();
             policeOfficerAnim = null;
             policePathCorners = null;
             policePathCornerIndex = 0;
@@ -5239,10 +5552,14 @@ namespace OpenSourceTeam6.UI.Unity
 
         private void EnsureBackWallCigarettesBound()
         {
-            if (hasBoundBackWallCigarettes && availableCigaretteBrands.Count > 0) return;
-
             GameObject mapRoot = GameObject.Find("ConvenienceStore_Map");
             if (mapRoot == null) return;
+
+            if (hasBoundBackWallCigarettes && availableCigaretteBrands.Count > 0)
+            {
+                EnsureTobaccoRackCollisionBlocker(mapRoot, null);
+                return;
+            }
 
             availableCigaretteBrands.Clear();
             cigaretteBrandShelfPositions.Clear();
@@ -5328,6 +5645,107 @@ namespace OpenSourceTeam6.UI.Unity
             }
             availableCigaretteBrands.Sort();
             hasBoundBackWallCigarettes = packTransforms.Count > 0;
+
+            EnsureTobaccoRackCollisionBlocker(mapRoot, packTransforms);
+        }
+
+        /// <summary>
+        /// 계산대 뒤 담배 진열대(Tobacco_Cabinet) 및 뒷벽 사이 빈 공간으로 플레이어가 들어가
+        /// 담배 모델과 겹치는 현상을 방지하는 단단한 비트리거 충돌 벽을 보장한다.
+        /// (DailyEventInteractableMarker가 없으므로 [E] 담배 조준 레이캐스트는 그대로 통과한다.)
+        /// </summary>
+        private static void EnsureTobaccoRackCollisionBlocker(GameObject mapRoot, List<Transform> packTransforms)
+        {
+            if (mapRoot == null) return;
+
+            Transform existing = mapRoot.transform.Find("TobaccoRack_PlayerBlocker");
+            if (existing != null)
+            {
+                BoxCollider existingBox = existing.GetComponent<BoxCollider>();
+                if (existingBox != null && existingBox.enabled && !existingBox.isTrigger)
+                {
+                    return;
+                }
+            }
+
+            bool hasBounds = false;
+            Bounds combined = default;
+
+            Transform[] allTransforms = mapRoot.GetComponentsInChildren<Transform>(false);
+            for (int i = 0; i < allTransforms.Length; i++)
+            {
+                Transform tr = allTransforms[i];
+                if (tr == null) continue;
+                if (string.Equals(tr.name, "Tobacco_Cabinet", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (TryComputeRendererBounds(tr.gameObject, out Bounds cabBounds))
+                    {
+                        if (!hasBounds) { combined = cabBounds; hasBounds = true; }
+                        else combined.Encapsulate(cabBounds);
+                    }
+                }
+            }
+
+            if (packTransforms != null)
+            {
+                for (int i = 0; i < packTransforms.Count; i++)
+                {
+                    Transform packTr = packTransforms[i];
+                    if (packTr != null && TryComputeRendererBounds(packTr.gameObject, out Bounds packBounds))
+                    {
+                        if (!hasBounds) { combined = packBounds; hasBounds = true; }
+                        else combined.Encapsulate(packBounds);
+                    }
+                }
+            }
+
+            if (!hasBounds) return;
+
+            float minX = combined.min.x - 0.08f;
+            float maxX = combined.max.x + 0.08f;
+            float minZ = combined.min.z - 0.30f;
+            // 플레이어 스폰 Z(-3.08) 및 반경(0.30 + skin 0.03)과 겹치지 않으면서 담배 팩 앞면(-3.43)에서 깔끔하게 차단
+            float maxZ = Mathf.Min(Mathf.Max(combined.max.z, -3.45f), -3.43f);
+
+            Transform arch = mapRoot.transform.Find("Architecture");
+            if (arch != null)
+            {
+                Transform backWall = arch.Find("Back_Wall");
+                if (backWall != null && TryComputeRendererBounds(backWall.gameObject, out Bounds backBounds))
+                {
+                    minZ = Mathf.Min(minZ, backBounds.max.z - 0.04f);
+                }
+
+                Transform leftWall = arch.Find("Left_Wall");
+                if (leftWall != null && TryComputeRendererBounds(leftWall.gameObject, out Bounds leftBounds))
+                {
+                    if (minX - leftBounds.max.x < 0.70f)
+                    {
+                        minX = Mathf.Min(minX, leftBounds.max.x - 0.02f);
+                    }
+                }
+            }
+
+            float minY = 0f;
+            float maxY = Mathf.Max(combined.max.y + 0.15f, 2.55f);
+
+            GameObject blockerObj = existing != null ? existing.gameObject : new GameObject("TobaccoRack_PlayerBlocker");
+            blockerObj.layer = 0;
+            blockerObj.transform.SetParent(mapRoot.transform, false);
+            blockerObj.transform.SetPositionAndRotation(
+                new Vector3((minX + maxX) * 0.5f, (minY + maxY) * 0.5f, (minZ + maxZ) * 0.5f),
+                Quaternion.identity);
+            blockerObj.transform.localScale = Vector3.one;
+
+            BoxCollider col = blockerObj.GetComponent<BoxCollider>();
+            if (col == null) col = blockerObj.AddComponent<BoxCollider>();
+            col.isTrigger = false;
+            col.enabled = true;
+            col.center = Vector3.zero;
+            col.size = new Vector3(
+                Mathf.Max(0.20f, maxX - minX),
+                Mathf.Max(1.00f, maxY - minY),
+                Mathf.Max(0.15f, maxZ - minZ));
         }
 
         private Vector3 ResolveCigarettePointTarget(int brandIndex)
@@ -5618,10 +6036,11 @@ namespace OpenSourceTeam6.UI.Unity
         // Helpers (Scene Landmarks, Materials, Visual Builders, Penalties)
         // =========================================================================
 
-        private int ApplyEventPenalty(int baseWon)
+        private float ApplyEventReputationPenalty(string reasonCategory, float basePoints)
         {
-            int effective = DailyEventRules.ComputeEffectivePenaltyWon(baseWon, isAuditorActive);
-            return inventoryManager != null ? inventoryManager.ApplyCleanlinessPenaltyWon(effective) : 0;
+            float effectivePoints = Mathf.Max(1f, Mathf.Round(basePoints * DailyEventRules.GetPenaltyMultiplier(isAuditorActive)));
+            uiController?.NotifyEventReputationPenalty(reasonCategory, effectivePoints);
+            return effectivePoints;
         }
 
         private void NotifyFeedback(CommandFeedbackKind kind, string code, string message, bool playSfx = true)

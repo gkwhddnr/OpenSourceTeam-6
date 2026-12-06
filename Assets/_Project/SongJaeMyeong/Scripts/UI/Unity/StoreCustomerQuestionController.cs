@@ -290,7 +290,6 @@ namespace OpenSourceTeam6.UI.Unity
             string who = asksPlayer ? "사장님" : "직원분";
             if (hud != null)
             {
-                hud.SetChatHistoryExpanded(true);
                 hud.AppendChatLog($"손님 {customerId}", $"{who}, {koreanItemName} 어디에 있나요?  ([E] 직접 안내 / 알바에게 '안내해' 지시)");
             }
 

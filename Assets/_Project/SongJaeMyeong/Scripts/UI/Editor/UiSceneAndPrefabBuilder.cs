@@ -48,7 +48,8 @@ namespace OpenSourceTeam6.UI.Editor
         private const string PrefabPath = "Assets/_Project/SongJaeMyeong/Prefabs/PF_StoreUIRoot.prefab";
         private const string WorldUiPrefabPath = "Assets/_Project/SongJaeMyeong/Prefabs/PF_EmployeeWorldStatusUI.prefab";
         private const string WorkScenePath = "Assets/_Project/SongJaeMyeong/Scenes/SJM_UI_Work.unity";
-        private const string ConvenienceStoreMapScenePath = "Assets/_Project/LeeSeungJae/Scenes/IntegratedConvenienceStore.unity";
+        private const string ConvenienceStoreMapScenePath = "Assets/_Project/LeeSeungJae/Scenes/CompleteIntegratedConvenienceStore.unity";
+        private const string FallbackConvenienceStoreMapScenePath = "Assets/_Project/LeeSeungJae/Scenes/IntegratedConvenienceStore.unity";
         private const string LegacyConvenienceStoreMapScenePath = "Assets/_Project/LeeSeungJae/Scenes/KoreanConvenienceStore.unity";
         private const string EmployeeMovementProfilePath = "Assets/_Project/HaJongUk/Assets/Settings/DefaultMovement.asset";
         private const string WhisperModelAssetPath = "Assets/_Project/LeeSeungJae/Assets/ggml-large-v3-turbo-q5_0.bin";
@@ -78,8 +79,8 @@ namespace OpenSourceTeam6.UI.Editor
         private const string LobbyHeroRootName = "Lobby_HeroCharacter";
         private const string LobbyChairRootName = "Lobby_OutdoorChair";
         private const string CustomerProductPrefabPath = "Assets/_Project/HaJongUk/Scenes/HJU_CustomerNpc_Test/ProductBox.prefab";
-        private const string CounterMonitorPrefabPath = "Assets/ThirdParty/Shared/JustPlay/\u0421omputer devices/Prefabs/Monitor.prefab";
-        private const string CounterMonitorPrefabGuid = "eb070747f0511a24aad45f57de2b6f51";
+        private const string CounterMonitorPrefabPath = "Assets/ThirdParty/Shared/JustPlay/\u0421omputer devices/Prefabs/Monitor 2.prefab";
+        private const string CounterMonitorPrefabGuid = "a7c8d5abfd365bc49914ef428ffdc098";
         private const string CounterCashRegisterPrefabPath = "Assets/ThirdParty/Shared/RetroStyleGames/GasStation/Prefabs/P_RSG_CashRegister.prefab";
         private const string CounterCashRegisterPrefabGuid = "b0cfac3eebc9cc14aab6be8839e98798";
         private const string CounterManualBookPrefabPath = "Assets/ThirdParty/Shared/DanielRiches/BooksEssentials/Prefabs/BookBasicOpenWriting_1.prefab";
@@ -129,6 +130,12 @@ namespace OpenSourceTeam6.UI.Editor
         private static Sprite _postItNoteSprite;
         private static Sprite _smoothRectSprite;
 
+        private static bool IsSeungjaeIntegratedSceneActive()
+        {
+            return GameObject.Find("Street Backdrop") != null ||
+                   Object.FindAnyObjectByType<CharacterCustomizationPanel>(FindObjectsInactive.Include) != null;
+        }
+
         [InitializeOnLoadMethod]
         private static void AutoSyncUiIfEndingPanelMissing()
         {
@@ -149,7 +156,9 @@ namespace OpenSourceTeam6.UI.Editor
                 Font targetKoreanFont = ResolvePrimaryUiFont();
                 Font targetPaperFont = ResolvePaperHandwritingFont(targetKoreanFont);
                 Scene activeScene = SceneManager.GetActiveScene();
+                bool isSeungjaeIntegrated = activeScene.IsValid() && IsSeungjaeIntegratedSceneActive();
                 bool isWorkSceneMissingEnvironment =
+                    !isSeungjaeIntegrated &&
                     activeScene.IsValid() &&
                     activeScene.path == WorkScenePath &&
                     (Object.FindAnyObjectByType<TimeEnvironmentController>() == null ||
@@ -167,7 +176,8 @@ namespace OpenSourceTeam6.UI.Editor
                         ConvenienceStoreProductPopulator.NeedsProductShelfRefresh(GameObject.Find(ConvenienceStoreProductPopulator.PopulatedMarkerName))) ||
                        Object.FindAnyObjectByType<PlayerRigController>() == null)));
 
-                bool needsFontOrLobbyRefresh = NeedsFontOrTransparentLobbySync(prefab, worldPrefab, targetKoreanFont, targetPaperFont);
+                bool needsFontOrLobbyRefresh = !isSeungjaeIntegrated &&
+                                               NeedsFontOrTransparentLobbySync(prefab, worldPrefab, targetKoreanFont, targetPaperFont);
 
                 if (prefab == null ||
                     prefab.transform.Find("EndingPanel") == null ||
@@ -181,6 +191,11 @@ namespace OpenSourceTeam6.UI.Editor
 
                 EnsurePrefabTimerTextWidth(prefab);
                 SyncAudioClipsOnPrefabAndActiveScene(prefab);
+                if (isSeungjaeIntegrated)
+                {
+                    return;
+                }
+
                 SyncBookAndReceiptModelsOnActiveScene();
                 SyncAnimatedCustomerNpcSystemOnActiveScene();
                 SyncUnifiedSharedCounterOnActiveScene();
@@ -324,6 +339,11 @@ namespace OpenSourceTeam6.UI.Editor
                 scene.IsValid() &&
                 scene.path == WorkScenePath)
             {
+                if (IsSeungjaeIntegratedSceneActive())
+                {
+                    return;
+                }
+
                 if (Object.FindAnyObjectByType<TimeEnvironmentController>() == null ||
                     (HasConvenienceStoreMapScene() &&
                      (GameObject.Find("ConvenienceStore_Map") == null ||
@@ -3356,7 +3376,7 @@ namespace OpenSourceTeam6.UI.Editor
             mainMonitor.name = "Counter_Monitor";
             mainMonitor.transform.position = UnifiedMonitorPos;
             mainMonitor.transform.rotation = Quaternion.Euler(UnifiedMonitorEuler);
-            mainMonitor.transform.localScale = new Vector3(1.12f, 1.12f, 1.12f);
+            mainMonitor.transform.localScale = Vector3.one;
             ConvenienceStoreProductPopulator.EnsureUrpMaterialsOnRenderers(mainMonitor);
 
             if (cashRegisterPrefab != null)
@@ -3369,7 +3389,7 @@ namespace OpenSourceTeam6.UI.Editor
                 ConvenienceStoreProductPopulator.EnsureUrpMaterialsOnRenderers(mainCashReg);
             }
 
-            // 4. 메인 모니터 전면 스크린 베젤(0.536m x 0.299m)에 맞춘 World-Space Canvas 부착 (시간 · 매출 실시간 표시)
+            // 4. 승재 모니터(Monitor 2) 전면 스크린 베젤(0.3427m x 0.2775m, z=+0.0293)에 맞춘 World-Space Canvas 부착
             GameObject screenCanvasObj = new GameObject("CounterMonitorScreenCanvas", typeof(RectTransform));
             screenCanvasObj.transform.SetParent(mainMonitor.transform, false);
 
@@ -3384,10 +3404,10 @@ namespace OpenSourceTeam6.UI.Editor
             screenRt.anchorMin = new Vector2(0.5f, 0.5f);
             screenRt.anchorMax = new Vector2(0.5f, 0.5f);
             screenRt.pivot = new Vector2(0.5f, 0.5f);
-            screenRt.localPosition = new Vector3(0f, 0.2245f, 0.0082f);
-            screenRt.localRotation = Quaternion.Euler(2.07f, 180f, 0f);
-            screenRt.sizeDelta = new Vector2(1072f, 598f);
-            screenRt.localScale = new Vector3(0.0005f, 0.0005f, 0.0005f);
+            screenRt.localPosition = new Vector3(0f, 0.2229f, 0.0322f);
+            screenRt.localRotation = Quaternion.Euler(0f, 180f, 0f);
+            screenRt.sizeDelta = new Vector2(1072f, 860f);
+            screenRt.localScale = new Vector3(0.000314f, 0.000314f, 0.000314f);
 
             Sprite smoothSprite = _smoothRectSprite != null ? _smoothRectSprite : whiteSprite;
 
@@ -3396,7 +3416,7 @@ namespace OpenSourceTeam6.UI.Editor
 
             // 상단 헤더 바 (POS 영업 현황 + 일차 표시)
             GameObject headerBar = CreateFlatRect("MonitorHeaderBar", screenBg.transform, new Color(0.08f, 0.22f, 0.28f, 1f), whiteSprite);
-            SetRect(headerBar.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), Vector2.zero, new Vector2(0f, 96f));
+            SetRect(headerBar.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), Vector2.zero, new Vector2(0f, 112f));
 
             Text titleLabel = CreatePaperText(
                 "MonitorTitleLabel",
@@ -3422,55 +3442,55 @@ namespace OpenSourceTeam6.UI.Editor
 
             // 중앙 카드 1: 현재 시각 · 남은 영업 시간
             GameObject timeCard = CreateFlatRect("MonitorTimeCard", screenBg.transform, new Color(0.09f, 0.15f, 0.23f, 0.96f), smoothSprite);
-            SetRect(timeCard.GetComponent<RectTransform>(), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -114f), new Vector2(1012f, 216f));
+            SetRect(timeCard.GetComponent<RectTransform>(), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -138f), new Vector2(1012f, 330f));
 
             Text timeCaption = CreatePaperText(
                 "TimeCardCaption",
                 timeCard.transform,
                 uiFont,
                 "매장 영업 시각",
-                32,
+                36,
                 FontStyle.Normal,
                 new Color(0.64f, 0.80f, 0.94f, 1f),
                 TextAnchor.MiddleCenter);
-            SetRect(timeCaption.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -14f), new Vector2(-40f, 52f));
+            SetRect(timeCaption.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -22f), new Vector2(-40f, 62f));
 
             Text monitorTimerText = CreatePaperText(
                 "MonitorTimerText",
                 timeCard.transform,
                 uiFont,
                 "현재 시간 : 08:00",
-                64,
+                78,
                 FontStyle.Bold,
                 Color.white,
                 TextAnchor.MiddleCenter);
-            SetRect(monitorTimerText.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(0.5f, 0.5f), new Vector2(0f, -22f), new Vector2(-32f, -54f));
+            SetRect(monitorTimerText.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(0.5f, 0.5f), new Vector2(0f, -30f), new Vector2(-32f, -74f));
 
             // 하단 카드 2: 실시간 매출 (현재 잔액 / 목표 매출)
             GameObject revenueCard = CreateFlatRect("MonitorRevenueCard", screenBg.transform, new Color(0.09f, 0.15f, 0.23f, 0.96f), smoothSprite);
-            SetRect(revenueCard.GetComponent<RectTransform>(), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -348f), new Vector2(1012f, 224f));
+            SetRect(revenueCard.GetComponent<RectTransform>(), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -496f), new Vector2(1012f, 336f));
 
             Text revenueCaption = CreatePaperText(
                 "RevenueCardCaption",
                 revenueCard.transform,
                 uiFont,
                 "보유 자산 50,000원  /  목표 자산 80,000원",
-                32,
+                34,
                 FontStyle.Normal,
                 new Color(0.64f, 0.80f, 0.94f, 1f),
                 TextAnchor.MiddleCenter);
-            SetRect(revenueCaption.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -14f), new Vector2(-40f, 52f));
+            SetRect(revenueCaption.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -22f), new Vector2(-40f, 62f));
 
             Text monitorBalanceText = CreatePaperText(
                 "MonitorBalanceText",
                 revenueCard.transform,
                 uiFont,
                 "오늘 매출 : 0원  (0개 결제)",
-                56,
+                62,
                 FontStyle.Bold,
                 new Color(1f, 0.86f, 0.32f, 1f),
                 TextAnchor.MiddleCenter);
-            SetRect(monitorBalanceText.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(0.5f, 0.5f), new Vector2(0f, -22f), new Vector2(-32f, -54f));
+            SetRect(monitorBalanceText.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(0.5f, 0.5f), new Vector2(0f, -30f), new Vector2(-32f, -74f));
 
             // 5. InGameHudPresenter에 3D 모니터 텍스트 직렬화 바인딩
             InGameHudPresenter hudPresenter = uiController != null
@@ -3672,6 +3692,7 @@ namespace OpenSourceTeam6.UI.Editor
         private static string ResolveConvenienceStoreMapScenePath()
         {
             if (File.Exists(ConvenienceStoreMapScenePath)) return ConvenienceStoreMapScenePath;
+            if (File.Exists(FallbackConvenienceStoreMapScenePath)) return FallbackConvenienceStoreMapScenePath;
             if (File.Exists(LegacyConvenienceStoreMapScenePath)) return LegacyConvenienceStoreMapScenePath;
             return null;
         }
@@ -3883,30 +3904,33 @@ namespace OpenSourceTeam6.UI.Editor
 
             bool sceneModified = false;
 
+            GameObject mainMonitor = GameObject.Find("Counter_Monitor");
             GameObject secondaryMonitor = GameObject.Find("Secondary_Counter_Monitor");
-            if (secondaryMonitor != null)
+            if (mainMonitor != null && secondaryMonitor != null)
             {
-                Object.DestroyImmediate(secondaryMonitor);
+                mainMonitor.SetActive(false);
                 sceneModified = true;
             }
 
             GameObject secondaryRegister = GameObject.Find("Secondary_Counter_CashRegister");
-            if (secondaryRegister != null)
+            if (secondaryRegister != null && GameObject.Find("Counter_CashRegister") != null)
             {
-                Object.DestroyImmediate(secondaryRegister);
+                secondaryRegister.SetActive(false);
                 sceneModified = true;
             }
 
-            GameObject mainMonitor = GameObject.Find("Counter_Monitor");
-            if (mainMonitor != null)
+            GameObject activeMonitor = secondaryMonitor != null && secondaryMonitor.activeInHierarchy
+                ? secondaryMonitor
+                : mainMonitor;
+            if (activeMonitor != null)
             {
                 Quaternion targetRot = Quaternion.Euler(UnifiedMonitorEuler);
-                if (Vector3.Distance(mainMonitor.transform.position, UnifiedMonitorPos) > 0.01f ||
-                    Quaternion.Angle(mainMonitor.transform.rotation, targetRot) > 1f)
+                if (Vector3.Distance(activeMonitor.transform.position, UnifiedMonitorPos) > 0.01f ||
+                    Quaternion.Angle(activeMonitor.transform.rotation, targetRot) > 1f)
                 {
-                    mainMonitor.transform.position = UnifiedMonitorPos;
-                    mainMonitor.transform.rotation = targetRot;
-                    mainMonitor.transform.localScale = new Vector3(1.12f, 1.12f, 1.12f);
+                    activeMonitor.transform.position = UnifiedMonitorPos;
+                    activeMonitor.transform.rotation = targetRot;
+                    activeMonitor.transform.localScale = Vector3.one;
                     sceneModified = true;
                 }
             }

@@ -66,11 +66,13 @@ namespace OpenSourceTeam6.UI.Unity
         [SerializeField] private float playerPosInteractDistance = 2.0f;
         [SerializeField] private float staffAutoCheckoutSeconds = 1.4f;
 
-        [Header("품절 · 매대 난장판 손님 이탈 패널티 (추후 평가 시스템 연동용)")]
-        [SerializeField, Min(0)] private int outOfStockWalkoutPenaltyWon = 500;
-        [SerializeField, Min(0)] private int messyShelfWalkoutPenaltyWon = 1500;
+        [Header("품절 · 매대 난장판 · 계산 대기 손님 이탈 평가 감점")]
+        [SerializeField, Min(1f)] private float outOfStockWalkoutReputationPenalty = 4f;
+        [SerializeField, Min(1f)] private float messyShelfWalkoutReputationPenalty = 10f;
+        [SerializeField, Min(1f)] private float checkoutTimeoutReputationPenalty = 10f;
         [SerializeField] private int todayOutOfStockWalkoutCount;
         [SerializeField] private int todayMessyShelfWalkoutCount;
+        [SerializeField] private int todayCheckoutTimeoutWalkoutCount;
 
         [Header("초기 진열 재고 (맵 배치 개수 자동 기록)")]
         [SerializeField] private List<StockSeedEntry> initialStockSeeds = new List<StockSeedEntry>();
@@ -147,6 +149,7 @@ namespace OpenSourceTeam6.UI.Unity
         public int TotalRemainingStock => Ledger.TotalCurrentStock;
         public int TodayOutOfStockWalkoutCount => todayOutOfStockWalkoutCount;
         public int TodayMessyShelfWalkoutCount => todayMessyShelfWalkoutCount;
+        public int TodayCheckoutTimeoutWalkoutCount => todayCheckoutTimeoutWalkoutCount;
         public StoreCustomerQuestionController CustomerQuestionController => EnsureCustomerQuestionController();
         public string SalesLogFilePath => Path.Combine(Application.persistentDataPath, DefaultSalesLogFileName);
 
@@ -263,6 +266,8 @@ namespace OpenSourceTeam6.UI.Unity
             npcPopulation.ProductPickedUp += HandleCustomerProductPickedUp;
             npcPopulation.CustomerLeftWithoutStock -= HandleCustomerLeftWithoutStock;
             npcPopulation.CustomerLeftWithoutStock += HandleCustomerLeftWithoutStock;
+            npcPopulation.CustomerCheckoutTimedOut -= HandleCustomerCheckoutTimedOut;
+            npcPopulation.CustomerCheckoutTimedOut += HandleCustomerCheckoutTimedOut;
             isNpcSubscribed = true;
         }
 
@@ -276,6 +281,7 @@ namespace OpenSourceTeam6.UI.Unity
             }
             npcPopulation.ProductPickedUp -= HandleCustomerProductPickedUp;
             npcPopulation.CustomerLeftWithoutStock -= HandleCustomerLeftWithoutStock;
+            npcPopulation.CustomerCheckoutTimedOut -= HandleCustomerCheckoutTimedOut;
             isNpcSubscribed = false;
         }
 
@@ -296,6 +302,52 @@ namespace OpenSourceTeam6.UI.Unity
             RecordCustomerWalkoutWithoutStock(customerId, category);
         }
 
+        private void HandleCustomerCheckoutTimedOut(int customerId, string productTag, float waitedSeconds)
+        {
+            EnsureInitialized();
+
+            if (pendingCustomerPickedItemIds.TryGetValue(customerId, out string reservedItemId))
+            {
+                ledger.ReturnPickedItemToShelf(reservedItemId);
+                pendingCustomerPickedItemIds.Remove(customerId);
+            }
+
+            if (customerHiddenShelfVisuals.TryGetValue(customerId, out GameObject hiddenVisual))
+            {
+                if (hiddenVisual != null)
+                {
+                    hiddenVisual.SetActive(true);
+                }
+                customerHiddenShelfVisuals.Remove(customerId);
+            }
+
+            if (waitingCheckoutCustomerId == customerId)
+            {
+                waitingCheckoutCustomerId = -1;
+                waitingCheckoutProductTag = string.Empty;
+                lastWaitingCustomerId = -1;
+                staffCheckoutTimer = 0f;
+            }
+
+            SyncInspectorMirror();
+
+            todayCheckoutTimeoutWalkoutCount++;
+            float auditorScale = dailyEventsController != null
+                ? DailyEventRules.GetPenaltyMultiplier(dailyEventsController.IsAuditorActive)
+                : 1f;
+            float repPenalty = Mathf.Max(1f, Mathf.Round(checkoutTimeoutReputationPenalty * auditorScale));
+            uiController?.NotifyEventReputationPenalty("계산 대기 이탈", repPenalty);
+
+            uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionComplain);
+            uiController?.PushCommandFeedback(
+                new VoiceCommandFeedback(
+                    CommandFeedbackKind.SystemOrMoveError,
+                    string.Empty,
+                    "CHECKOUT_TIMEOUT_WALKOUT",
+                    $"[계산 대기 이탈] 손님#{customerId}이(가) {waitedSeconds:0.#}초간 계산을 기다리다 그냥 나갔습니다! (매장 평가 -{repPenalty:0.#}점)"),
+                playFeedbackSfx: false);
+        }
+
         /// <summary>
         /// 재고가 0(일반 품절 또는 진상 매대 난장판)이라 손님이 물건을 못 사고 빈손으로 퇴장할 때 호출.
         /// 진상 매대 난장판인 경우 일반 품절보다 더 큰 매출 패널티를 적용하고 평가용 카운터/이벤트를 기록한다.
@@ -307,46 +359,40 @@ namespace OpenSourceTeam6.UI.Unity
                            (dailyEventsController != null && dailyEventsController.IsCategoryMessy(category));
             string catLabel = StoreInventoryCatalog.GetCategoryLabelKorean(category);
 
-            int penaltyWon;
+            int penaltyWon = 0;
             if (isMessy)
             {
                 todayMessyShelfWalkoutCount++;
-                int basePenalty = Mathf.Max(outOfStockWalkoutPenaltyWon + 500, messyShelfWalkoutPenaltyWon);
-                penaltyWon = dailyEventsController != null
-                    ? dailyEventsController.ScalePenaltyForAuditor(basePenalty)
-                    : basePenalty;
-                if (penaltyWon > 0)
-                {
-                    ApplyCleanlinessPenaltyWon(penaltyWon);
-                }
+                float auditorScale = dailyEventsController != null
+                    ? DailyEventRules.GetPenaltyMultiplier(dailyEventsController.IsAuditorActive)
+                    : 1f;
+                float repPenalty = Mathf.Max(1f, Mathf.Round(messyShelfWalkoutReputationPenalty * auditorScale));
+                uiController?.NotifyEventReputationPenalty("매대 난장판 이탈", repPenalty);
 
-                CustomerWalkoutRecorded?.Invoke(new CustomerWalkoutRecord(customerId, category, isMessyShelf: true, penaltyWon));
+                CustomerWalkoutRecorded?.Invoke(new CustomerWalkoutRecord(customerId, category, isMessyShelf: true, penaltyWon: 0));
                 uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionComplain);
                 uiController?.PushCommandFeedback(
                     new VoiceCommandFeedback(
                         CommandFeedbackKind.SystemOrMoveError,
                         string.Empty,
                         "MESSY_SHELF_WALKOUT",
-                        $"[매대 난장판 이탈] 어질러진 {catLabel} 매대를 보고 손님이 그냥 나갔습니다! (매출 -{penaltyWon:N0}원)"),
+                        $"[매대 난장판 이탈] 어질러진 {catLabel} 매대를 보고 손님이 그냥 나갔습니다! (매장 평가 -{repPenalty:0.#}점)"),
                     playFeedbackSfx: false);
             }
             else
             {
                 todayOutOfStockWalkoutCount++;
-                penaltyWon = outOfStockWalkoutPenaltyWon;
-                if (penaltyWon > 0)
-                {
-                    ApplyCleanlinessPenaltyWon(penaltyWon);
-                }
+                float repPenalty = Mathf.Max(1f, Mathf.Round(outOfStockWalkoutReputationPenalty));
+                uiController?.NotifyEventReputationPenalty("품절 이탈", repPenalty);
 
-                CustomerWalkoutRecorded?.Invoke(new CustomerWalkoutRecord(customerId, category, isMessyShelf: false, penaltyWon));
+                CustomerWalkoutRecorded?.Invoke(new CustomerWalkoutRecord(customerId, category, isMessyShelf: false, penaltyWon: 0));
                 uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionComplain);
                 uiController?.PushCommandFeedback(
                     new VoiceCommandFeedback(
                         CommandFeedbackKind.SystemOrMoveError,
                         string.Empty,
                         "OUT_OF_STOCK_WALKOUT",
-                        $"[품절 이탈] {catLabel} 매대 재고가 0개라 손님이 빈손으로 나갔습니다. (매출 -{penaltyWon:N0}원)"),
+                        $"[품절 이탈] {catLabel} 매대 재고가 0개라 손님이 빈손으로 나갔습니다. (매장 평가 -{repPenalty:0.#}점)"),
                     playFeedbackSfx: false);
             }
 
@@ -696,6 +742,9 @@ namespace OpenSourceTeam6.UI.Unity
                 TriggerStaffCheckoutAnimation();
             }
 
+            // 결제 사운드 재생 중 계산 대기 타임아웃으로 이탈하지 않도록 처리 중 상태로 잠금
+            npcPopulation.MarkCheckoutProcessing(customerId);
+
             // 삑 - 타자 - 코인 소리가 모두 끝난 뒤 손님이 계산대 위 물건을 다시 손에 들고 퇴장하도록 지연 완료
             TriggerCheckoutAudioAndRevenueRoll(
                 startDisplayedRevenueWon,
@@ -877,15 +926,23 @@ namespace OpenSourceTeam6.UI.Unity
                 }
             }
 
-            if (cashRegisterTransform == null)
+            if (cashRegisterTransform == null || !cashRegisterTransform.gameObject.activeInHierarchy)
             {
                 GameObject regObj = GameObject.Find("Counter_CashRegister");
+                if (regObj == null)
+                {
+                    regObj = GameObject.Find("Secondary_Counter_CashRegister");
+                }
                 if (regObj != null) cashRegisterTransform = regObj.transform;
             }
 
-            if (counterMonitorTransform == null)
+            if (counterMonitorTransform == null || !counterMonitorTransform.gameObject.activeInHierarchy)
             {
-                GameObject monObj = GameObject.Find("Counter_Monitor");
+                GameObject monObj = GameObject.Find("Secondary_Counter_Monitor");
+                if (monObj == null)
+                {
+                    monObj = GameObject.Find("Counter_Monitor");
+                }
                 if (monObj != null) counterMonitorTransform = monObj.transform;
             }
 
@@ -1230,6 +1287,7 @@ namespace OpenSourceTeam6.UI.Unity
             displayedTodayUnitsSold = 0;
             todayOutOfStockWalkoutCount = 0;
             todayMessyShelfWalkoutCount = 0;
+            todayCheckoutTimeoutWalkoutCount = 0;
             SyncInspectorMirror();
             SaveSalesLogToDisk();
         }
@@ -1258,6 +1316,7 @@ namespace OpenSourceTeam6.UI.Unity
             displayedTodayUnitsSold = 0;
             todayOutOfStockWalkoutCount = 0;
             todayMessyShelfWalkoutCount = 0;
+            todayCheckoutTimeoutWalkoutCount = 0;
             SyncInspectorMirror();
             SaveSalesLogToDisk();
         }
@@ -2752,7 +2811,7 @@ namespace OpenSourceTeam6.UI.Unity
         [SerializeField, Min(1)] private int maxActiveSpills = 4;
         [SerializeField, Min(3f)] private float graceSecondsBeforePenalty = 15f;
         [SerializeField, Min(3f)] private float penaltyIntervalSeconds = 10f;
-        [SerializeField, Min(100)] private int revenuePenaltyPerTickWon = 500;
+        [SerializeField, Min(1f)] private float cleanlinessReputationPenaltyPerTick = 6f;
         [SerializeField] private float playerCleanInteractDistance = 2.6f;
         [SerializeField, Range(2.0f, 3.0f)] private float playerCleanHoldSeconds = 2.5f;
         [Tooltip("Optional custom 3D spill/decal prefab. Leave empty to use built-in glossy liquid splatter visual.")]
@@ -3464,19 +3523,17 @@ namespace OpenSourceTeam6.UI.Unity
                     if (spill.AgeSeconds >= spill.NextPenaltyAt)
                     {
                         float effectiveInterval = Mathf.Max(4f, penaltyIntervalSeconds * pressureTimeScale);
-                        int effectivePenalty = Mathf.Max(100, Mathf.RoundToInt(revenuePenaltyPerTickWon * pressurePenaltyMultiplier));
+                        float repPenalty = Mathf.Max(1f, Mathf.Round(cleanlinessReputationPenaltyPerTick * pressurePenaltyMultiplier));
                         spill.NextPenaltyAt += effectiveInterval;
-                        int deducted = inventoryManager.ApplyCleanlinessPenaltyWon(effectivePenalty);
-                        CleanlinessPenaltyTriggered?.Invoke(activeSpills.Count, effectivePenalty);
+                        uiController?.NotifyEventReputationPenalty("바닥 오염 방치", repPenalty);
+                        CleanlinessPenaltyTriggered?.Invoke(activeSpills.Count, 0);
                         uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionComplain);
 
-                        string msg = deducted > 0
-                            ? $"[청결 패널티] 바닥 오염 미처리로 매출 -{deducted:N0}원 차감! (남은 오염 {activeSpills.Count}곳)"
-                            : $"[청결 경고] 바닥 오염을 치워주세요! 미처리 시 매출이 차감됩니다. (남은 오염 {activeSpills.Count}곳)";
+                        string msg = $"[청결 평가 하락] 바닥 오염 미처리로 매장 평가 -{repPenalty:0.#}점! (남은 오염 {activeSpills.Count}곳)";
                         uiController?.PushCommandFeedback(new VoiceCommandFeedback(
                             CommandFeedbackKind.SystemOrMoveError,
                             string.Empty,
-                            $"CLEAN_PENALTY (-{deducted:N0}원)",
+                            $"CLEAN_PENALTY (-{repPenalty:0.#}점)",
                             msg));
                     }
                 }

@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace OpenSourceTeam6.Customers.Demo
 {
-    internal sealed class EscortHandcuffs
+    public sealed class EscortHandcuffs
     {
         private const float Radius = 0.049f;
         private const int RingSegments = 28;
@@ -64,6 +64,7 @@ namespace OpenSourceTeam6.Customers.Demo
 
         public void Release()
         {
+            if (root != null) Object.Destroy(root);
             if (metal != null) Object.Destroy(metal);
         }
 

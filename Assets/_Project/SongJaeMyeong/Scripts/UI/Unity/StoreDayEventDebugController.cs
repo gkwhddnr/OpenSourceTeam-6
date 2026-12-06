@@ -476,12 +476,13 @@ namespace OpenSourceTeam6.UI.Unity
             Text sec3 = CreateLabel("Sec3", panelRootObj.transform, uiFont, "3) 3D 시네마틱 엔딩 즉시 미리보기  ([1/2/3] 카메라 전환 · [Space] 자동/수동 · [R] 다시 재생)", 16, new Color(0.98f, 0.86f, 0.56f, 1f), TextAnchor.MiddleLeft);
             SetAnchoredRect(sec3.rectTransform, new Vector2(24f, -510f), new Vector2(832f, 24f));
 
-            float endW = 200f;
-            float endGap = 10f;
+            float endW = 160f;
+            float endGap = 8f;
             CreatePanelButton(panelRootObj.transform, uiFont, "진엔딩 (억만장자)", new Vector2(24f, -540f), new Vector2(endW, 44f), new Color(0.68f, 0.50f, 0.12f, 1f), () => PreviewEnding(StoreEndingType.NormalEnding1_SuccessLowStress));
-            CreatePanelButton(panelRootObj.transform, uiFont, "매출 실패 (양복 총살)", new Vector2(24f + (endW + endGap) * 1f, -540f), new Vector2(endW, 44f), new Color(0.24f, 0.22f, 0.36f, 1f), () => PreviewEnding(StoreEndingType.BadEnding1_TargetShortfall));
-            CreatePanelButton(panelRootObj.transform, uiFont, "알바 폭주 (폭탄)", new Vector2(24f + (endW + endGap) * 2f, -540f), new Vector2(endW, 44f), new Color(0.72f, 0.16f, 0.16f, 1f), () => PreviewEnding(StoreEndingType.BadEnding2_StressOverflow));
-            CreatePanelButton(panelRootObj.transform, uiFont, "방화범 (매장 전소)", new Vector2(24f + (endW + endGap) * 3f, -540f), new Vector2(endW, 44f), new Color(0.66f, 0.24f, 0.08f, 1f), () => PreviewEnding(StoreEndingType.BadEnding3_Arsonist));
+            CreatePanelButton(panelRootObj.transform, uiFont, "고독한 성공 (60+)", new Vector2(24f + (endW + endGap) * 1f, -540f), new Vector2(endW, 44f), new Color(0.46f, 0.16f, 0.22f, 1f), () => PreviewEnding(StoreEndingType.NormalEnding2_SuccessHighStress));
+            CreatePanelButton(panelRootObj.transform, uiFont, "매출 실패 (총살)", new Vector2(24f + (endW + endGap) * 2f, -540f), new Vector2(endW, 44f), new Color(0.24f, 0.22f, 0.36f, 1f), () => PreviewEnding(StoreEndingType.BadEnding1_TargetShortfall));
+            CreatePanelButton(panelRootObj.transform, uiFont, "알바 폭주 (폭탄)", new Vector2(24f + (endW + endGap) * 3f, -540f), new Vector2(endW, 44f), new Color(0.72f, 0.16f, 0.16f, 1f), () => PreviewEnding(StoreEndingType.BadEnding2_StressOverflow));
+            CreatePanelButton(panelRootObj.transform, uiFont, "방화범 (전소)", new Vector2(24f + (endW + endGap) * 4f, -540f), new Vector2(endW, 44f), new Color(0.66f, 0.24f, 0.08f, 1f), () => PreviewEnding(StoreEndingType.BadEnding3_Arsonist));
 
             // Bottom status strip
             statusText = CreateLabel("StatusText", panelRootObj.transform, uiFont, "", 15, new Color(0.86f, 0.92f, 0.98f, 1f), TextAnchor.MiddleLeft);

@@ -132,6 +132,8 @@ namespace OpenSourceTeam6.Customers.Unity
             public bool AtCheckoutCounter;
             public float CheckoutWaitSeconds;
             public float CheckoutStallSeconds;
+            public float CheckoutPatienceSeconds;
+            public bool CheckoutTimedOut;
 
             public AgentRun(NavMeshAgent agent, Role role, int id, Vector3 sidewalkDestination, bool isRunner)
             {
@@ -216,9 +218,14 @@ namespace OpenSourceTeam6.Customers.Unity
         private readonly NpcCheckoutQueue checkoutQueue = new NpcCheckoutQueue();
         [Header("결제 연동")]
         [SerializeField] private bool waitForExternalCheckout;
+        [Header("계산 대기 제한 시간")]
+        [SerializeField] private bool enableCheckoutWaitTimeout = true;
+        [SerializeField, Min(1f)] private float checkoutWaitMinSeconds = 5f;
+        [SerializeField, Min(1f)] private float checkoutWaitMaxSeconds = 8f;
         private int pendingCheckoutId = -1;
         private string pendingCheckoutTag;
         private bool pendingCheckoutApproved;
+        private bool pendingCheckoutProcessing;
         private float nextCustomerSpawn;
         private float customerArrivalIntervalFactor = 1f;
         private NpcSearchOrder shoppingStyles;
@@ -276,6 +283,7 @@ namespace OpenSourceTeam6.Customers.Unity
         public event Action<int, string, bool, CustomerQuestionResult> CustomerExited;
         public event Action<int> CustomerRemoved;
         public event Action<int, GameObject> CustomerLeftDiningWaste;
+        public event Action<int, string, float> CustomerCheckoutTimedOut;
 
         public bool TryClearDiningWaste(GameObject waste)
         {
@@ -595,7 +603,36 @@ namespace OpenSourceTeam6.Customers.Unity
                 pendingCheckoutId != expectedCustomerId || pendingCheckoutApproved)
                 return false;
             pendingCheckoutApproved = true;
+            pendingCheckoutProcessing = false;
             return true;
+        }
+
+        public void MarkCheckoutProcessing(int customerId)
+        {
+            if (pendingCheckoutId == customerId && !pendingCheckoutApproved)
+            {
+                pendingCheckoutProcessing = true;
+            }
+        }
+
+        public bool TryGetCurrentCheckoutWait(out float waitedSeconds, out float patienceSeconds)
+        {
+            waitedSeconds = 0f;
+            patienceSeconds = 0f;
+            if (!waitForExternalCheckout || pendingCheckoutId < 0 || pendingCheckoutApproved)
+                return false;
+
+            for (int i = 0; i < customers.Count; i++)
+            {
+                AgentRun run = customers[i];
+                if (run.Id == pendingCheckoutId && run.AtCheckoutCounter)
+                {
+                    waitedSeconds = run.CheckoutWaitSeconds;
+                    patienceSeconds = run.CheckoutPatienceSeconds;
+                    return true;
+                }
+            }
+            return false;
         }
 
         public void SetCustomerSpeed(float speed) => SetSpeed(customers, ref customerSpeed, speed);
@@ -1774,9 +1811,21 @@ namespace OpenSourceTeam6.Customers.Unity
 
                 customer.CheckoutStallSeconds = 0f;
                 customer.AtCheckoutCounter = true;
+                customer.CheckoutWaitSeconds = 0f;
+                customer.CheckoutTimedOut = false;
+                float minPatience = Mathf.Max(1f, checkoutWaitMinSeconds);
+                float maxPatience = Mathf.Max(minPatience, checkoutWaitMaxSeconds);
+                customer.CheckoutPatienceSeconds = UnityEngine.Random.Range(minPatience, maxPatience);
             }
 
-            customer.CheckoutWaitSeconds += elapsed;
+            bool isBeingServedExternally = waitForExternalCheckout &&
+                pendingCheckoutId == customer.Id &&
+                (pendingCheckoutApproved || pendingCheckoutProcessing);
+            if (!isBeingServedExternally)
+            {
+                customer.CheckoutWaitSeconds += elapsed;
+            }
+
             Vector3? lookTarget = GetCheckoutCounterLookTarget();
             if (lookTarget.HasValue)
                 FaceInteraction(customer.Agent, lookTarget.Value, elapsed);
@@ -1793,6 +1842,16 @@ namespace OpenSourceTeam6.Customers.Unity
                     pendingCheckoutId = customer.Id;
                     pendingCheckoutTag = GetProductTag(customer.Product.category);
                     pendingCheckoutApproved = false;
+                    pendingCheckoutProcessing = false;
+                }
+                if (enableCheckoutWaitTimeout &&
+                    pendingCheckoutId == customer.Id &&
+                    !pendingCheckoutApproved &&
+                    !pendingCheckoutProcessing &&
+                    customer.CheckoutPatienceSeconds > 0f &&
+                    customer.CheckoutWaitSeconds >= customer.CheckoutPatienceSeconds)
+                {
+                    return AbandonCheckoutWait(customer);
                 }
                 if (pendingCheckoutId != customer.Id || !pendingCheckoutApproved)
                     return Result.Running;
@@ -1861,6 +1920,30 @@ namespace OpenSourceTeam6.Customers.Unity
             if (run.Role == Role.Customer) CustomerRemoved?.Invoke(run.Id);
         }
 
+        private Result AbandonCheckoutWait(AgentRun customer)
+        {
+            string timedOutTag = !string.IsNullOrEmpty(pendingCheckoutTag)
+                ? pendingCheckoutTag
+                : GetProductTag(customer.Product.category);
+            float waitedSeconds = customer.CheckoutWaitSeconds;
+
+            ClearCheckoutApproval(customer.Id);
+            checkoutQueue.Release(customer.Id);
+            ReleaseCarriedProduct(customer);
+
+            customer.AtCheckoutCounter = false;
+            customer.CheckoutWaitSeconds = 0f;
+            customer.CheckoutStallSeconds = 0f;
+            customer.CheckoutPatienceSeconds = 0f;
+            customer.CheckoutTimedOut = true;
+            customer.ProductIndex = -1;
+            customer.Dining = DiningPlan.LeaveImmediately;
+            customer.Agent.avoidancePriority = 35 + customer.Id % 26;
+
+            CustomerCheckoutTimedOut?.Invoke(customer.Id, timedOutTag, waitedSeconds);
+            return LeaveWithoutPurchase(customer);
+        }
+
         private void ClearCheckoutApproval(int customerId)
         {
             if (pendingCheckoutId != customerId)
@@ -1869,6 +1952,7 @@ namespace OpenSourceTeam6.Customers.Unity
             pendingCheckoutId = -1;
             pendingCheckoutTag = null;
             pendingCheckoutApproved = false;
+            pendingCheckoutProcessing = false;
         }
 
         private static void ReleaseCarriedProduct(AgentRun run)

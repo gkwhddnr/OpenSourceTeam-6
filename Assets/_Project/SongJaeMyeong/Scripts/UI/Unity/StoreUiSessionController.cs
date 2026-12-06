@@ -149,6 +149,7 @@ namespace OpenSourceTeam6.UI.Unity
         public event Action VoiceRecordToggleRequested;
         public event Action DayStarted;
         public event Action<StringBuilder> AppendDaySettlementDetails;
+        public event Action<string, float> EventReputationPenaltyRecorded;
         public event Action<float> MouseSensitivityChanged;
         public event Action<StaffWorkRole> EmployeeTaskCompleted;
 
@@ -1071,10 +1072,13 @@ namespace OpenSourceTeam6.UI.Unity
                 : settlementSession.TargetBalanceWon;
             float effectiveStress = endingType == StoreEndingType.BadEnding2_StressOverflow
                 ? Mathf.Max(lastEmployeeSnapshot.Stress, StoreEndingRules.StressOverflowThreshold)
-                : (endingType == StoreEndingType.NormalEnding1_SuccessLowStress
-                    ? Mathf.Min(lastEmployeeSnapshot.Stress, 28f)
-                    : lastEmployeeSnapshot.Stress);
-            int effectiveActualWon = endingType == StoreEndingType.NormalEnding1_SuccessLowStress
+                : (endingType == StoreEndingType.NormalEnding2_SuccessHighStress
+                    ? Mathf.Clamp(Mathf.Max(lastEmployeeSnapshot.Stress, StoreEndingRules.BadStressEndingThreshold + 18f), StoreEndingRules.BadStressEndingThreshold, 95f)
+                    : (endingType == StoreEndingType.NormalEnding1_SuccessLowStress
+                        ? Mathf.Min(lastEmployeeSnapshot.Stress, 28f)
+                        : lastEmployeeSnapshot.Stress));
+            int effectiveActualWon = (endingType == StoreEndingType.NormalEnding1_SuccessLowStress ||
+                                      endingType == StoreEndingType.NormalEnding2_SuccessHighStress)
                 ? Mathf.Max(actualWon, targetWon)
                 : actualWon;
 
@@ -1484,6 +1488,14 @@ namespace OpenSourceTeam6.UI.Unity
             }
         }
 
+        public void NotifyEventReputationPenalty(string reasonCategory, float penaltyPoints)
+        {
+            if (penaltyPoints <= 0f) return;
+            EventReputationPenaltyRecorded?.Invoke(
+                string.IsNullOrWhiteSpace(reasonCategory) ? "돌발 이벤트 미처리" : reasonCategory,
+                penaltyPoints);
+        }
+
         public void ToggleEmployeeStatusCardFold()
         {
             if (inGameHud == null || CurrentMode != UiScreenMode.InGame) return;
@@ -1692,23 +1704,10 @@ namespace OpenSourceTeam6.UI.Unity
                 return;
             }
 
-            if (IsEndingCinematicPlaying &&
-                endingCinematicDirector != null &&
-                (endingCinematicDirector.ActiveEndingType == StoreEndingType.BadEnding1_TargetShortfall ||
-                 endingCinematicDirector.ActiveEndingType == StoreEndingType.BadEnding2_StressOverflow ||
-                 endingCinematicDirector.ActiveEndingType == StoreEndingType.BadEnding3_Arsonist))
+            if ((IsEndingCinematicPlaying && endingCinematicDirector != null) ||
+                (IsEndingVisible && endingPanel != null))
             {
-                // 매출 실패(총격)·폭탄 폭파·방화 화재 시네마틱에서는 긴장감과 효과음이 돋보이도록 BGM을 끈다.
-                activeAudioPlayer.StopBgm();
-                return;
-            }
-
-            if (IsEndingVisible &&
-                endingPanel != null &&
-                (endingPanel.CurrentEndingType == StoreEndingType.BadEnding1_TargetShortfall ||
-                 endingPanel.CurrentEndingType == StoreEndingType.BadEnding2_StressOverflow ||
-                 endingPanel.CurrentEndingType == StoreEndingType.BadEnding3_Arsonist))
-            {
+                // 진엔딩을 포함한 모든 엔딩 시네마틱·리포트 화면에서는 연출 몰입을 위해 BGM을 끈다.
                 activeAudioPlayer.StopBgm();
                 return;
             }

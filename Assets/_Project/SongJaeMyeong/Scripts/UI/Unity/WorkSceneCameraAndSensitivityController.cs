@@ -1,5 +1,6 @@
 using System;
 using System.Reflection;
+using OpenSourceTeam6.Customers.Unity;
 using OpenSourceTeam6.Movement.Unity;
 using OpenSourceTeam6.Time.Unity;
 using OpenSourceTeam6.UI.Core;
@@ -496,25 +497,29 @@ namespace OpenSourceTeam6.UI.Unity
                 playerFirstPersonCamera.tag = useFirstPerson ? "MainCamera" : "Untagged";
             }
 
-            if (playerVisualRenderers != null && playerVisualRenderers.Length > 0)
+            bool hasCustomAppearance = playerRig != null && playerRig.GetComponent<CharacterAppearance>() != null;
+            if (!hasCustomAppearance)
             {
-                for (int i = 0; i < playerVisualRenderers.Length; i++)
+                if (playerVisualRenderers != null && playerVisualRenderers.Length > 0)
                 {
-                    if (playerVisualRenderers[i] != null)
+                    for (int i = 0; i < playerVisualRenderers.Length; i++)
                     {
-                        playerVisualRenderers[i].enabled = !useFirstPerson;
+                        if (playerVisualRenderers[i] != null)
+                        {
+                            playerVisualRenderers[i].enabled = !useFirstPerson;
+                        }
+                    }
+
+                    if (playerVisualRenderer != null && playerVisualRenderer.gameObject.name == "PlayerVisualCapsule")
+                    {
+                        playerVisualRenderer.enabled = false;
                     }
                 }
-
-                if (playerVisualRenderer != null && playerVisualRenderer.gameObject.name == "PlayerVisualCapsule")
+                else if (playerVisualRenderer != null)
                 {
-                    playerVisualRenderer.enabled = false;
+                    // 제3자 로비 카메라에서는 플레이어 모델을 보여주고, 1인칭 플레이 시에는 시야를 가리지 않도록 숨긴다.
+                    playerVisualRenderer.enabled = !useFirstPerson;
                 }
-            }
-            else if (playerVisualRenderer != null)
-            {
-                // 제3자 로비 카메라에서는 플레이어 모델을 보여주고, 1인칭 플레이 시에는 시야를 가리지 않도록 숨긴다.
-                playerVisualRenderer.enabled = !useFirstPerson;
             }
 
             if (lobbyHeroCharacterRoot != null && lobbyHeroCharacterRoot.activeSelf != !useFirstPerson)
@@ -542,6 +547,24 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     return;
                 }
+            }
+
+            if (playerRig.GetComponent<CharacterAppearance>() != null)
+            {
+                Transform capsuleTrExisting = playerRig.transform.Find("PlayerVisualCapsule");
+                if (capsuleTrExisting != null && capsuleTrExisting.gameObject.activeSelf)
+                {
+                    capsuleTrExisting.gameObject.SetActive(false);
+                }
+
+                Transform strayAstroTr = playerRig.transform.Find("PlayerVisualRoot");
+                if (strayAstroTr != null && strayAstroTr.gameObject.activeSelf)
+                {
+                    strayAstroTr.gameObject.SetActive(false);
+                }
+
+                playerVisualRenderers = Array.Empty<Renderer>();
+                return;
             }
 
             Transform capsuleTr = playerRig.transform.Find("PlayerVisualCapsule");

@@ -330,6 +330,8 @@ namespace OpenSourceTeam6.UI.Unity
 
         private void EnsureCounterMonitorBound()
         {
+            EnsureSingleActiveCounterMonitor();
+
             if (counterMonitorTimerText != null && counterMonitorBalanceText != null)
             {
                 SyncCounterMonitorTimeCaption();
@@ -362,6 +364,46 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             SyncCounterMonitorTimeCaption();
+        }
+
+        private static void EnsureSingleActiveCounterMonitor()
+        {
+            GameObject secondaryMonitor = GameObject.Find("Secondary_Counter_Monitor");
+            if (secondaryMonitor == null || !secondaryMonitor.activeInHierarchy)
+            {
+                return;
+            }
+
+            GameObject legacyMonitor = GameObject.Find("Counter_Monitor");
+            if (legacyMonitor != null && legacyMonitor != secondaryMonitor && legacyMonitor.activeSelf)
+            {
+                Transform canvasTr = legacyMonitor.transform.Find("CounterMonitorScreenCanvas");
+                if (canvasTr != null)
+                {
+                    canvasTr.SetParent(secondaryMonitor.transform, false);
+                    if (canvasTr is RectTransform screenRt)
+                    {
+                        screenRt.anchorMin = new Vector2(0.5f, 0.5f);
+                        screenRt.anchorMax = new Vector2(0.5f, 0.5f);
+                        screenRt.pivot = new Vector2(0.5f, 0.5f);
+                        screenRt.anchoredPosition = new Vector2(0f, 0.2229f);
+                        screenRt.localPosition = new Vector3(0f, 0.2229f, 0.0322f);
+                        screenRt.localRotation = Quaternion.Euler(0f, 180f, 0f);
+                        screenRt.sizeDelta = new Vector2(1072f, 860f);
+                        screenRt.localScale = new Vector3(0.000314f, 0.000314f, 0.000314f);
+                    }
+                }
+
+                legacyMonitor.SetActive(false);
+            }
+
+            GameObject secondaryRegister = GameObject.Find("Secondary_Counter_CashRegister");
+            GameObject primaryRegister = GameObject.Find("Counter_CashRegister");
+            if (secondaryRegister != null && primaryRegister != null &&
+                secondaryRegister != primaryRegister && secondaryRegister.activeSelf)
+            {
+                secondaryRegister.SetActive(false);
+            }
         }
 
         private void SyncCounterMonitorTimeCaption()
@@ -977,6 +1019,14 @@ namespace OpenSourceTeam6.UI.Unity
                 if (existingExpanded != null)
                 {
                     expandedStoreMapRoot = existingExpanded.gameObject;
+                    Transform closeBtnTr = existingExpanded.Find("Expanded Store Layout/Close map");
+                    if (closeBtnTr != null &&
+                        closeBtnTr.TryGetComponent(out Button closeBtn) &&
+                        closeBtn.onClick.GetPersistentEventCount() == 0)
+                    {
+                        closeBtn.onClick.RemoveListener(HandleMapFoldToggleButtonClicked);
+                        closeBtn.onClick.AddListener(HandleMapFoldToggleButtonClicked);
+                    }
                 }
                 else
                 {

@@ -46,6 +46,34 @@ namespace OpenSourceTeam6.Customers.Unity
         [SerializeField] private HairMeshes[] hairMeshes = Array.Empty<HairMeshes>();
 
         public GameObject ActiveVisual => appearances.Length > 0 ? appearances[selected[0]] : null;
+        public bool IsEmployeeRole => employeeAnimation != null;
+
+        public event Action AppearanceChanged;
+
+        public void CopySelectionTo(int[] target)
+        {
+            if (target == null) return;
+            int count = Mathf.Min(target.Length, selected.Length);
+            for (int i = 0; i < count; i++)
+            {
+                target[i] = selected[i];
+            }
+        }
+
+        public void ApplyCurrentSelectionTo(GameObject targetRoot, bool forceVisibleShadows = true)
+        {
+            if (targetRoot == null) return;
+
+            var skin = targetRoot.GetComponentInChildren<SkinnedMeshRenderer>(true);
+            if (skin == null) return;
+
+            if (forceVisibleShadows)
+            {
+                skin.shadowCastingMode = ShadowCastingMode.On;
+            }
+
+            ApplyVisualOptions(skin, selected);
+        }
 
         public void Configure(GameObject[] visuals, HairMeshes[] meshes, NpcEmployeeAnimation employee = null,
             bool firstPerson = false)
@@ -109,6 +137,8 @@ namespace OpenSourceTeam6.Customers.Unity
 
             if (employeeAnimation != null)
                 employeeAnimation.SetPresenter(current.GetComponentInChildren<NpcCharacterAnimation>());
+
+            AppearanceChanged?.Invoke();
         }
 
         public void ApplyVisualOptions(SkinnedMeshRenderer skin, int[] options)
