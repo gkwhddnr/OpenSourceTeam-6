@@ -33,11 +33,13 @@ internal sealed partial class TestSuite
             Environment.SetEnvironmentVariable("OPENAI_API_KEY", null);
             Environment.SetEnvironmentVariable("GEMINI_API_KEY", null);
             Environment.SetEnvironmentVariable("GOOGLE_API_KEY", null);
+            Environment.SetEnvironmentVariable("RENDER", null);
             await suite.RunHostAsync(suite.CheckNoKeyAsync);
             Environment.SetEnvironmentVariable("OPENAI_API_KEY", KeyMarker);
             await suite.RunHostAsync(suite.CheckGatewayAsync);
             suite.CheckLogs();
             await suite.CheckGeminiProviderAsync();
+            await suite.CheckRenderAsync();
             Console.WriteLine($"PASS {suite.passed} offline gateway checks.");
             return 0;
         }

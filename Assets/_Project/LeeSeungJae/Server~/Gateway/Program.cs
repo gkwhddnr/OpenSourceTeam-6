@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text.Json;
 using EmployeeGateway;
 
@@ -37,27 +38,67 @@ namespace EmployeeGateway
             builder.Services.AddSingleton<IEmployeeModel, RoutingEmployeeModel>();
             customize?.Invoke(builder);
 
-            if (!int.TryParse(builder.Configuration["Relay:Port"], out int port) || port is < 0 or > 65535)
-                throw new InvalidOperationException("Relay:Port를 0~65535 범위에서 설정해 주세요.");
+            bool render = string.Equals(Environment.GetEnvironmentVariable("RENDER"), "true", StringComparison.OrdinalIgnoreCase);
+            string? renderHost = null;
+            byte[]? demoToken = null;
+            if (render)
+            {
+                renderHost = Environment.GetEnvironmentVariable("RENDER_EXTERNAL_HOSTNAME");
+                string? token = Environment.GetEnvironmentVariable("DEMO_GATEWAY_TOKEN");
+                if (renderHost == null || Uri.CheckHostName(renderHost) != UriHostNameType.Dns ||
+                    !renderHost.EndsWith(".onrender.com", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Render 웹 서비스의 RENDER_EXTERNAL_HOSTNAME을 확인해 주세요.");
+                if (token is not { Length: 64 } || !token.All(Uri.IsHexDigit))
+                    throw new InvalidOperationException("Render의 DEMO_GATEWAY_TOKEN에는 64자리 16진수 토큰이 필요합니다.");
+                demoToken = Convert.FromHexString(token);
+                builder.Configuration["LLM:Provider"] = "OpenAI";
+            }
+
+            string? portSetting = render
+                ? Environment.GetEnvironmentVariable("PORT") ?? "10000"
+                : builder.Configuration["Relay:Port"];
+            if (!int.TryParse(portSetting, out int port) || port < (render ? 1 : 0) || port > 65535)
+                throw new InvalidOperationException(render ? "Render PORT는 1~65535여야 합니다."
+                    : "Relay:Port를 0~65535 범위에서 설정해 주세요.");
             builder.WebHost.PreferHostingUrls(false);
             builder.WebHost.ConfigureKestrel(options =>
             {
                 // Keep the local relay local even if system-wide ASPNETCORE_URLS or
                 // Kestrel:Endpoints happens to be set for another application.
                 options.Configure(new ConfigurationBuilder().Build(), reloadOnChange: false);
-                options.Listen(IPAddress.Loopback, port);
+                options.Listen(render ? IPAddress.Any : IPAddress.Loopback, port);
                 options.Limits.MaxRequestBodySize = Contract.BodyLimit;
                 options.AddServerHeader = false;
             });
             var app = builder.Build();
             app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
-            app.MapPost("/api/v1/employee/classify", (HttpContext ctx) => HandleAsync(ctx, "classify"));
-            app.MapPost("/api/v1/employee/dialogue", (HttpContext ctx) => HandleAsync(ctx, "dialogue"));
-            app.MapPost("/api/v1/employee/evaluate-persona", (HttpContext ctx) => HandleAsync(ctx, "evaluate-persona"));
+            app.MapPost("/api/v1/employee/classify", (HttpContext ctx) => HandleAsync(ctx, "classify", renderHost, demoToken));
+            app.MapPost("/api/v1/employee/dialogue", (HttpContext ctx) => HandleAsync(ctx, "dialogue", renderHost, demoToken));
+            app.MapPost("/api/v1/employee/evaluate-persona", (HttpContext ctx) => HandleAsync(ctx, "evaluate-persona", renderHost, demoToken));
             return app;
         }
 
-        private static async Task HandleAsync(HttpContext ctx, string operation)
+        private static void CheckAccess(HttpContext ctx, string? renderHost, byte[]? demoToken)
+        {
+            string host = ctx.Request.Host.Host;
+            if (renderHost == null)
+            {
+                // Reject third-party hostnames pointed at the local relay.
+                if (host != "127.0.0.1" && !string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
+                    throw GatewayError.InvalidInput();
+                return;
+            }
+
+            if (!string.Equals(host, renderHost, StringComparison.OrdinalIgnoreCase))
+                throw GatewayError.InvalidInput();
+            var values = ctx.Request.Headers["X-Demo-Token"];
+            string? sent = values.Count == 1 ? values[0] : null;
+            if (sent is not { Length: 64 } || !sent.All(Uri.IsHexDigit) || demoToken == null ||
+                !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(sent), demoToken))
+                throw new GatewayError(401, "UNAUTHORIZED", "발표용 Gateway 인증 정보를 확인해 주세요.");
+        }
+
+        private static async Task HandleAsync(HttpContext ctx, string operation, string? renderHost, byte[]? demoToken)
         {
             string requestId = Guid.NewGuid().ToString("D");
             var total = Stopwatch.StartNew();
@@ -74,9 +115,7 @@ namespace EmployeeGateway
             {
                 try
                 {
-                    // A page on a third-party hostname redirected to the loopback address cannot use our relay.
-                    if (ctx.Request.Host.Host != "127.0.0.1" && !string.Equals(ctx.Request.Host.Host, "localhost", StringComparison.OrdinalIgnoreCase))
-                        throw GatewayError.InvalidInput();
+                    CheckAccess(ctx, renderHost, demoToken);
                     if (!ctx.Request.HasJsonContentType()) throw GatewayError.InvalidInput(415);
                     if (ctx.Request.ContentLength > Contract.BodyLimit) throw GatewayError.InvalidInput(413);
                     using var document = await JsonDocument.ParseAsync(ctx.Request.Body, Contract.Document, cancellation);

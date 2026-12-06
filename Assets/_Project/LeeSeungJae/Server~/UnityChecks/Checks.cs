@@ -120,6 +120,27 @@ internal static class Checks
     public static async Task Main(string[] args)
     {
         CheckVisitReviews();
+        const string render = "https://gateway-check.onrender.com";
+        string demoToken = new string('A', 64);
+        Check(GatewayEmployeeAiService.ResolveDemoToken(new Uri(render), render + "/", demoToken) == demoToken,
+            "exact Render origin has a demo token");
+        Check(GatewayEmployeeAiService.ResolveDemoToken(new Uri("http://127.0.0.1:5127"), render, demoToken) == null &&
+            GatewayEmployeeAiService.ResolveDemoToken(new Uri("https://other.example"), render, demoToken) == null,
+            "loopback and other providers never receive the Render token");
+        foreach (var (destination, allowed, key) in new[]
+        {
+            (render, "https://different.onrender.com", demoToken),
+            (render, render + "/api/v1", demoToken),
+            (render, render, "bad-token"),
+            (render + ":8443", render, demoToken),
+            (render + "/another-path", render, demoToken)
+        })
+        {
+            bool rejected = false;
+            try { GatewayEmployeeAiService.ResolveDemoToken(new Uri(destination), allowed, key); }
+            catch (InvalidOperationException) { rejected = true; }
+            Check(rejected, "unsafe Render destination or token is rejected");
+        }
         var service = new GatewayEmployeeAiService(args[0]);
         var token = CancellationToken.None;
         var proposal = await service.ClassifyAsync(Request("병신아 라면 채워"), token);
