@@ -52,6 +52,7 @@ namespace OpenSourceTeam6.UI.Unity
         [SerializeField] private GameObject lobbyHeroCharacterRoot;
         [SerializeField] private TimeEnvironmentController timeEnvironment;
         [SerializeField] private Light sunLight;
+        [SerializeField] private bool enableLobbyYawSway = false;
         [SerializeField] private float lobbyGentleYawSwayDegrees = 0.6f;
         [SerializeField] private float lobbySwaySpeed = 0.22f;
 
@@ -75,6 +76,12 @@ namespace OpenSourceTeam6.UI.Unity
             if (lobbyOverviewCamera != null)
             {
                 lobbyBaseRotation = lobbyOverviewCamera.transform.rotation;
+                EnableSmoothCameraAntiAliasing(lobbyOverviewCamera);
+            }
+
+            if (playerFirstPersonCamera != null)
+            {
+                EnableSmoothCameraAntiAliasing(playerFirstPersonCamera);
             }
 
             if (lobbyHeroCharacterRoot == null)
@@ -352,10 +359,53 @@ namespace OpenSourceTeam6.UI.Unity
                 ReleaseTransitionInputLock();
             }
 
-            if (!isUsingFirstPersonCamera && lobbyOverviewCamera != null && lobbyGentleYawSwayDegrees > 0.01f)
+            if (!isUsingFirstPersonCamera && lobbyOverviewCamera != null)
             {
-                float yawOffset = Mathf.Sin(UnityEngine.Time.unscaledTime * lobbySwaySpeed) * lobbyGentleYawSwayDegrees;
-                lobbyOverviewCamera.transform.rotation = lobbyBaseRotation * Quaternion.Euler(0f, yawOffset, 0f);
+                if (enableLobbyYawSway && lobbyGentleYawSwayDegrees > 0.01f)
+                {
+                    float yawOffset = Mathf.Sin(UnityEngine.Time.unscaledTime * lobbySwaySpeed) * lobbyGentleYawSwayDegrees;
+                    lobbyOverviewCamera.transform.rotation = lobbyBaseRotation * Quaternion.Euler(0f, yawOffset, 0f);
+                }
+                else
+                {
+                    lobbyOverviewCamera.transform.rotation = lobbyBaseRotation;
+                }
+            }
+        }
+
+        private static void EnableSmoothCameraAntiAliasing(Camera targetCamera)
+        {
+            if (targetCamera == null) return;
+
+            Type urpCamDataType = Type.GetType(
+                "UnityEngine.Rendering.Universal.UniversalAdditionalCameraData, Unity.RenderPipelines.Universal.Runtime");
+            if (urpCamDataType == null) return;
+
+            Component camData = targetCamera.GetComponent(urpCamDataType);
+            if (camData == null) return;
+
+            try
+            {
+                PropertyInfo aaProp = urpCamDataType.GetProperty("antialiasing", BindingFlags.Instance | BindingFlags.Public);
+                if (aaProp != null && aaProp.CanRead && aaProp.CanWrite && aaProp.PropertyType.IsEnum)
+                {
+                    object currentMode = aaProp.GetValue(camData);
+                    if (currentMode != null && string.Equals(currentMode.ToString(), "None", StringComparison.Ordinal))
+                    {
+                        object smaa = Enum.Parse(aaProp.PropertyType, "SubpixelMorphologicalAntiAliasing");
+                        aaProp.SetValue(camData, smaa);
+                    }
+                }
+
+                PropertyInfo qualityProp = urpCamDataType.GetProperty("antialiasingQuality", BindingFlags.Instance | BindingFlags.Public);
+                if (qualityProp != null && qualityProp.CanWrite && qualityProp.PropertyType.IsEnum)
+                {
+                    object highQuality = Enum.Parse(qualityProp.PropertyType, "High");
+                    qualityProp.SetValue(camData, highQuality);
+                }
+            }
+            catch (Exception)
+            {
             }
         }
 

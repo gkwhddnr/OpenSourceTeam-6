@@ -17,8 +17,7 @@ namespace OpenSourceTeam6.UI.Unity
     using Time = UnityEngine.Time;
     /// <summary>
     /// 0일차 : 알바 채용 이력서 화면 프리젠터.
-    /// 프리셋 1~3번 불러오기, 랜덤 생성, 이름·성격(1~50자) 직접 입력,
-    /// 채용 확정 전 비동기 AI 이력서 심사(Gateway / 로컬 밸런스) 및 1일차 시작 확정을 담당한다.
+    /// 이름·성격(1~50자) 직접 입력, 채용 확정 전 비동기 AI 이력서 심사(Gateway / 로컬 밸런스) 및 1일차 시작 확정을 담당한다.
     /// </summary>
     [DefaultExecutionOrder(100)]
     public sealed class PersonaSetupPanelPresenter : MonoBehaviour
@@ -41,7 +40,7 @@ namespace OpenSourceTeam6.UI.Unity
         private EmployeePersonalityProfile _currentProfile = EmployeePersonalityProfile.CreateDefault();
         private int _currentHourlyWageWon = EmployeePersonaPresets.DefaultHourlyWageWon;
         private string _currentEvaluationSummary = string.Empty;
-        private int _lastRandomIndex;
+        private bool _appliedPresetRowRemoval;
         private bool _initializedDefault;
         private bool _isEvaluating;
         private CancellationTokenSource _evaluationCts;
@@ -95,6 +94,7 @@ namespace OpenSourceTeam6.UI.Unity
         private void Awake()
         {
             ConfigureInputFields();
+            HidePresetRowAndCompactLayout();
             EnsureRuntimeStatusTextAndButtonLabel();
         }
 
@@ -102,6 +102,7 @@ namespace OpenSourceTeam6.UI.Unity
         {
             KoreanImeInputFieldHelper.ClearAndDisableIme();
             ConfigureInputFields();
+            HidePresetRowAndCompactLayout();
             EnsureRuntimeStatusTextAndButtonLabel();
             ApplyCrispPaperTypography();
             CancelPendingEvaluation();
@@ -116,26 +117,6 @@ namespace OpenSourceTeam6.UI.Unity
                 RefreshCounterAndWage();
                 _nameInputHelper?.SyncSnapshot();
                 _traitInputHelper?.SyncSnapshot();
-            }
-
-            if (_preset1Button != null)
-            {
-                _preset1Button.onClick.AddListener(HandlePreset1Clicked);
-            }
-
-            if (_preset2Button != null)
-            {
-                _preset2Button.onClick.AddListener(HandlePreset2Clicked);
-            }
-
-            if (_preset3Button != null)
-            {
-                _preset3Button.onClick.AddListener(HandlePreset3Clicked);
-            }
-
-            if (_randomButton != null)
-            {
-                _randomButton.onClick.AddListener(HandleRandomClicked);
             }
 
             if (_nameInputField != null)
@@ -164,26 +145,6 @@ namespace OpenSourceTeam6.UI.Unity
             _traitInputHelper?.Dispose();
             KoreanImeInputFieldHelper.ClearAndDisableIme();
             CancelPendingEvaluation();
-
-            if (_preset1Button != null)
-            {
-                _preset1Button.onClick.RemoveListener(HandlePreset1Clicked);
-            }
-
-            if (_preset2Button != null)
-            {
-                _preset2Button.onClick.RemoveListener(HandlePreset2Clicked);
-            }
-
-            if (_preset3Button != null)
-            {
-                _preset3Button.onClick.RemoveListener(HandlePreset3Clicked);
-            }
-
-            if (_randomButton != null)
-            {
-                _randomButton.onClick.RemoveListener(HandleRandomClicked);
-            }
 
             if (_nameInputField != null)
             {
@@ -264,6 +225,7 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (isVisible)
             {
+                HidePresetRowAndCompactLayout();
                 EnsureRuntimeStatusTextAndButtonLabel();
                 ApplyCrispPaperTypography();
                 if (!_initializedDefault)
@@ -436,8 +398,13 @@ namespace OpenSourceTeam6.UI.Unity
 
             Canvas.ForceUpdateCanvases();
 
+            HidePresetRowAndCompactLayout();
             EnlargeInputFieldsForReadability();
-            AdjustPresetRowSpacingForLargerLabels();
+
+            Canvas rootCanvas = root.GetComponentInParent<Canvas>();
+            float canvasScaleX = rootCanvas != null && Mathf.Abs(rootCanvas.transform.lossyScale.x) > 0.0001f
+                ? Mathf.Abs(rootCanvas.transform.lossyScale.x)
+                : 1f;
 
             Text[] allTexts = root.GetComponentsInChildren<Text>(true);
             for (int i = 0; i < allTexts.Length; i++)
@@ -478,18 +445,142 @@ namespace OpenSourceTeam6.UI.Unity
                     out float targetWidth,
                     out float targetHeight);
 
-                // 현재 화면상 위치를 그대로 유지하면서 2x 해상도 아틀라스로 렌더링
+                float safeFactor = UiCrispTypographyUtility.ComputeSafeSupersampleFactor(canvasScaleX, target1xFontSize);
+                if (safeFactor <= 1.01f)
+                {
+                    txt.fontSize = Mathf.Max(14, target1xFontSize);
+                    continue;
+                }
+
+                int targetScaledFontSize = Mathf.Clamp(Mathf.RoundToInt(target1xFontSize * safeFactor), 18, 140);
+                float actualFactor = target1xFontSize > 0 ? (float)targetScaledFontSize / target1xFontSize : safeFactor;
+
+                // 현재 화면상 위치를 그대로 유지하면서 화면 배율에 맞는 안전한 아틀라스 해상도로 렌더링
                 Vector3 worldCenter = rt.TransformPoint(currentRect.center);
                 rt.anchorMin = new Vector2(0.5f, 0.5f);
                 rt.anchorMax = new Vector2(0.5f, 0.5f);
                 rt.pivot = new Vector2(0.5f, 0.5f);
-                rt.sizeDelta = new Vector2(targetWidth * 2f, targetHeight * 2f);
-                rt.localScale = new Vector3(0.5f, 0.5f, 1f);
+                rt.sizeDelta = new Vector2(targetWidth * actualFactor, targetHeight * actualFactor);
+                rt.localScale = new Vector3(1f / actualFactor, 1f / actualFactor, 1f);
                 rt.position = worldCenter;
-                txt.fontSize = Mathf.Max(24, target1xFontSize * 2);
+                txt.fontSize = targetScaledFontSize;
             }
 
             _appliedCrispTypography = true;
+        }
+
+        /// <summary>
+        /// 기존 씬·프리팹에 남아 있는 프리셋 1·2·3·Random 줄을 숨기고,
+        /// 상단 프로필 및 성격 입력 영역을 위로 당겨 빈 여백 없이 정렬한다.
+        /// </summary>
+        private void HidePresetRowAndCompactLayout()
+        {
+            if (_preset1Button != null) _preset1Button.gameObject.SetActive(false);
+            if (_preset2Button != null) _preset2Button.gameObject.SetActive(false);
+            if (_preset3Button != null) _preset3Button.gameObject.SetActive(false);
+            if (_randomButton != null) _randomButton.gameObject.SetActive(false);
+
+            Transform paperArea = ResolvePaperContentArea();
+            if (paperArea == null)
+            {
+                return;
+            }
+
+            string[] legacyPresetObjects =
+            {
+                "PresetRowLabel",
+                "Preset1Button",
+                "Preset2Button",
+                "Preset3Button",
+                "RandomButton",
+                "PresetBottomRule"
+            };
+            bool foundLegacyPresetRow = false;
+            for (int i = 0; i < legacyPresetObjects.Length; i++)
+            {
+                Transform child = paperArea.Find(legacyPresetObjects[i]);
+                if (child != null)
+                {
+                    foundLegacyPresetRow = true;
+                    if (child.gameObject.activeSelf)
+                    {
+                        child.gameObject.SetActive(false);
+                    }
+                }
+            }
+
+            if (_appliedPresetRowRemoval || !foundLegacyPresetRow)
+            {
+                return;
+            }
+
+            // 이미 새 레이아웃(-116 부근)으로 빌드된 경우 중복 이동을 방지한다.
+            Transform portraitBorder = paperArea.Find("PortraitFrameBorder");
+            if (portraitBorder is RectTransform portraitRt && portraitRt.anchoredPosition.y > -140f)
+            {
+                _appliedPresetRowRemoval = true;
+                return;
+            }
+
+            const float shiftUpY = 56f;
+            string[] shiftTargets =
+            {
+                "PortraitFrameBorder",
+                "NameLabel",
+                "NameInputField_Border",
+                "WageLabel",
+                "WagePaperBox",
+                "MidSectionRule",
+                "TraitLabel",
+                "TraitLengthCounterText",
+                "TraitInputField_Border"
+            };
+
+            for (int i = 0; i < shiftTargets.Length; i++)
+            {
+                Transform tr = paperArea.Find(shiftTargets[i]);
+                if (tr is RectTransform rt)
+                {
+                    rt.anchoredPosition = new Vector2(rt.anchoredPosition.x, rt.anchoredPosition.y + shiftUpY);
+                }
+            }
+
+            Transform traitBorder = paperArea.Find("TraitInputField_Border");
+            if (traitBorder is RectTransform traitBorderRt && traitBorderRt.sizeDelta.y < 214f)
+            {
+                traitBorderRt.sizeDelta = new Vector2(traitBorderRt.sizeDelta.x, 214f);
+            }
+
+            _appliedPresetRowRemoval = true;
+        }
+
+        private Transform ResolvePaperContentArea()
+        {
+            if (_confirmStartButton != null && _confirmStartButton.transform.parent != null)
+            {
+                return _confirmStartButton.transform.parent;
+            }
+
+            if (_nameInputField != null &&
+                _nameInputField.transform.parent != null &&
+                _nameInputField.transform.parent.parent != null)
+            {
+                return _nameInputField.transform.parent.parent;
+            }
+
+            GameObject root = _panelRoot != null ? _panelRoot : gameObject;
+            if (root == null) return null;
+
+            Transform[] descendants = root.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < descendants.Length; i++)
+            {
+                if (descendants[i] != null && descendants[i].name == "PaperContentArea")
+                {
+                    return descendants[i];
+                }
+            }
+
+            return null;
         }
 
         private void EnlargeInputFieldsForReadability()
@@ -550,29 +641,6 @@ namespace OpenSourceTeam6.UI.Unity
             if (_traitInputField != null)
             {
                 _traitInputField.ForceLabelUpdate();
-            }
-        }
-
-        private void AdjustPresetRowSpacingForLargerLabels()
-        {
-            Button[] presetBtns = { _preset1Button, _preset2Button, _preset3Button };
-            float[] targetXs = { 130f, 190f, 250f };
-
-            if (_preset1Button != null)
-            {
-                RectTransform p1Rt = _preset1Button.GetComponent<RectTransform>();
-                if (p1Rt != null && p1Rt.anchoredPosition.x < 126f)
-                {
-                    for (int i = 0; i < presetBtns.Length; i++)
-                    {
-                        if (presetBtns[i] == null) continue;
-                        RectTransform rt = presetBtns[i].GetComponent<RectTransform>();
-                        if (rt != null)
-                        {
-                            rt.anchoredPosition = new Vector2(targetXs[i], rt.anchoredPosition.y);
-                        }
-                    }
-                }
             }
         }
 
@@ -780,41 +848,6 @@ namespace OpenSourceTeam6.UI.Unity
             _evaluationStatusText.color = isError
                 ? new Color(0.68f, 0.16f, 0.14f, 1f)
                 : new Color(0.14f, 0.38f, 0.32f, 1f);
-        }
-
-        private void HandlePreset1Clicked()
-        {
-            _audioPlayer?.PlaySfx(StoreSfxId.UiClick);
-            _lastRandomIndex = 0;
-            ApplyCandidate(EmployeePersonaPresets.CreatePreset1());
-        }
-
-        private void HandlePreset2Clicked()
-        {
-            _audioPlayer?.PlaySfx(StoreSfxId.UiClick);
-            _lastRandomIndex = 1;
-            ApplyCandidate(EmployeePersonaPresets.CreatePreset2());
-        }
-
-        private void HandlePreset3Clicked()
-        {
-            _audioPlayer?.PlaySfx(StoreSfxId.UiClick);
-            _lastRandomIndex = 2;
-            ApplyCandidate(EmployeePersonaPresets.CreatePreset3());
-        }
-
-        private void HandleRandomClicked()
-        {
-            _audioPlayer?.PlaySfx(StoreSfxId.UiClick);
-            int poolCount = EmployeePersonaPresets.RandomPoolCount;
-            if (poolCount > 1)
-            {
-                int step = UnityEngine.Random.Range(1, poolCount);
-                _lastRandomIndex = (_lastRandomIndex + step) % poolCount;
-            }
-
-            EmployeePersonaSetupData picked = EmployeePersonaPresets.GetRandomCandidate(_lastRandomIndex);
-            ApplyCandidate(picked);
         }
 
         private void HandleNameValueChanged(string newValue)

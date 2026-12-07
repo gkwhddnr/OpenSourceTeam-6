@@ -1064,6 +1064,7 @@ namespace OpenSourceTeam6.UI.Unity
                         AttachInteractCollider(cigaretteCustomerObj, DailyEventInteractKind.CigaretteCustomer, 0, new Vector3(0.95f, 1.85f, 0.95f), new Vector3(0f, 0.9f, 0f));
 
                         string brand = CigaretteBrandNames[requestedCigaretteIndex];
+                        uiController?.AppendCustomerChatLog("손님", $"'{brand}' 담배 하나 주세요.");
                         NotifyFeedback(
                             CommandFeedbackKind.Info,
                             "CIGARETTE_ORDER",

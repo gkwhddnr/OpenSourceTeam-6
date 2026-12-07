@@ -826,6 +826,8 @@ namespace OpenSourceTeam6.UI.Editor
 
                     string[] desiredNames = BuildUniqueFontNames(
                         paperImporter.fontTTFName,
+                        "Kyobo Handwriting 2025 lyb",
+                        "Kyobo Handwriting 2025",
                         "KyoboHandwriting2025lyb",
                         "Malgun Gothic",
                         "맑은 고딕",
@@ -833,6 +835,7 @@ namespace OpenSourceTeam6.UI.Editor
 
                     bool needsReimport =
                         paperImporter.fontTextureCase != FontTextureCase.Dynamic ||
+                        paperImporter.fontRenderingMode != FontRenderingMode.HintedSmooth ||
                         !paperImporter.includeFontData ||
                         !AreStringArraysEqual(paperImporter.fontNames, desiredNames) ||
                         !AreFontArraysEqual(paperImporter.fontReferences, desiredReferences);
@@ -840,6 +843,7 @@ namespace OpenSourceTeam6.UI.Editor
                     if (needsReimport)
                     {
                         paperImporter.fontTextureCase = FontTextureCase.Dynamic;
+                        paperImporter.fontRenderingMode = FontRenderingMode.HintedSmooth;
                         paperImporter.includeFontData = true;
                         ApplyFontImporterFallbackSettings(paperImporter, desiredNames, desiredReferences);
                         paperImporter.SaveAndReimport();
@@ -901,6 +905,8 @@ namespace OpenSourceTeam6.UI.Editor
 
                 string[] desiredKoreanNames = BuildUniqueFontNames(
                     koreanImporter.fontTTFName,
+                    "BusanDandiMyeongjoM",
+                    "부산단디명조M",
                     "BusanDandiMyeongjo",
                     "부산단디명조",
                     "Malgun Gothic",
@@ -909,12 +915,14 @@ namespace OpenSourceTeam6.UI.Editor
 
                 bool needsReimport =
                     koreanImporter.fontTextureCase != FontTextureCase.Dynamic ||
+                    koreanImporter.fontRenderingMode != FontRenderingMode.HintedSmooth ||
                     !koreanImporter.includeFontData ||
                     !AreStringArraysEqual(koreanImporter.fontNames, desiredKoreanNames);
 
                 if (needsReimport)
                 {
                     koreanImporter.fontTextureCase = FontTextureCase.Dynamic;
+                    koreanImporter.fontRenderingMode = FontRenderingMode.HintedSmooth;
                     koreanImporter.includeFontData = true;
                     ApplyFontImporterFallbackSettings(koreanImporter, desiredKoreanNames, Array.Empty<Font>());
                     koreanImporter.SaveAndReimport();
@@ -967,6 +975,8 @@ namespace OpenSourceTeam6.UI.Editor
                         fontImporter.fontTTFName,
                         "Cafe24 Behappy",
                         koreanTtfName,
+                        "BusanDandiMyeongjoM",
+                        "부산단디명조M",
                         "BusanDandiMyeongjo",
                         "부산단디명조",
                         "Malgun Gothic",
@@ -976,6 +986,7 @@ namespace OpenSourceTeam6.UI.Editor
 
                     bool needsReimport =
                         fontImporter.fontTextureCase != FontTextureCase.Dynamic ||
+                        fontImporter.fontRenderingMode != FontRenderingMode.HintedSmooth ||
                         !fontImporter.includeFontData ||
                         !AreStringArraysEqual(fontImporter.fontNames, desiredFontNames) ||
                         !AreFontArraysEqual(fontImporter.fontReferences, desiredReferences);
@@ -983,6 +994,7 @@ namespace OpenSourceTeam6.UI.Editor
                     if (needsReimport)
                     {
                         fontImporter.fontTextureCase = FontTextureCase.Dynamic;
+                        fontImporter.fontRenderingMode = FontRenderingMode.HintedSmooth;
                         fontImporter.includeFontData = true;
                         ApplyFontImporterFallbackSettings(fontImporter, desiredFontNames, desiredReferences);
                         fontImporter.SaveAndReimport();
@@ -1624,7 +1636,6 @@ namespace OpenSourceTeam6.UI.Editor
             Color inkRule = new Color(0.24f, 0.22f, 0.20f, 0.48f);
             Color inkAccent = new Color(0.56f, 0.20f, 0.14f, 1f);
             Color paperFieldBg = new Color(0.99f, 0.98f, 0.94f, 0.62f);
-            Color paperBtnBg = new Color(0.93f, 0.90f, 0.84f, 0.92f);
 
             // 클립보드 실사 이미지 (906x1326 비율 유지 -> 697x1020)
             GameObject clipboardObj = new GameObject("ResumeClipboard", typeof(RectTransform), typeof(Image));
@@ -1664,27 +1675,9 @@ namespace OpenSourceTeam6.UI.Editor
             CreatePaperRule("HeaderRuleBold", paperArea.transform, sprite, -90f, 2.5f, new Color(0.18f, 0.16f, 0.15f, 0.78f));
             CreatePaperRule("HeaderRuleThin", paperArea.transform, sprite, -95f, 1f, inkRule);
 
-            // 2. 프리셋 1·2·3 및 Random 선택 줄
-            Text presetLabel = CreatePaperText("PresetRowLabel", paperArea.transform, font, "지원자 프리셋", 22, FontStyle.Normal, inkSecondary, TextAnchor.MiddleLeft);
-            SetRect(presetLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -108f), new Vector2(128f, 40f));
-
-            Button preset1Btn = CreatePaperButton("Preset1Button", paperArea.transform, font, sprite, "1", 23, paperBtnBg, inkPrimary, inkRule);
-            SetRect(preset1Btn.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(130f, -108f), new Vector2(54f, 38f));
-
-            Button preset2Btn = CreatePaperButton("Preset2Button", paperArea.transform, font, sprite, "2", 23, paperBtnBg, inkPrimary, inkRule);
-            SetRect(preset2Btn.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(190f, -108f), new Vector2(54f, 38f));
-
-            Button preset3Btn = CreatePaperButton("Preset3Button", paperArea.transform, font, sprite, "3", 23, paperBtnBg, inkPrimary, inkRule);
-            SetRect(preset3Btn.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(250f, -108f), new Vector2(54f, 38f));
-
-            Button randomBtn = CreatePaperButton("RandomButton", paperArea.transform, font, sprite, "Random", 23, new Color(0.89f, 0.85f, 0.78f, 0.95f), inkPrimary, inkRule);
-            SetRect(randomBtn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(0f, -108f), new Vector2(130f, 38f));
-
-            CreatePaperRule("PresetBottomRule", paperArea.transform, sprite, -156f, 1f, inkRule);
-
-            // 3. 상단 프로필 영역: 좌측 증명사진(3:4) + 우측 성명/시급 기입란
+            // 2. 상단 프로필 영역: 좌측 증명사진(3:4) + 우측 성명/일급 기입란
             GameObject portraitBorder = CreateFlatRect("PortraitFrameBorder", paperArea.transform, new Color(0.28f, 0.26f, 0.24f, 0.72f), sprite);
-            SetRect(portraitBorder.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -172f), new Vector2(162f, 204f));
+            SetRect(portraitBorder.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -116f), new Vector2(162f, 204f));
 
             GameObject portraitMat = CreateFlatRect("PortraitPhotoMat", portraitBorder.transform, new Color(0.95f, 0.94f, 0.91f, 1f), sprite);
             SetRect(portraitMat.GetComponent<RectTransform>(), new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(-4f, -4f));
@@ -1694,16 +1687,16 @@ namespace OpenSourceTeam6.UI.Editor
             Image portraitImg = portraitInner.GetComponent<Image>();
             portraitImg.preserveAspect = true;
 
-            // 우측 인적사항 (성명 + 시급)
+            // 우측 인적사항 (성명 + 일급)
             Text nameLabel = CreatePaperText("NameLabel", paperArea.transform, font, "성  명", 24, FontStyle.Normal, inkSecondary, TextAnchor.MiddleLeft);
-            SetRect(nameLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(182f, -172f), new Vector2(347f, 32f));
+            SetRect(nameLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(182f, -116f), new Vector2(347f, 32f));
 
             InputField nameInput = CreatePaperInputField(
                 "NameInputField",
                 paperArea.transform,
                 font,
                 sprite,
-                new Vector2(182f, -206f),
+                new Vector2(182f, -150f),
                 new Vector2(347f, 56f),
                 EmployeePersonaPresets.Preset1Name,
                 "이름을 입력하세요 (최대 12자)",
@@ -1716,10 +1709,10 @@ namespace OpenSourceTeam6.UI.Editor
                 multiLine: false);
 
             Text wageLabel = CreatePaperText("WageLabel", paperArea.transform, font, "일급 (1일 인건비)", 23, FontStyle.Normal, inkSecondary, TextAnchor.MiddleLeft);
-            SetRect(wageLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(182f, -276f), new Vector2(347f, 32f));
+            SetRect(wageLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(182f, -220f), new Vector2(347f, 32f));
 
             GameObject wageBox = CreateFlatRect("WagePaperBox", paperArea.transform, new Color(0.96f, 0.93f, 0.87f, 0.72f), sprite);
-            SetRect(wageBox.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(182f, -310f), new Vector2(347f, 66f));
+            SetRect(wageBox.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(182f, -254f), new Vector2(347f, 66f));
             CreatePaperRule("WageUnderline", wageBox.transform, sprite, -64f, 1.5f, inkRule);
 
             Text wageValueText = CreatePaperText(
@@ -1733,23 +1726,23 @@ namespace OpenSourceTeam6.UI.Editor
                 TextAnchor.MiddleLeft);
             SetRect(wageValueText.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(-20f, -8f));
 
-            CreatePaperRule("MidSectionRule", paperArea.transform, sprite, -396f, 1.5f, inkRule);
+            CreatePaperRule("MidSectionRule", paperArea.transform, sprite, -340f, 1.5f, inkRule);
 
-            // 4. 중단 영역: 성격 및 특징 (자유 서술 0/50자)
+            // 3. 중단 영역: 성격 및 특징 (자유 서술 0/50자)
             Text traitLabel = CreatePaperText("TraitLabel", paperArea.transform, font, "성격 및 특기 사항 (자유 기입)", 25, FontStyle.Normal, inkPrimary, TextAnchor.MiddleLeft);
-            SetRect(traitLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -410f), new Vector2(360f, 34f));
+            SetRect(traitLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -354f), new Vector2(360f, 34f));
 
             string initialCounter = EmployeePersonaPresets.FormatTraitLengthCounter(EmployeePersonaPresets.Preset1Traits);
             Text traitCounterText = CreatePaperText("TraitLengthCounterText", paperArea.transform, font, initialCounter, 21, FontStyle.Normal, inkSecondary, TextAnchor.MiddleRight);
-            SetRect(traitCounterText.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(0f, -412f), new Vector2(140f, 32f));
+            SetRect(traitCounterText.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(0f, -356f), new Vector2(140f, 32f));
 
             InputField traitInput = CreatePaperInputField(
                 "TraitInputField",
                 paperArea.transform,
                 font,
                 sprite,
-                new Vector2(0f, -448f),
-                new Vector2(529f, 170f),
+                new Vector2(0f, -392f),
+                new Vector2(529f, 214f),
                 EmployeePersonaPresets.Preset1Traits,
                 "성격 및 특징을 입력하세요 (최대 50자)",
                 EmployeePersonaPresets.MaxTraitLength,
@@ -1786,10 +1779,10 @@ namespace OpenSourceTeam6.UI.Editor
 
             SerializedObject so = new SerializedObject(presenter);
             so.FindProperty("_panelRoot").objectReferenceValue = panelObj;
-            so.FindProperty("_preset1Button").objectReferenceValue = preset1Btn;
-            so.FindProperty("_preset2Button").objectReferenceValue = preset2Btn;
-            so.FindProperty("_preset3Button").objectReferenceValue = preset3Btn;
-            so.FindProperty("_randomButton").objectReferenceValue = randomBtn;
+            so.FindProperty("_preset1Button").objectReferenceValue = null;
+            so.FindProperty("_preset2Button").objectReferenceValue = null;
+            so.FindProperty("_preset3Button").objectReferenceValue = null;
+            so.FindProperty("_randomButton").objectReferenceValue = null;
             so.FindProperty("_portraitImage").objectReferenceValue = portraitImg;
             so.FindProperty("_nameInputField").objectReferenceValue = nameInput;
             so.FindProperty("_traitInputField").objectReferenceValue = traitInput;

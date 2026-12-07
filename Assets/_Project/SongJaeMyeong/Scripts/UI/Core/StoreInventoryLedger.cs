@@ -753,11 +753,8 @@ namespace OpenSourceTeam6.UI.Core
                 string[] lines = File.ReadAllLines(filePath, Encoding.UTF8);
                 if (lines == null || lines.Length == 0) return false;
 
-                StringBuilder tagBlock = new StringBuilder();
                 StringBuilder itemBlock = new StringBuilder();
-                StringBuilder saleBlock = new StringBuilder();
                 int soldItemTypes = 0;
-                int saleCount = 0;
 
                 for (int i = 0; i < lines.Length; i++)
                 {
@@ -766,62 +763,29 @@ namespace OpenSourceTeam6.UI.Core
                     string[] parts = line.Split('|');
                     if (parts.Length < 4) continue;
 
-                    if (parts[0] == "TAG" && parts.Length >= 8)
+                    if (parts[0] == "ITEM" && parts.Length >= 7)
                     {
-                        string tag = parts[1];
-                        string kor = parts[2];
-                        int todayCnt = ParseKeyValInt(parts[3]);
-                        int todayWon = ParseKeyValInt(parts[4]);
-                        int remain = ParseKeyValInt(parts[7]);
-                        tagBlock.AppendLine($"  • [{tag}] {kor} :  당일 {todayCnt}개 판매  (+{todayWon:N0}원)   [남은 재고 {remain}개]");
-                    }
-                    else if (parts[0] == "ITEM" && parts.Length >= 10)
-                    {
-                        string tag = parts[1];
                         string name = parts[3];
-                        int unitPrice = ParseKeyValInt(parts[4]);
                         int todayCnt = ParseKeyValInt(parts[5]);
                         int todayWon = ParseKeyValInt(parts[6]);
-                        int stock = ParseKeyValInt(parts[9]);
                         if (todayCnt > 0)
                         {
                             soldItemTypes++;
-                            itemBlock.AppendLine($"  • [{tag}] {name} (단가 {unitPrice:N0}원)  ×{todayCnt}개  =  +{todayWon:N0}원   (잔여 {stock}개)");
+                            string qtyPart = todayCnt > 1 ? $" ×{todayCnt}" : string.Empty;
+                            itemBlock.AppendLine($"  • {name}{qtyPart}  —  {todayWon:N0}원");
                         }
-                    }
-                    else if (parts[0] == "SALE" && parts.Length >= 9)
-                    {
-                        saleCount++;
-                        string cust = parts[2].Replace("Customer=", "#");
-                        string tag = parts[3].Replace("Tag=", "");
-                        string name = parts[5].Replace("Name=", "");
-                        int price = ParseKeyValInt(parts[6]);
-                        string by = parts[7].Replace("By=", "");
-                        string byKor = string.Equals(by, "PLAYER", StringComparison.OrdinalIgnoreCase) ? "점장 직접계산[E]" : "알바 계산";
-                        string clock = parts[8].Replace("Clock=", "");
-                        saleBlock.AppendLine($"  [{clock}] 손님{cust} · [{tag}] {name} (+{price:N0}원) — {byKor}");
                     }
                 }
 
                 StringBuilder report = new StringBuilder();
-                report.AppendLine("[ 1. 상품 분류 태그(Item_*)별 판매 집계 (로그 파일 연동) ]");
-                report.Append(tagBlock);
-                report.AppendLine();
-                report.AppendLine($"[ 2. 당일 판매 품목 상세 ({soldItemTypes}종 판매) ]");
+                report.AppendLine("[ 판매 내역 ]");
                 if (soldItemTypes == 0)
                 {
-                    report.AppendLine("  • 당일 포스기 결제 품목 없음");
+                    report.AppendLine("  • 당일 판매 품목 없음");
                 }
                 else
                 {
                     report.Append(itemBlock);
-                }
-
-                if (saleCount > 0)
-                {
-                    report.AppendLine();
-                    report.AppendLine($"[ 3. 포스기 결제 시간순 로그 ({saleCount}건) ]");
-                    report.Append(saleBlock);
                 }
 
                 formattedReport = report.ToString().TrimEnd();
@@ -870,16 +834,6 @@ namespace OpenSourceTeam6.UI.Core
         public string BuildReceiptDetailReport(int maxItemLines = int.MaxValue)
         {
             StringBuilder sb = new StringBuilder();
-            sb.AppendLine($"[ 1. 상품 분류 태그(Item_*)별 당일 판매 집계 · 총 {TodayUnitsSold}개 / +{TodayRevenueWon:N0}원 ]");
-
-            for (int c = 0; c < StoreInventoryCatalog.AllCategories.Length; c++)
-            {
-                StoreItemCategory cat = StoreInventoryCatalog.AllCategories[c];
-                string tag = StoreInventoryCatalog.GetCategoryTag(cat);
-                string kor = StoreInventoryCatalog.GetCategoryLabelKorean(cat);
-                GetCategorySalesSummary(cat, out int todayCnt, out int todayWon, out _, out _, out int remainStock);
-                sb.AppendLine($"  • [{tag}] {kor} :  {todayCnt}개 판매 (+{todayWon:N0}원)   [남은 재고 {remainStock}개]");
-            }
 
             List<StoreItemRecord> soldToday = new List<StoreItemRecord>();
             for (int i = 0; i < items.Count; i++)
@@ -892,50 +846,26 @@ namespace OpenSourceTeam6.UI.Core
 
             soldToday.Sort((a, b) => b.TodaySalesWon.CompareTo(a.TodaySalesWon));
 
-            sb.AppendLine();
-            sb.AppendLine($"[ 2. 당일 판매된 개별 물품 내역 ({soldToday.Count}종) ]");
-
+            sb.AppendLine("[ 판매 내역 ]");
             if (soldToday.Count == 0)
             {
-                sb.AppendLine("  • 당일 직접 판매 기록 없음");
-            }
-            else
-            {
-                int limit = Math.Min(soldToday.Count, Math.Max(1, maxItemLines));
-                for (int i = 0; i < limit; i++)
-                {
-                    StoreItemRecord r = soldToday[i];
-                    sb.AppendLine($"  • [{r.ProductTag}] {r.DisplayName} (단가 {r.UnitPriceWon:N0}원)  ×{r.TodaySoldCount}개  =  +{r.TodaySalesWon:N0}원  (잔여 {r.CurrentStock}개)");
-                }
-                if (soldToday.Count > limit)
-                {
-                    sb.AppendLine($"  … 외 {soldToday.Count - limit}개 품목 판매");
-                }
+                sb.Append("  • 당일 판매 품목 없음");
+                return sb.ToString();
             }
 
-            if (salesLog.Count > 0)
+            int limit = Math.Min(soldToday.Count, Math.Max(1, maxItemLines));
+            for (int i = 0; i < limit; i++)
             {
-                sb.AppendLine();
-                sb.AppendLine($"[ 3. 포스기 결제 로그 ({salesLog.Count}건) ]");
-                for (int i = 0; i < salesLog.Count; i++)
-                {
-                    StoreSalesLogEntry e = salesLog[i];
-                    string byKor = string.Equals(e.ProcessedBy, "PLAYER", StringComparison.OrdinalIgnoreCase)
-                        ? "점장 직접계산[E]"
-                        : "알바 계산";
-                    sb.AppendLine($"  [{e.GameClockText}] 손님#{e.CustomerId} · [{e.ProductTag}] {e.DisplayName} (+{e.UnitPriceWon:N0}원) — {byKor}");
-                }
+                StoreItemRecord r = soldToday[i];
+                string qtyPart = r.TodaySoldCount > 1 ? $" ×{r.TodaySoldCount}" : string.Empty;
+                sb.AppendLine($"  • {r.DisplayName}{qtyPart}  —  {r.TodaySalesWon:N0}원");
+            }
+            if (soldToday.Count > limit)
+            {
+                sb.AppendLine($"  … 외 {soldToday.Count - limit}개 품목");
             }
 
-            if (TodayCleanlinessPenaltyWon > 0)
-            {
-                sb.AppendLine();
-                sb.AppendLine($"[ 매장 청결 패널티 ]  바닥 오염 미처리 차감: -{TodayCleanlinessPenaltyWon:N0}원");
-            }
-
-            sb.AppendLine();
-            sb.Append($"전체 남은 재고: {TotalCurrentStock:N0}개   |   누적 물품 판매 총액: {CumulativeRevenueWon:N0}원");
-            return sb.ToString();
+            return sb.ToString().TrimEnd();
         }
     }
 }

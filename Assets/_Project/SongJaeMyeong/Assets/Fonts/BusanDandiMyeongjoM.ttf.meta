@@ -10,13 +10,15 @@ TrueTypeFontImporter:
   includeFontData: 1
   fontNames:
   - BusanDandiMyeongjo
+  - BusanDandiMyeongjoM
+  - "\uBD80\uC0B0\uB2E8\uB514\uBA85\uC870M"
   - "\uBD80\uC0B0\uB2E8\uB514\uBA85\uC870"
   - Malgun Gothic
   - "\uB9D1\uC740 \uACE0\uB515"
   - Arial
   fallbackFontReferences: []
   customCharacters: 
-  fontRenderingMode: 0
+  fontRenderingMode: 1
   ascentCalculationMode: 1
   useLegacyBoundsCalculation: 0
   shouldRoundAdvanceValue: 1

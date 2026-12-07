@@ -14,7 +14,9 @@ namespace OpenSourceTeam6.UI.Unity
     {
         Player = 0,
         Employee = 1,
-        System = 2
+        System = 2,
+        Customer = 3,
+        Error = 4
     }
 
     public sealed class InGameHudPresenter : MonoBehaviour
@@ -172,14 +174,30 @@ namespace OpenSourceTeam6.UI.Unity
 
         private const string PlayerChatColorHex = "#FFFFFF";
         private const string EmployeeChatColorHex = "#66B8FF";
+        private const string CustomerChatColorHex = "#FFE082";
+        private const string ErrorChatColorHex = "#FF7A7A";
         private const string SystemChatColorHex = "#5CE08A";
 
         public void AppendChatLog(string speakerLabel, string message, bool isEmployee = false)
         {
             string cleanSpeaker = string.IsNullOrWhiteSpace(speakerLabel) ? string.Empty : speakerLabel.Trim();
-            ChatLogSenderKind senderKind = (cleanSpeaker == "안내" || cleanSpeaker == "시스템")
-                ? ChatLogSenderKind.System
-                : (isEmployee ? ChatLogSenderKind.Employee : ChatLogSenderKind.Player);
+            ChatLogSenderKind senderKind;
+            if (cleanSpeaker == "오류" || cleanSpeaker == "경고")
+            {
+                senderKind = ChatLogSenderKind.Error;
+            }
+            else if (cleanSpeaker == "안내" || cleanSpeaker == "시스템")
+            {
+                senderKind = ChatLogSenderKind.System;
+            }
+            else if (cleanSpeaker.StartsWith("손님", StringComparison.Ordinal))
+            {
+                senderKind = ChatLogSenderKind.Customer;
+            }
+            else
+            {
+                senderKind = isEmployee ? ChatLogSenderKind.Employee : ChatLogSenderKind.Player;
+            }
             AppendChatLog(speakerLabel, message, senderKind);
         }
 
@@ -187,14 +205,33 @@ namespace OpenSourceTeam6.UI.Unity
         {
             if (string.IsNullOrWhiteSpace(message)) return;
 
-            string fallbackSpeaker = senderKind == ChatLogSenderKind.Employee
-                ? "알바"
-                : (senderKind == ChatLogSenderKind.System ? "시스템" : "사장");
+            string fallbackSpeaker;
+            string colorHex;
+            switch (senderKind)
+            {
+                case ChatLogSenderKind.Employee:
+                    fallbackSpeaker = "알바";
+                    colorHex = EmployeeChatColorHex;
+                    break;
+                case ChatLogSenderKind.Customer:
+                    fallbackSpeaker = "손님";
+                    colorHex = CustomerChatColorHex;
+                    break;
+                case ChatLogSenderKind.Error:
+                    fallbackSpeaker = "오류";
+                    colorHex = ErrorChatColorHex;
+                    break;
+                case ChatLogSenderKind.System:
+                    fallbackSpeaker = "안내";
+                    colorHex = SystemChatColorHex;
+                    break;
+                default:
+                    fallbackSpeaker = "사장";
+                    colorHex = PlayerChatColorHex;
+                    break;
+            }
             string cleanSpeaker = string.IsNullOrWhiteSpace(speakerLabel) ? fallbackSpeaker : speakerLabel.Trim();
             string cleanMessage = message.Trim();
-            string colorHex = senderKind == ChatLogSenderKind.Employee
-                ? EmployeeChatColorHex
-                : (senderKind == ChatLogSenderKind.System ? SystemChatColorHex : PlayerChatColorHex);
             string entry = $"<color={colorHex}>[{cleanSpeaker}]  {cleanMessage}</color>";
 
             if (chatHistoryEntries.Count > 0 &&
@@ -617,64 +654,53 @@ namespace OpenSourceTeam6.UI.Unity
             feedbackBannerText.supportRichText = true;
 
             string prefix;
+            string prefixColorHex;
             switch (feedback.Kind)
             {
                 case CommandFeedbackKind.Accepted:
                     feedbackBannerBg.color = BannerAcceptedColor;
-                    prefix = "[명령 수락]";
+                    prefix = "[안내]";
+                    prefixColorHex = SystemChatColorHex;
                     break;
                 case CommandFeedbackKind.RecognitionFailed:
                     feedbackBannerBg.color = BannerRecognitionFailColor;
-                    prefix = "[① 단순 인식 실패 / 미지원]";
+                    prefix = "[오류]";
+                    prefixColorHex = ErrorChatColorHex;
                     break;
                 case CommandFeedbackKind.RefusedByEmotion:
                     feedbackBannerBg.color = BannerEmotionRefusedColor;
-                    prefix = "[② 감정 악화 · 거부/태만]";
+                    prefix = "[거부]";
+                    prefixColorHex = ErrorChatColorHex;
                     break;
                 case CommandFeedbackKind.SystemOrMoveError:
                     feedbackBannerBg.color = BannerSystemErrorColor;
-                    prefix = "[③ 시스템 · 이동 오류]";
+                    prefix = "[오류]";
+                    prefixColorHex = ErrorChatColorHex;
                     break;
                 default:
                     feedbackBannerBg.color = BannerInfoColor;
                     prefix = "[안내]";
+                    prefixColorHex = SystemChatColorHex;
                     break;
             }
-
-            string actionPart = string.IsNullOrWhiteSpace(feedback.ActionSummary)
-                ? string.Empty
-                : $" ({feedback.ActionSummary})";
 
             if (!string.IsNullOrWhiteSpace(feedback.EmployeeDialogue))
             {
                 string trimmedDialogue = feedback.EmployeeDialogue.Trim();
-                int dlgIndex = !string.IsNullOrWhiteSpace(feedback.DetailMessage)
-                    ? feedback.DetailMessage.IndexOf(trimmedDialogue, StringComparison.Ordinal)
-                    : -1;
-
-                if (dlgIndex >= 0)
+                string empColor = feedback.Kind == CommandFeedbackKind.RefusedByEmotion ? ErrorChatColorHex : EmployeeChatColorHex;
+                feedbackBannerText.text = $"<color={empColor}>[알바]  \"{trimmedDialogue}\"</color>";
+            }
+            else if (!string.IsNullOrWhiteSpace(feedback.DetailMessage))
+            {
+                string detail = feedback.DetailMessage.Trim();
+                if (detail.StartsWith("[", StringComparison.Ordinal))
                 {
-                    string beforeDlg = feedback.DetailMessage.Substring(0, dlgIndex);
-                    string afterDlg = feedback.DetailMessage.Substring(dlgIndex + trimmedDialogue.Length);
-                    feedbackBannerText.text =
-                        $"<color={SystemChatColorHex}>{prefix}{actionPart}  {beforeDlg}</color>" +
-                        $"<color={EmployeeChatColorHex}>{trimmedDialogue}</color>" +
-                        $"<color={SystemChatColorHex}>{afterDlg}</color>";
+                    feedbackBannerText.text = $"<color={prefixColorHex}>{detail}</color>";
                 }
                 else
                 {
-                    string detailSuffix = string.IsNullOrWhiteSpace(feedback.DetailMessage)
-                        ? string.Empty
-                        : $"  —  {feedback.DetailMessage}";
-                    feedbackBannerText.text =
-                        $"<color={SystemChatColorHex}>{prefix}{actionPart}  </color>" +
-                        $"<color={EmployeeChatColorHex}>알바: \"{trimmedDialogue}\"</color>" +
-                        $"<color={SystemChatColorHex}>{detailSuffix}</color>";
+                    feedbackBannerText.text = $"<color={prefixColorHex}>{prefix}  {detail}</color>";
                 }
-            }
-            else
-            {
-                feedbackBannerText.text = $"<color={SystemChatColorHex}>{prefix}{actionPart}  {feedback.DetailMessage}</color>";
             }
         }
 

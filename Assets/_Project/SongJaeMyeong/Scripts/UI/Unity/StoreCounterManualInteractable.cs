@@ -30,6 +30,11 @@ namespace OpenSourceTeam6.UI.Unity
         private Text manualTitleText;
         private Text manualBodyText;
         private Text manualFooterText;
+        private RectTransform manualScrollViewRt;
+        private ScrollRect manualScrollRect;
+        private RectTransform manualScrollViewportRt;
+        private RectTransform manualScrollContentRt;
+        private Scrollbar manualScrollbar;
         private GameObject dayNavBarRoot;
         private Button prevDayButton;
         private Button nextDayButton;
@@ -315,6 +320,8 @@ namespace OpenSourceTeam6.UI.Unity
                     {
                         StepViewedDay(1);
                     }
+
+                    TickManualKeyboardScroll(kb);
                 }
                 return;
             }
@@ -403,6 +410,8 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 manualPanelRoot.SetActive(true);
             }
+
+            RefreshManualScrollLayout(resetToTop: true);
         }
 
         private void NormalizeManualModalLayout()
@@ -425,13 +434,13 @@ namespace OpenSourceTeam6.UI.Unity
             if (borderTr is RectTransform borderRt)
             {
                 borderRt.anchoredPosition = new Vector2(0f, 8f);
-                borderRt.sizeDelta = new Vector2(900f, 764f);
+                borderRt.sizeDelta = new Vector2(1040f, 820f);
             }
 
             Transform contentTr = manualPanelRoot.transform.Find("ManualPaperBorder/ManualPaperCard/ManualContent");
             if (contentTr is RectTransform contentRt)
             {
-                contentRt.sizeDelta = new Vector2(1660f, 1410f);
+                contentRt.sizeDelta = new Vector2(1940f, 1516f);
                 contentRt.localScale = new Vector3(0.5f, 0.5f, 1f);
             }
 
@@ -442,8 +451,28 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     manualTitleText = titleText;
                     titleText.fontStyle = FontStyle.Normal;
-                    titleText.fontSize = 62;
+                    titleText.fontSize = 70;
                     titleText.horizontalOverflow = HorizontalWrapMode.Overflow;
+                    titleText.rectTransform.anchoredPosition = new Vector2(0f, -6f);
+                    titleText.rectTransform.sizeDelta = new Vector2(-360f, 98f);
+                }
+
+                Transform closeBtnTr = contentTr.Find("CloseManualButton");
+                if (closeBtnTr is RectTransform closeBtnRt)
+                {
+                    closeBtnRt.anchoredPosition = new Vector2(0f, -14f);
+                    closeBtnRt.sizeDelta = new Vector2(310f, 80f);
+                    Text closeLabel = closeBtnTr.GetComponentInChildren<Text>(true);
+                    if (closeLabel != null)
+                    {
+                        closeLabel.fontSize = 40;
+                    }
+                }
+
+                Transform headerRuleTr = contentTr.Find("ManualHeaderRule");
+                if (headerRuleTr is RectTransform headerRuleRt)
+                {
+                    headerRuleRt.anchoredPosition = new Vector2(0f, -118f);
                 }
 
                 Transform bodyTr = contentTr.Find("ManualBodyText");
@@ -451,29 +480,214 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     manualBodyText = bodyText;
                     bodyText.fontStyle = FontStyle.Normal;
-                    bodyText.fontSize = 31;
-                    bodyText.lineSpacing = 1.22f;
+                    bodyText.fontSize = 46;
+                    bodyText.lineSpacing = 1.28f;
                     bodyText.verticalOverflow = VerticalWrapMode.Overflow;
                     bodyText.horizontalOverflow = HorizontalWrapMode.Wrap;
-                    bodyText.rectTransform.anchoredPosition = new Vector2(0f, -122f);
-                    bodyText.rectTransform.sizeDelta = new Vector2(0f, 1080f);
+                    bodyText.alignment = TextAnchor.UpperLeft;
                 }
+
+                EnsureBodyScrollView(contentTr);
 
                 Transform footerTr = contentTr.Find("ManualFooterText");
                 if (footerTr != null && footerTr.TryGetComponent(out Text footerText))
                 {
                     manualFooterText = footerText;
                     footerText.fontStyle = FontStyle.Normal;
-                    footerText.fontSize = 29;
-                    footerText.lineSpacing = 1.15f;
+                    footerText.fontSize = 36;
+                    footerText.lineSpacing = 1.18f;
                     footerText.horizontalOverflow = HorizontalWrapMode.Wrap;
                     footerText.verticalOverflow = VerticalWrapMode.Overflow;
-                    footerText.rectTransform.anchoredPosition = new Vector2(0f, 14f);
-                    footerText.rectTransform.sizeDelta = new Vector2(0f, 68f);
+                    footerText.rectTransform.anchoredPosition = new Vector2(0f, 12f);
+                    footerText.rectTransform.sizeDelta = new Vector2(0f, 94f);
                 }
 
                 EnsureDayNavigationBar(contentTr);
                 RenderManualForDay(uiController != null ? DailyEventRules.ClampDay(uiController.CurrentDayNumber) : 1);
+            }
+        }
+
+        private void EnsureBodyScrollView(Transform contentTr)
+        {
+            if (manualScrollRect != null || contentTr == null || manualBodyText == null) return;
+
+            GameObject scrollObj = new GameObject(
+                "ManualBodyScrollView",
+                typeof(RectTransform),
+                typeof(Image),
+                typeof(ScrollRect));
+            scrollObj.transform.SetParent(contentTr, false);
+            manualScrollViewRt = scrollObj.GetComponent<RectTransform>();
+            manualScrollViewRt.anchorMin = Vector2.zero;
+            manualScrollViewRt.anchorMax = Vector2.one;
+            manualScrollViewRt.pivot = new Vector2(0.5f, 0.5f);
+            manualScrollViewRt.offsetMin = new Vector2(0f, 122f);
+            manualScrollViewRt.offsetMax = new Vector2(0f, -134f);
+
+            Image scrollHitBg = scrollObj.GetComponent<Image>();
+            scrollHitBg.color = new Color(0f, 0f, 0f, 0f);
+            scrollHitBg.raycastTarget = true;
+
+            GameObject viewportObj = new GameObject(
+                "Viewport",
+                typeof(RectTransform),
+                typeof(Image),
+                typeof(RectMask2D));
+            viewportObj.transform.SetParent(scrollObj.transform, false);
+            manualScrollViewportRt = viewportObj.GetComponent<RectTransform>();
+            manualScrollViewportRt.anchorMin = Vector2.zero;
+            manualScrollViewportRt.anchorMax = Vector2.one;
+            manualScrollViewportRt.pivot = new Vector2(0.5f, 1f);
+            manualScrollViewportRt.offsetMin = Vector2.zero;
+            manualScrollViewportRt.offsetMax = new Vector2(-38f, 0f);
+
+            Image viewportImg = viewportObj.GetComponent<Image>();
+            viewportImg.color = new Color(0f, 0f, 0f, 0f);
+            viewportImg.raycastTarget = true;
+
+            GameObject scrollContentObj = new GameObject("Content", typeof(RectTransform));
+            scrollContentObj.transform.SetParent(viewportObj.transform, false);
+            manualScrollContentRt = scrollContentObj.GetComponent<RectTransform>();
+            manualScrollContentRt.anchorMin = new Vector2(0f, 1f);
+            manualScrollContentRt.anchorMax = new Vector2(1f, 1f);
+            manualScrollContentRt.pivot = new Vector2(0.5f, 1f);
+            manualScrollContentRt.anchoredPosition = Vector2.zero;
+            manualScrollContentRt.sizeDelta = new Vector2(0f, 1200f);
+
+            manualBodyText.transform.SetParent(manualScrollContentRt, false);
+            RectTransform bodyRt = manualBodyText.rectTransform;
+            bodyRt.anchorMin = new Vector2(0f, 1f);
+            bodyRt.anchorMax = new Vector2(1f, 1f);
+            bodyRt.pivot = new Vector2(0.5f, 1f);
+            bodyRt.anchoredPosition = new Vector2(0f, -8f);
+            bodyRt.sizeDelta = new Vector2(-24f, 1180f);
+            bodyRt.localScale = Vector3.one;
+
+            // 우측 세로 스크롤바
+            GameObject sbObj = new GameObject("ScrollbarVertical", typeof(RectTransform), typeof(Image), typeof(Scrollbar));
+            sbObj.transform.SetParent(scrollObj.transform, false);
+            RectTransform sbRt = sbObj.GetComponent<RectTransform>();
+            sbRt.anchorMin = new Vector2(1f, 0f);
+            sbRt.anchorMax = new Vector2(1f, 1f);
+            sbRt.pivot = new Vector2(1f, 0.5f);
+            sbRt.anchoredPosition = new Vector2(-4f, 0f);
+            sbRt.sizeDelta = new Vector2(22f, 0f);
+
+            Image sbTrack = sbObj.GetComponent<Image>();
+            sbTrack.color = new Color(0.24f, 0.20f, 0.16f, 0.16f);
+
+            GameObject slideObj = new GameObject("SlidingArea", typeof(RectTransform));
+            slideObj.transform.SetParent(sbObj.transform, false);
+            RectTransform slideRt = slideObj.GetComponent<RectTransform>();
+            slideRt.anchorMin = Vector2.zero;
+            slideRt.anchorMax = Vector2.one;
+            slideRt.offsetMin = new Vector2(2f, 4f);
+            slideRt.offsetMax = new Vector2(-2f, -4f);
+
+            GameObject handleObj = new GameObject("Handle", typeof(RectTransform), typeof(Image));
+            handleObj.transform.SetParent(slideObj.transform, false);
+            RectTransform handleRt = handleObj.GetComponent<RectTransform>();
+            handleRt.anchorMin = Vector2.zero;
+            handleRt.anchorMax = Vector2.one;
+            handleRt.offsetMin = Vector2.zero;
+            handleRt.offsetMax = Vector2.zero;
+
+            Image handleImg = handleObj.GetComponent<Image>();
+            handleImg.color = new Color(0.28f, 0.21f, 0.15f, 0.72f);
+
+            manualScrollbar = sbObj.GetComponent<Scrollbar>();
+            manualScrollbar.direction = Scrollbar.Direction.BottomToTop;
+            manualScrollbar.handleRect = handleRt;
+            manualScrollbar.targetGraphic = handleImg;
+            Navigation sbNav = manualScrollbar.navigation;
+            sbNav.mode = Navigation.Mode.None;
+            manualScrollbar.navigation = sbNav;
+
+            manualScrollRect = scrollObj.GetComponent<ScrollRect>();
+            manualScrollRect.viewport = manualScrollViewportRt;
+            manualScrollRect.content = manualScrollContentRt;
+            manualScrollRect.horizontal = false;
+            manualScrollRect.vertical = true;
+            manualScrollRect.movementType = ScrollRect.MovementType.Clamped;
+            manualScrollRect.inertia = true;
+            manualScrollRect.decelerationRate = 0.135f;
+            manualScrollRect.scrollSensitivity = 48f;
+            manualScrollRect.verticalScrollbar = manualScrollbar;
+            manualScrollRect.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.Permanent;
+            manualScrollRect.verticalScrollbarSpacing = 0f;
+        }
+
+        private void TickManualKeyboardScroll(Keyboard kb)
+        {
+            if (manualScrollRect == null || manualScrollContentRt == null || manualScrollViewportRt == null) return;
+
+            float overflow = manualScrollContentRt.rect.height - manualScrollViewportRt.rect.height;
+            if (overflow <= 4f) return;
+
+            float deltaPx = 0f;
+            const float holdSpeedPx = 1100f;
+            if (kb.downArrowKey.isPressed || kb.sKey.isPressed)
+            {
+                deltaPx -= holdSpeedPx * Time.unscaledDeltaTime;
+            }
+            if (kb.upArrowKey.isPressed || kb.wKey.isPressed)
+            {
+                deltaPx += holdSpeedPx * Time.unscaledDeltaTime;
+            }
+            if (kb.pageDownKey.wasPressedThisFrame)
+            {
+                deltaPx -= manualScrollViewportRt.rect.height * 0.75f;
+            }
+            if (kb.pageUpKey.wasPressedThisFrame)
+            {
+                deltaPx += manualScrollViewportRt.rect.height * 0.75f;
+            }
+
+            if (Mathf.Abs(deltaPx) > 0.01f)
+            {
+                float nextNorm = Mathf.Clamp01(manualScrollRect.verticalNormalizedPosition + (deltaPx / overflow));
+                manualScrollRect.verticalNormalizedPosition = nextNorm;
+            }
+        }
+
+        private void RefreshManualScrollLayout(bool resetToTop)
+        {
+            if (manualBodyText == null || manualScrollContentRt == null || manualScrollRect == null) return;
+
+            Canvas.ForceUpdateCanvases();
+
+            float viewportWidth = manualScrollViewportRt != null && manualScrollViewportRt.rect.width > 100f
+                ? manualScrollViewportRt.rect.width
+                : 1902f;
+            float viewportHeight = manualScrollViewportRt != null && manualScrollViewportRt.rect.height > 100f
+                ? manualScrollViewportRt.rect.height
+                : 1180f;
+            float textWrapWidth = Mathf.Max(400f, viewportWidth - 24f);
+
+            TextGenerationSettings settings = manualBodyText.GetGenerationSettings(new Vector2(textWrapWidth, 0f));
+            settings.scaleFactor = 1f;
+            float preferredHeight = manualBodyText.cachedTextGeneratorForLayout.GetPreferredHeight(
+                manualBodyText.text ?? string.Empty,
+                settings);
+            float bodyHeight = Mathf.Max(200f, preferredHeight + 24f);
+
+            RectTransform bodyRt = manualBodyText.rectTransform;
+            bodyRt.anchoredPosition = new Vector2(0f, -8f);
+            bodyRt.sizeDelta = new Vector2(-24f, bodyHeight);
+
+            float contentHeight = Mathf.Max(viewportHeight, bodyHeight + 36f);
+            manualScrollContentRt.sizeDelta = new Vector2(0f, contentHeight);
+
+            if (manualScrollbar != null)
+            {
+                bool needsScroll = contentHeight > viewportHeight + 4f;
+                manualScrollbar.gameObject.SetActive(needsScroll);
+            }
+
+            if (resetToTop)
+            {
+                manualScrollRect.StopMovement();
+                manualScrollRect.verticalNormalizedPosition = 1f;
             }
         }
 
@@ -498,16 +712,16 @@ namespace OpenSourceTeam6.UI.Unity
             barRt.anchorMin = new Vector2(0f, 0f);
             barRt.anchorMax = new Vector2(1f, 0f);
             barRt.pivot = new Vector2(0.5f, 0f);
-            barRt.anchoredPosition = new Vector2(0f, 92f);
-            barRt.sizeDelta = new Vector2(0f, 66f);
+            barRt.anchoredPosition = new Vector2(0f, 114f);
+            barRt.sizeDelta = new Vector2(0f, 74f);
 
             prevDayButton = CreateDayNavButton(
                 "PrevDayButton",
                 dayNavBarRoot.transform,
                 uiFont,
                 "◀ 이전 일차",
-                new Vector2(-290f, 0f),
-                new Vector2(260f, 58f),
+                new Vector2(-320f, 0f),
+                new Vector2(300f, 66f),
                 HandlePrevDayClicked);
 
             GameObject indObj = new GameObject("DayPageIndicator", typeof(RectTransform), typeof(Text));
@@ -517,11 +731,11 @@ namespace OpenSourceTeam6.UI.Unity
             indRt.anchorMax = new Vector2(0.5f, 0.5f);
             indRt.pivot = new Vector2(0.5f, 0.5f);
             indRt.anchoredPosition = Vector2.zero;
-            indRt.sizeDelta = new Vector2(280f, 58f);
+            indRt.sizeDelta = new Vector2(300f, 66f);
 
             dayPageIndicatorText = indObj.GetComponent<Text>();
             dayPageIndicatorText.font = uiFont;
-            dayPageIndicatorText.fontSize = 34;
+            dayPageIndicatorText.fontSize = 40;
             dayPageIndicatorText.fontStyle = FontStyle.Normal;
             dayPageIndicatorText.color = new Color(0.20f, 0.14f, 0.10f, 1f);
             dayPageIndicatorText.alignment = TextAnchor.MiddleCenter;
@@ -532,8 +746,8 @@ namespace OpenSourceTeam6.UI.Unity
                 dayNavBarRoot.transform,
                 uiFont,
                 "다음 일차 ▶",
-                new Vector2(290f, 0f),
-                new Vector2(260f, 58f),
+                new Vector2(320f, 0f),
+                new Vector2(300f, 66f),
                 HandleNextDayClicked);
         }
 
@@ -576,7 +790,7 @@ namespace OpenSourceTeam6.UI.Unity
             Text txt = txtObj.GetComponent<Text>();
             txt.font = font;
             txt.text = label;
-            txt.fontSize = 30;
+            txt.fontSize = 36;
             txt.fontStyle = FontStyle.Normal;
             txt.color = new Color(0.99f, 0.96f, 0.88f, 1f);
             txt.alignment = TextAnchor.MiddleCenter;
@@ -609,9 +823,15 @@ namespace OpenSourceTeam6.UI.Unity
             if (manualBodyText != null) manualBodyText.text = entry.Body;
             if (manualFooterText != null) manualFooterText.text = entry.Footer;
 
+            bool showNav = maxDay > 1;
+            if (manualScrollViewRt != null)
+            {
+                manualScrollViewRt.offsetMin = new Vector2(0f, showNav ? 204f : 122f);
+                manualScrollViewRt.offsetMax = new Vector2(0f, -134f);
+            }
+
             if (dayNavBarRoot != null)
             {
-                bool showNav = maxDay > 1;
                 dayNavBarRoot.SetActive(showNav);
                 if (showNav)
                 {
@@ -623,6 +843,8 @@ namespace OpenSourceTeam6.UI.Unity
                     if (nextDayButton != null) nextDayButton.interactable = clampedDay < maxDay;
                 }
             }
+
+            RefreshManualScrollLayout(resetToTop: true);
         }
 
         private static DayManualEntry GetManualEntryForDay(int dayNumber)
@@ -640,11 +862,12 @@ namespace OpenSourceTeam6.UI.Unity
                         "1. 기본 조작과 장사 흐름\n" +
                         "   • WASD / 마우스 : 매장 이동 · 시점 회전   |   E : 포스기 결제 · 매대 진열 · 메뉴얼 열기/닫기\n" +
                         "   • 손님이 물건을 계산대에 올리면 포스기 앞에서 E로 수금해. 매대가 비어 있으면 빈손으로 나가 버리고, 계산대에 너무 오래 세워둬도 화내고 돌아가 버리니 부지런히 움직이라고.\n\n" +
-                        "2. 알바생 지시와 관리\n" +
+                        "2. 알바생 지시와 상태 관리 (스트레스 · 피로도 · 충성도)\n" +
                         "   • R (누른 채 말하기) / V : 마이크로 직접 업무 지시   |   Tab : 텍스트 명령창\n" +
-                        "   • 계산대 보기, 빈 매대 채우기, 휴식까지 직접 시킬 수 있어. 네가 이력서 보고 뽑은 녀석이니 성격에 맞춰서 잘 구슬려 써먹어.\n" +
-                        "   • 알바생이 과하게 시달리면 슬슬 툴툴대기 시작하더니, 나중엔 화가 머리끝까지 나서 네 말도 씹어 버릴 거야. 끝내 한계를 넘겨 버리면 가게째로 무슨 짓을 저지를지 나도 장담 못 하니까, 가끔 칭찬도 하고 쉬게 해 주면서 굴려. 그래야 오래 뽑아 먹지, 안 그래?\n" +
-                        "   • 영업이 끝나고 목표 매출을 넘기면 정산 후 알바 임금을 정하고 다음 날로 넘어가게 돼. 돈 아끼겠다고 너무 야박하게 굴다가 뒷감당 못 해도 난 몰라.\n\n" +
+                        "   • 계산대 보기, 빈 매대 채우기, 휴식까지 직접 시킬 수 있어. 네가 뽑은 녀석이니 성격에 맞춰 잘 구슬려 써먹어.\n" +
+                        "   • 스트레스 : 업무·질책이 쌓이면 올라가. 높아질수록 불평·명령 거부가 늘고, 100을 찍으면 폭주해서 가게째로 끝장나니까 칭찬·휴식으로 달래 줘.\n" +
+                        "   • 피로도 : 일을 계속 시키면 쌓이고, 지칠수록 딴짓·휴식·업무 실수가 잦아져. 가끔 쉬게 해 줘야 속도가 나와.\n" +
+                        "   • 충성도 : 네 지시를 얼마나 잘 따를지 버텨 주는 힘이야. 높으면 힘들어도 묵묵히 일하지만, 낮거나 일급 정산 때 야박하게 굴면 툭하면 불평하고 명령을 거부해.\n\n" +
                         "3. 편의 단축키\n" +
                         "   • M : 매장 지도   /   G : 알바 상태 메모   /   H : 대화 기록   /   Esc : 일시정지",
                         "※ 오늘 1일차는 몸풀기야. 내일부터는 온갖 진상과 사고가 줄줄이 터질 테니, 매일 출근하면 이 메뉴얼부터 펼쳐 보라고. 쉽게쉽게 가자고, 고갱님.");

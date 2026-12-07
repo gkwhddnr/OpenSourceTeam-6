@@ -290,7 +290,7 @@ namespace OpenSourceTeam6.UI.Unity
             string who = asksPlayer ? "사장님" : "직원분";
             if (hud != null)
             {
-                hud.AppendChatLog($"손님 {customerId}", $"{who}, {koreanItemName} 어디에 있나요?  ([E] 직접 안내 / 알바에게 '안내해' 지시)");
+                hud.AppendChatLog($"손님 {customerId}", $"{who}, {koreanItemName} 어디에 있나요?", ChatLogSenderKind.Customer);
             }
 
             if (session != null)
@@ -552,8 +552,8 @@ namespace OpenSourceTeam6.UI.Unity
                 session?.AudioPlayer?.PlaySfx(StoreSfxId.WorkTaskComplete, 0.90f);
                 if (hud != null)
                 {
-                    hud.AppendChatLog("알바", $"{entry.KoreanItemName}은(는) {entry.CorrectShelfNumber}번 매대에 있습니다. 저쪽이에요!", true);
-                    hud.AppendChatLog($"손님 {customerId}", $"감사합니다! {entry.CorrectShelfNumber}번 매대로 갈게요.");
+                    hud.AppendChatLog("알바", $"{entry.KoreanItemName}은(는) {entry.CorrectShelfNumber}번 매대에 있습니다. 저쪽이에요!", ChatLogSenderKind.Employee);
+                    hud.AppendChatLog($"손님 {customerId}", $"감사합니다! {entry.CorrectShelfNumber}번 매대로 갈게요.", ChatLogSenderKind.Customer);
                 }
                 session?.PushCommandFeedback(
                     new VoiceCommandFeedback(
@@ -568,8 +568,8 @@ namespace OpenSourceTeam6.UI.Unity
                 session?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionComplain, 0.85f);
                 if (hud != null)
                 {
-                    hud.AppendChatLog("알바", $"죄송합니다. 지금 {entry.KoreanItemName}은(는) 품절입니다.", true);
-                    hud.AppendChatLog($"손님 {customerId}", "아쉽네요, 다음에 올게요.");
+                    hud.AppendChatLog("알바", $"죄송합니다. 지금 {entry.KoreanItemName}은(는) 품절입니다.", ChatLogSenderKind.Employee);
+                    hud.AppendChatLog($"손님 {customerId}", "아쉽네요, 다음에 올게요.", ChatLogSenderKind.Customer);
                 }
                 session?.PushCommandFeedback(
                     new VoiceCommandFeedback(
@@ -693,8 +693,8 @@ namespace OpenSourceTeam6.UI.Unity
                 session?.AudioPlayer?.PlaySfx(StoreSfxId.WorkTaskComplete, 0.92f);
                 if (hud != null)
                 {
-                    hud.AppendChatLog("사장", $"{entry.KoreanItemName}은(는) {chosen.ShelfNumber}번 매대에 있습니다.");
-                    hud.AppendChatLog($"손님 {customerId}", $"감사합니다! {chosen.ShelfNumber}번 매대에서 바로 집어올게요.");
+                    hud.AppendChatLog("사장", $"{entry.KoreanItemName}은(는) {chosen.ShelfNumber}번 매대에 있습니다.", ChatLogSenderKind.Player);
+                    hud.AppendChatLog($"손님 {customerId}", $"감사합니다! {chosen.ShelfNumber}번 매대에서 바로 집어올게요.", ChatLogSenderKind.Customer);
                 }
                 session?.PushCommandFeedback(
                     new VoiceCommandFeedback(
@@ -709,8 +709,8 @@ namespace OpenSourceTeam6.UI.Unity
                 session?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionComplain, 0.85f);
                 if (hud != null)
                 {
-                    hud.AppendChatLog("사장", $"{chosen.ShelfNumber}번 매대인데, 죄송하지만 지금 {entry.KoreanItemName}은(는) 품절입니다.");
-                    hud.AppendChatLog($"손님 {customerId}", "아쉽네요, 다음에 다시 올게요.");
+                    hud.AppendChatLog("사장", $"{chosen.ShelfNumber}번 매대인데, 죄송하지만 지금 {entry.KoreanItemName}은(는) 품절입니다.", ChatLogSenderKind.Player);
+                    hud.AppendChatLog($"손님 {customerId}", "아쉽네요, 다음에 다시 올게요.", ChatLogSenderKind.Customer);
                 }
                 session?.PushCommandFeedback(
                     new VoiceCommandFeedback(
@@ -725,8 +725,8 @@ namespace OpenSourceTeam6.UI.Unity
                 session?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionComplain, 0.95f);
                 if (hud != null)
                 {
-                    hud.AppendChatLog("사장", $"{entry.KoreanItemName}은(는) {chosen.ShelfNumber}번 매대에 있습니다.");
-                    hud.AppendChatLog($"손님 {customerId}", $"{chosen.ShelfNumber}번 매대엔 없는 것 같은데요...? 잘못 알려주셨네요, 그냥 나갈게요!");
+                    hud.AppendChatLog("사장", $"{entry.KoreanItemName}은(는) {chosen.ShelfNumber}번 매대에 있습니다.", ChatLogSenderKind.Player);
+                    hud.AppendChatLog($"손님 {customerId}", $"{chosen.ShelfNumber}번 매대엔 없는 것 같은데요...? 잘못 알려주셨네요, 그냥 나갈게요!", ChatLogSenderKind.Customer);
                 }
                 session?.PushCommandFeedback(
                     new VoiceCommandFeedback(
