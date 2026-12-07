@@ -377,9 +377,10 @@ namespace OpenSourceTeam6.UI.Unity
         private float drainOpenAnim01;
         private bool wasDrainVisuallyOpen;
 
-        // Day 6: Shoplifter + Arsonist + Emergency Phone
+        // Day 6: Shoplifter + Arsonist + Emergency Phone (Right Counter Smartphone)
         private GameObject emergencyPhoneObj;
         private Renderer emergencyPhoneBeaconRenderer;
+        private Material emergencyPhoneScreenMat;
         private bool hasShoplifter;
         private ShoplifterPhase shoplifterPhase;
         private float shoplifterPhaseTimer;
@@ -2009,23 +2010,42 @@ namespace OpenSourceTeam6.UI.Unity
         private GameObject BuildDiningMealVisual(int dinerId, Vector3 tableSurfacePos, Vector3 facingDir)
         {
             GameObject root = new GameObject($"Demo_DiningMeal_{dinerId}");
+            root.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            root.transform.localScale = Vector3.one;
+
+            bool spawnedMealBox = TrySpawnNormalizedTableProp(
+                "Props/DiningTrash/MealPizzaBox",
+                root.transform,
+                new Vector3(-0.09f, 0.001f, 0.01f),
+                Quaternion.Euler(0f, 10f, 0f),
+                0.27f);
+            bool spawnedDrinkCan = TrySpawnNormalizedTableProp(
+                "Props/DiningTrash/TrashSodaCan",
+                root.transform,
+                new Vector3(0.16f, 0.001f, -0.02f),
+                Quaternion.Euler(0f, -20f, 0f),
+                0.15f);
+
+            if (!spawnedMealBox && !spawnedDrinkCan)
+            {
+                Material ramenCupMat = CreateLitMaterial(new Color(0.94f, 0.30f, 0.20f, 1f));
+                Material ramenLidMat = CreateLitMaterial(new Color(0.98f, 0.96f, 0.90f, 1f));
+                Material drinkMat = CreateLitMaterial(new Color(0.24f, 0.64f, 0.92f, 1f));
+                Material woodMat = CreateLitMaterial(new Color(0.84f, 0.72f, 0.48f, 1f));
+
+                // 컵라면(바닥 y=0에 밀착) + 음료수 캔 + 젓가락
+                CreateVisualPart("RamenCup", root.transform, new Vector3(0f, 0.065f, 0f), new Vector3(0.13f, 0.13f, 0.13f), ramenCupMat);
+                CreateVisualPart("RamenRim", root.transform, new Vector3(0f, 0.135f, 0f), new Vector3(0.145f, 0.015f, 0.145f), ramenLidMat);
+                CreateVisualPart("DrinkCan", root.transform, new Vector3(0.15f, 0.07f, 0.03f), new Vector3(0.07f, 0.14f, 0.07f), drinkMat);
+                CreateVisualPart("Chopsticks", root.transform, new Vector3(-0.12f, 0.01f, 0.01f), new Vector3(0.02f, 0.012f, 0.21f), woodMat);
+            }
+
             root.transform.SetParent(propsRoot, false);
             root.transform.position = tableSurfacePos;
             if (facingDir.sqrMagnitude > 0.001f)
             {
                 root.transform.rotation = Quaternion.LookRotation(facingDir, Vector3.up);
             }
-
-            Material ramenCupMat = CreateLitMaterial(new Color(0.94f, 0.30f, 0.20f, 1f));
-            Material ramenLidMat = CreateLitMaterial(new Color(0.98f, 0.96f, 0.90f, 1f));
-            Material drinkMat = CreateLitMaterial(new Color(0.24f, 0.64f, 0.92f, 1f));
-            Material woodMat = CreateLitMaterial(new Color(0.84f, 0.72f, 0.48f, 1f));
-
-            // 컵라면(바닥 y=0에 밀착) + 음료수 캔 + 젓가락
-            CreateVisualPart("RamenCup", root.transform, new Vector3(0f, 0.065f, 0f), new Vector3(0.13f, 0.13f, 0.13f), ramenCupMat);
-            CreateVisualPart("RamenRim", root.transform, new Vector3(0f, 0.135f, 0f), new Vector3(0.145f, 0.015f, 0.145f), ramenLidMat);
-            CreateVisualPart("DrinkCan", root.transform, new Vector3(0.15f, 0.07f, 0.03f), new Vector3(0.07f, 0.14f, 0.07f), drinkMat);
-            CreateVisualPart("Chopsticks", root.transform, new Vector3(-0.12f, 0.01f, 0.01f), new Vector3(0.02f, 0.012f, 0.21f), woodMat);
             return root;
         }
 
@@ -2033,27 +2053,50 @@ namespace OpenSourceTeam6.UI.Unity
         {
             if (activeTrashes.Count >= 3) return false;
 
-            // 갈색 취식 테이블 상판(Wall_Table.bounds.max.y) 위에 정확히 밀착 배치
+            // 갈색 취식 테이블 상판(Wall_Table.bounds.max.y) 위에 정확히 밀착 배치 (겹침 없이 좌우로 자연스럽게 분산)
             Vector3 pos = seat.TableFoodPos;
             int id = nextEntityId++;
             GameObject root = new GameObject($"Demo_DiningTrash_{id}");
+            root.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            root.transform.localScale = Vector3.one;
+
+            bool spawnedBox = TrySpawnNormalizedTableProp(
+                "Props/DiningTrash/TrashPizzaBox",
+                root.transform,
+                new Vector3(0.13f, 0.001f, 0.00f),
+                Quaternion.Euler(0f, -14f + (seat.Index % 3) * 14f, 0f),
+                0.28f);
+            bool spawnedBottle = TrySpawnNormalizedTableProp(
+                "Props/DiningTrash/TrashCrumpledBottle",
+                root.transform,
+                new Vector3(-0.18f, 0.001f, -0.04f),
+                Quaternion.Euler(0f, 26f, 84f),
+                0.20f);
+            bool spawnedCan = TrySpawnNormalizedTableProp(
+                (seat.Index % 2 == 0) ? "Props/DiningTrash/TrashSodaCan" : "Props/DiningTrash/TrashCrumpledCan",
+                root.transform,
+                new Vector3(-0.12f, 0.001f, 0.10f),
+                Quaternion.Euler(0f, -42f + (seat.Index % 2) * 85f, 86f),
+                0.14f);
+
+            if (!spawnedBox && !spawnedBottle && !spawnedCan)
+            {
+                Material cupMat = CreateLitMaterial(new Color(0.92f, 0.90f, 0.82f, 1f));
+                Material boxMat = CreateLitMaterial(new Color(0.22f, 0.72f, 0.34f, 1f));
+                Material wrapperMat = CreateLitMaterial(new Color(0.88f, 0.36f, 0.22f, 1f));
+
+                // 모든 쓰레기 파츠가 테이블 상판(localY=0) 위에 정확히 닿도록 halfHeight로 배치
+                CreateVisualPartWithRotation("EmptyCup", root.transform, new Vector3(-0.11f, 0.055f, 0.02f), Quaternion.Euler(0f, 22f, 82f), new Vector3(0.10f, 0.15f, 0.10f), cupMat);
+                CreateVisualPartWithRotation("BentoTray", root.transform, new Vector3(0.08f, 0.035f, -0.02f), Quaternion.Euler(0f, -14f, 0f), new Vector3(0.22f, 0.07f, 0.17f), boxMat);
+                CreateVisualPartWithRotation("CrumpledWrapper", root.transform, new Vector3(-0.02f, 0.022f, 0.09f), Quaternion.Euler(12f, 38f, 8f), new Vector3(0.09f, 0.044f, 0.07f), wrapperMat);
+            }
+
             root.transform.SetParent(propsRoot, false);
             root.transform.position = pos;
             if (seat.FacingDir.sqrMagnitude > 0.001f)
             {
                 root.transform.rotation = Quaternion.LookRotation(seat.FacingDir, Vector3.up);
             }
-
-            Material cupMat = CreateLitMaterial(new Color(0.92f, 0.90f, 0.82f, 1f));
-            Material boxMat = CreateLitMaterial(new Color(0.22f, 0.72f, 0.34f, 1f));
-            Material wrapperMat = CreateLitMaterial(new Color(0.88f, 0.36f, 0.22f, 1f));
-            Material warnMat = CreateLitMaterial(new Color(0.96f, 0.76f, 0.14f, 1f));
-
-            // 모든 쓰레기 파츠가 테이블 상판(localY=0) 위에 정확히 닿도록 halfHeight로 배치
-            CreateVisualPartWithRotation("EmptyCup", root.transform, new Vector3(-0.11f, 0.055f, 0.02f), Quaternion.Euler(0f, 22f, 82f), new Vector3(0.10f, 0.15f, 0.10f), cupMat);
-            CreateVisualPartWithRotation("BentoTray", root.transform, new Vector3(0.08f, 0.035f, -0.02f), Quaternion.Euler(0f, -14f, 0f), new Vector3(0.22f, 0.07f, 0.17f), boxMat);
-            CreateVisualPartWithRotation("CrumpledWrapper", root.transform, new Vector3(-0.02f, 0.022f, 0.09f), Quaternion.Euler(12f, 38f, 8f), new Vector3(0.09f, 0.044f, 0.07f), wrapperMat);
-            CreateVisualPartWithRotation("TrashMarker", root.transform, new Vector3(0f, 0.24f, 0f), Quaternion.Euler(0f, 45f, 0f), new Vector3(0.09f, 0.09f, 0.09f), warnMat);
             AttachInteractCollider(root, DailyEventInteractKind.DiningTrash, id, new Vector3(0.75f, 0.55f, 0.75f), new Vector3(0f, 0.18f, 0f));
 
             float grace = DailyEventRules.ComputeEffectiveTimeLimitSeconds(trashGraceSeconds, isAuditorActive);
@@ -3131,7 +3174,8 @@ namespace OpenSourceTeam6.UI.Unity
             drainOpenAnim01 = Mathf.MoveTowards(drainOpenAnim01, isDrainOpen ? 1f : 0f, dt * 5.2f);
             if (floorDrainGratePivot != null)
             {
-                floorDrainGratePivot.localRotation = Quaternion.Euler(-72f * drainOpenAnim01, 0f, 0f);
+                // +Z 경첩 기준 -Z 방향 뚜껑을 위로(+96°) 젖혀 열어 바닥 아래로 파묻히지 않고 자연스럽게 열리게 함
+                floorDrainGratePivot.localRotation = Quaternion.Euler(96f * drainOpenAnim01, 0f, 0f);
             }
 
             // 핵심 규칙:
@@ -3629,11 +3673,12 @@ namespace OpenSourceTeam6.UI.Unity
 
         private void TickArsonist(float dt)
         {
+            bool pulseOn = CanReportArsonist && (Mathf.FloorToInt(Time.unscaledTime * 6f) % 2 == 0);
             if (emergencyPhoneBeaconRenderer != null)
             {
-                bool pulse = CanReportArsonist && (Mathf.FloorToInt(Time.unscaledTime * 6f) % 2 == 0);
-                emergencyPhoneBeaconRenderer.enabled = pulse;
+                emergencyPhoneBeaconRenderer.enabled = pulseOn;
             }
+            UpdateEmergencyPhoneScreenVisual(pulseOn);
 
             if (policeOfficerObj != null)
             {
@@ -3691,7 +3736,7 @@ namespace OpenSourceTeam6.UI.Unity
                         NotifyFeedback(
                             CommandFeedbackKind.SystemOrMoveError,
                             "ARSONIST_ALERT",
-                            $"[6일차 긴급! 방화범 침입] 매장에 기름을 붓고 있습니다! {Mathf.CeilToInt(arsonistRemainingSeconds)}초 안에 카운터 전화기 [E] → 112 입력 또는 알바에게 '신고해/경찰 불러' 지시!");
+                            $"[6일차 긴급! 방화범 침입] 매장에 기름을 붓고 있습니다! {Mathf.CeilToInt(arsonistRemainingSeconds)}초 안에 우측 테이블 스마트폰 [E] → 112 입력 또는 알바에게 '신고해/경찰 불러' 지시!");
                     }
                     break;
                 }
@@ -3994,25 +4039,77 @@ namespace OpenSourceTeam6.UI.Unity
 
             // 손잡이(CanHandle) 중심을 로컬 원점(0,0,0)으로 맞춰 회전·기울기 시에도 손바닥에 정확히 밀착되게 구성
             arsonistGasCanRoot = new GameObject("Arsonist_GasCan");
-            arsonistGasCanRoot.transform.SetParent(propsRoot != null ? propsRoot : transform, true);
+            arsonistGasCanRoot.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            arsonistGasCanRoot.transform.localScale = Vector3.one;
 
-            Material redCanMat = CreateLitMaterial(new Color(0.84f, 0.11f, 0.10f, 1f));
-            Material metalMat = CreateLitMaterial(new Color(0.24f, 0.26f, 0.30f, 1f));
-            Material hazardYellowMat = CreateLitMaterial(new Color(0.96f, 0.78f, 0.12f, 1f));
             Material streamMat = CreateLitMaterial(new Color(0.92f, 0.68f, 0.18f, 0.85f));
+            Vector3 spoutTipLocalPos = new Vector3(0f, 0.022f, 0.098f);
 
-            // 손잡이 가로바(원점) + 양쪽 연결 기둥 + 아래로 매달린 빨간 휘발유통 본체 + 노란 위험 띠 + 주입구 노즐
-            CreateVisualPartWithRotation("CanHandleGrip", arsonistGasCanRoot.transform, Vector3.zero, Quaternion.identity, new Vector3(0.026f, 0.026f, 0.115f), redCanMat);
-            CreateVisualPartWithRotation("CanHandlePostF", arsonistGasCanRoot.transform, new Vector3(0f, -0.024f, 0.048f), Quaternion.identity, new Vector3(0.026f, 0.044f, 0.024f), redCanMat);
-            CreateVisualPartWithRotation("CanHandlePostB", arsonistGasCanRoot.transform, new Vector3(0f, -0.024f, -0.048f), Quaternion.identity, new Vector3(0.026f, 0.044f, 0.024f), redCanMat);
-            CreateVisualPartWithRotation("CanBody", arsonistGasCanRoot.transform, new Vector3(0f, -0.145f, 0f), Quaternion.identity, new Vector3(0.115f, 0.220f, 0.170f), redCanMat);
-            CreateVisualPartWithRotation("HazardStripeL", arsonistGasCanRoot.transform, new Vector3(-0.059f, -0.155f, 0f), Quaternion.identity, new Vector3(0.008f, 0.050f, 0.145f), hazardYellowMat);
-            CreateVisualPartWithRotation("HazardStripeR", arsonistGasCanRoot.transform, new Vector3(0.059f, -0.155f, 0f), Quaternion.identity, new Vector3(0.008f, 0.050f, 0.145f), hazardYellowMat);
-            CreateVisualPartWithRotation("SpoutCap", arsonistGasCanRoot.transform, new Vector3(0f, -0.015f, 0.072f), Quaternion.Euler(34f, 0f, 0f), new Vector3(0.040f, 0.076f, 0.040f), metalMat);
+            GameObject gasCanPrefab = Resources.Load<GameObject>("Tools/GasCan/GasCan");
+            if (gasCanPrefab != null)
+            {
+                GameObject model = Instantiate(gasCanPrefab, arsonistGasCanRoot.transform, false);
+                model.name = "GasCanAsset";
+
+                Collider[] cols = model.GetComponentsInChildren<Collider>(true);
+                for (int i = 0; i < cols.Length; i++)
+                {
+                    if (cols[i] != null) Destroy(cols[i]);
+                }
+
+                Rigidbody[] rbs = model.GetComponentsInChildren<Rigidbody>(true);
+                for (int i = 0; i < rbs.Length; i++)
+                {
+                    if (rbs[i] != null) Destroy(rbs[i]);
+                }
+
+                if (TryComputeCombinedRendererBounds(model, out Bounds rawBounds) && rawBounds.size.y > 0.001f)
+                {
+                    const float targetHeight = 0.36f;
+                    float scaleFactor = targetHeight / rawBounds.size.y;
+                    model.transform.localScale *= scaleFactor;
+
+                    if (TryComputeCombinedRendererBounds(model, out Bounds scaledBounds))
+                    {
+                        // SA_GasCan_01: 상단 손잡이 바(높이 약 96.5%, 뒤쪽에서 약 30% 위치)를 로컬 원점(손바닥 중심)에 정렬
+                        Vector3 handleCenter = new Vector3(
+                            scaledBounds.center.x,
+                            scaledBounds.min.y + scaledBounds.size.y * 0.965f,
+                            scaledBounds.min.z + scaledBounds.size.z * 0.30f);
+                        model.transform.localPosition -= handleCenter;
+
+                        if (TryComputeCombinedRendererBounds(model, out Bounds alignedBounds))
+                        {
+                            // 전방(+Z)으로 돌출된 주입구 노즐 끝단
+                            spoutTipLocalPos = new Vector3(
+                                alignedBounds.center.x,
+                                alignedBounds.min.y + alignedBounds.size.y * 0.96f,
+                                alignedBounds.max.z);
+                        }
+                    }
+                }
+            }
+            else
+            {
+                Material redCanMat = CreateLitMaterial(new Color(0.84f, 0.11f, 0.10f, 1f));
+                Material metalMat = CreateLitMaterial(new Color(0.24f, 0.26f, 0.30f, 1f));
+                Material hazardYellowMat = CreateLitMaterial(new Color(0.96f, 0.78f, 0.12f, 1f));
+
+                // 손잡이 가로바(원점) + 양쪽 연결 기둥 + 아래로 매달린 빨간 휘발유통 본체 + 노란 위험 띠 + 주입구 노즐
+                CreateVisualPartWithRotation("CanHandleGrip", arsonistGasCanRoot.transform, Vector3.zero, Quaternion.identity, new Vector3(0.026f, 0.026f, 0.115f), redCanMat);
+                CreateVisualPartWithRotation("CanHandlePostF", arsonistGasCanRoot.transform, new Vector3(0f, -0.024f, 0.048f), Quaternion.identity, new Vector3(0.026f, 0.044f, 0.024f), redCanMat);
+                CreateVisualPartWithRotation("CanHandlePostB", arsonistGasCanRoot.transform, new Vector3(0f, -0.024f, -0.048f), Quaternion.identity, new Vector3(0.026f, 0.044f, 0.024f), redCanMat);
+                CreateVisualPartWithRotation("CanBody", arsonistGasCanRoot.transform, new Vector3(0f, -0.145f, 0f), Quaternion.identity, new Vector3(0.115f, 0.220f, 0.170f), redCanMat);
+                CreateVisualPartWithRotation("HazardStripeL", arsonistGasCanRoot.transform, new Vector3(-0.059f, -0.155f, 0f), Quaternion.identity, new Vector3(0.008f, 0.050f, 0.145f), hazardYellowMat);
+                CreateVisualPartWithRotation("HazardStripeR", arsonistGasCanRoot.transform, new Vector3(0.059f, -0.155f, 0f), Quaternion.identity, new Vector3(0.008f, 0.050f, 0.145f), hazardYellowMat);
+                CreateVisualPartWithRotation("SpoutCap", arsonistGasCanRoot.transform, new Vector3(0f, -0.015f, 0.072f), Quaternion.Euler(34f, 0f, 0f), new Vector3(0.040f, 0.076f, 0.040f), metalMat);
+            }
+
+            arsonistGasCanRoot.transform.SetParent(propsRoot != null ? propsRoot : transform, true);
 
             GameObject spoutTipObj = new GameObject("SpoutTip");
             spoutTipObj.transform.SetParent(arsonistGasCanRoot.transform, false);
-            spoutTipObj.transform.localPosition = new Vector3(0f, 0.022f, 0.098f);
+            spoutTipObj.transform.localPosition = spoutTipLocalPos;
             arsonistGasSpoutTip = spoutTipObj.transform;
 
             // 중력 방향(수직 아래)으로 바닥 웅덩이까지 이어지는 휘발유 줄기 (월드 공간 기준)
@@ -4149,6 +4246,107 @@ namespace OpenSourceTeam6.UI.Unity
             arsonistGasPouringActive = false;
         }
 
+        private static bool TryComputeCombinedRendererBounds(GameObject root, out Bounds combined)
+        {
+            combined = default;
+            if (root == null) return false;
+
+            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
+            bool hasBounds = false;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer r = renderers[i];
+                if (r == null || !r.enabled) continue;
+                if (!hasBounds)
+                {
+                    combined = r.bounds;
+                    hasBounds = true;
+                }
+                else
+                {
+                    combined.Encapsulate(r.bounds);
+                }
+            }
+            return hasBounds;
+        }
+
+        private static bool TrySpawnNormalizedTableProp(
+            string resourcePath,
+            Transform identityParent,
+            Vector3 targetLocalPos,
+            Quaternion targetLocalRot,
+            float targetMaxExtent)
+        {
+            GameObject prefab = Resources.Load<GameObject>(resourcePath);
+            if (prefab == null || identityParent == null) return false;
+
+            GameObject holder = new GameObject(prefab.name + "_Holder");
+            holder.transform.SetParent(identityParent, false);
+            holder.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+            holder.transform.localScale = Vector3.one;
+
+            GameObject model = Instantiate(prefab, holder.transform, false);
+            model.transform.SetLocalPositionAndRotation(Vector3.zero, targetLocalRot);
+            model.transform.localScale = Vector3.one;
+
+            // 소형 테이블 소품이 2~3m 거리에서 LOD 컬링되어 사라지지 않도록 LOD0만 활성화하고 LODGroup 제거
+            LODGroup[] lodGroups = model.GetComponentsInChildren<LODGroup>(true);
+            for (int g = 0; g < lodGroups.Length; g++)
+            {
+                LODGroup lg = lodGroups[g];
+                if (lg == null) continue;
+                LOD[] lods = lg.GetLODs();
+                for (int l = 1; l < lods.Length; l++)
+                {
+                    Renderer[] lowRenderers = lods[l].renderers;
+                    if (lowRenderers == null) continue;
+                    for (int r = 0; r < lowRenderers.Length; r++)
+                    {
+                        if (lowRenderers[r] != null) lowRenderers[r].enabled = false;
+                    }
+                }
+                if (lods.Length > 0 && lods[0].renderers != null)
+                {
+                    for (int r = 0; r < lods[0].renderers.Length; r++)
+                    {
+                        if (lods[0].renderers[r] != null) lods[0].renderers[r].enabled = true;
+                    }
+                }
+                Destroy(lg);
+            }
+
+            Collider[] cols = model.GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < cols.Length; i++)
+            {
+                if (cols[i] != null) Destroy(cols[i]);
+            }
+
+            Rigidbody[] rbs = model.GetComponentsInChildren<Rigidbody>(true);
+            for (int i = 0; i < rbs.Length; i++)
+            {
+                if (rbs[i] != null) Destroy(rbs[i]);
+            }
+
+            if (TryComputeCombinedRendererBounds(holder, out Bounds rawBounds))
+            {
+                float maxExtent = Mathf.Max(rawBounds.size.x, Mathf.Max(rawBounds.size.y, rawBounds.size.z));
+                if (maxExtent > 0.0001f)
+                {
+                    holder.transform.localScale = Vector3.one * (targetMaxExtent / maxExtent);
+                }
+
+                if (TryComputeCombinedRendererBounds(holder, out Bounds scaledBounds))
+                {
+                    holder.transform.localPosition = new Vector3(
+                        targetLocalPos.x - scaledBounds.center.x,
+                        targetLocalPos.y - scaledBounds.min.y,
+                        targetLocalPos.z - scaledBounds.center.z);
+                }
+            }
+
+            return true;
+        }
+
         private void DestroyArsonistGasPuddle()
         {
             if (arsonistGasPuddleObj != null)
@@ -4184,7 +4382,7 @@ namespace OpenSourceTeam6.UI.Unity
             EnsureStaticPropsCreated();
             Vector3 desired = emergencyPhoneObj != null
                 ? new Vector3(emergencyPhoneObj.transform.position.x, 0f, emergencyPhoneObj.transform.position.z - 0.65f)
-                : new Vector3(-5.62f, 0f, -3.05f);
+                : new Vector3(-3.00f, 0f, -3.02f);
             return SampleNavMeshOrFallback(desired);
         }
 
@@ -4206,11 +4404,11 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     if (IsPoliceHandlingArsonist)
                     {
-                        NotifyFeedback(CommandFeedbackKind.Info, "POLICE_ALREADY_CALLED", "[긴급 전화기] 이미 112 신고가 접수되어 경찰이 출동 중입니다!", playSfx: false);
+                        NotifyFeedback(CommandFeedbackKind.Info, "POLICE_ALREADY_CALLED", "[긴급 스마트폰] 이미 112 신고가 접수되어 경찰이 출동 중입니다!", playSfx: false);
                     }
                     else
                     {
-                        NotifyFeedback(CommandFeedbackKind.Info, "PHONE_IDLE", "[긴급 전화기] 현재 신고할 방화범이 없습니다.", playSfx: false);
+                        NotifyFeedback(CommandFeedbackKind.Info, "PHONE_IDLE", "[긴급 스마트폰] 현재 신고할 방화범이 없습니다.", playSfx: false);
                     }
                 }
                 return false;
@@ -4222,6 +4420,7 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 emergencyPhoneBeaconRenderer.enabled = false;
             }
+            UpdateEmergencyPhoneScreenVisual(alertPulseOn: false);
 
             if (policeOfficerObj != null)
             {
@@ -4293,12 +4492,12 @@ namespace OpenSourceTeam6.UI.Unity
         {
             if (IsPoliceHandlingArsonist)
             {
-                NotifyFeedback(CommandFeedbackKind.Info, "POLICE_ALREADY_CALLED", "[긴급 전화기] 이미 112 신고가 접수되어 경찰이 출동 중입니다!", playSfx: false);
+                NotifyFeedback(CommandFeedbackKind.Info, "POLICE_ALREADY_CALLED", "[긴급 스마트폰] 이미 112 신고가 접수되어 경찰이 출동 중입니다!", playSfx: false);
                 return false;
             }
             if (!CanReportArsonist)
             {
-                NotifyFeedback(CommandFeedbackKind.Info, "PHONE_IDLE", "[긴급 전화기] 현재 신고할 방화범이 없습니다.", playSfx: false);
+                NotifyFeedback(CommandFeedbackKind.Info, "PHONE_IDLE", "[긴급 스마트폰] 현재 신고할 방화범이 없습니다.", playSfx: false);
                 return false;
             }
 
@@ -4550,7 +4749,7 @@ namespace OpenSourceTeam6.UI.Unity
             topBar.GetComponent<Image>().color = new Color(0.86f, 0.16f, 0.18f, 1f);
 
             // 제목
-            Text titleTxt = CreateKeypadUiText("Title", card.transform, uiFont, "긴급 신고 전화기 (112)", 26, Color.white, TextAnchor.MiddleCenter);
+            Text titleTxt = CreateKeypadUiText("Title", card.transform, uiFont, "긴급 신고 스마트폰 (112)", 26, Color.white, TextAnchor.MiddleCenter);
             RectTransform titleRt = titleTxt.rectTransform;
             titleRt.anchorMin = new Vector2(0f, 1f);
             titleRt.anchorMax = new Vector2(1f, 1f);
@@ -4994,6 +5193,7 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 emergencyPhoneBeaconRenderer.enabled = false;
             }
+            UpdateEmergencyPhoneScreenVisual(alertPulseOn: false);
         }
 
         // =========================================================================
@@ -5249,19 +5449,19 @@ namespace OpenSourceTeam6.UI.Unity
                 case DailyEventInteractKind.EmergencyPhone:
                     if (hasArsonist)
                     {
-                        prompt = $"[E]  긴급 전화기 키패드 열기 · 112 신고! (남은 시간 {Mathf.CeilToInt(arsonistRemainingSeconds)}초)";
+                        prompt = $"[E]  우측 테이블 스마트폰으로 112 신고! (남은 시간 {Mathf.CeilToInt(arsonistRemainingSeconds)}초)";
                     }
                     else if (CanReportArsonist)
                     {
-                        prompt = "[E]  긴급 전화기 키패드 열기 · 112 신고 (방화범 침입 중!)";
+                        prompt = "[E]  우측 테이블 스마트폰으로 112 신고 (방화범 침입 중!)";
                     }
                     else if (IsPoliceHandlingArsonist)
                     {
-                        prompt = "[긴급 전화기]  112 신고 접수 완료 — 경찰 출동 및 검거 중";
+                        prompt = "[긴급 스마트폰]  112 신고 접수 완료 — 경찰 출동 및 검거 중";
                     }
                     else
                     {
-                        prompt = "[긴급 전화기]  6일차 방화범 침입 시 [E] 키패드로 112 신고";
+                        prompt = "[긴급 스마트폰]  6일차 방화범 침입 시 [E] 키패드로 112 신고";
                     }
                     return true;
 
@@ -5455,42 +5655,135 @@ namespace OpenSourceTeam6.UI.Unity
             // 1. Day 3 Real Back-Wall Cigarette Packs (우측 임시 큐브 대신 계산대 뒤 실제 담배 진열대에 상호작용 연결)
             EnsureBackWallCigarettesBound();
 
-            // 2. Day 5 Floor Drain (hinged grate near entrance) + Rising URP Water Surface
+            // 2. Day 5 Floor Drain (hinged industrial galvanized-steel grate near entrance) + Rising URP Water Surface
             Bounds floorBounds = ResolveStoreFloorBounds();
             cachedFloodFloorTopY = floorBounds.max.y;
             floorDrainPos = SampleNavMeshOrFallback(ResolveDoorInsidePosition());
             floorDrainObj = new GameObject("Floor_DrainGrate");
-            floorDrainObj.transform.SetParent(propsRoot, false);
-            floorDrainObj.transform.position = new Vector3(floorDrainPos.x, cachedFloodFloorTopY + 0.002f, floorDrainPos.z);
+            floorDrainObj.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            floorDrainObj.transform.localScale = Vector3.one;
 
-            Material drainSteelMat = CreateLitMaterial(new Color(0.26f, 0.30f, 0.36f, 1f));
-            Material drainPitMat = CreateLitMaterial(new Color(0.04f, 0.07f, 0.11f, 1f));
-            Material drainWarnMat = CreateLitMaterial(new Color(0.95f, 0.78f, 0.12f, 1f));
+            GameObject drainGratePrefab = Resources.Load<GameObject>("Tools/Drain/FloorDrainGrate");
+            Renderer prefabSteelRend = drainGratePrefab != null ? drainGratePrefab.GetComponentInChildren<Renderer>(true) : null;
+            Material airductSteelMat = prefabSteelRend != null ? prefabSteelRend.sharedMaterial : null;
 
-            // 어두운 배수 구멍 + 노란 안전 테두리 4면 (뚜껑을 열면 내부 구멍이 보이도록 구성)
-            CreateVisualPart("DrainPit", floorDrainObj.transform, new Vector3(0f, 0.004f, 0f), new Vector3(0.72f, 0.008f, 0.72f), drainPitMat);
-            CreateVisualPart("DrainFrameN", floorDrainObj.transform, new Vector3(0f, 0.010f, 0.40f), new Vector3(0.86f, 0.018f, 0.07f), drainWarnMat);
-            CreateVisualPart("DrainFrameS", floorDrainObj.transform, new Vector3(0f, 0.010f, -0.40f), new Vector3(0.86f, 0.018f, 0.07f), drainWarnMat);
-            CreateVisualPart("DrainFrameE", floorDrainObj.transform, new Vector3(0.40f, 0.010f, 0f), new Vector3(0.07f, 0.018f, 0.74f), drainWarnMat);
-            CreateVisualPart("DrainFrameW", floorDrainObj.transform, new Vector3(-0.40f, 0.010f, 0f), new Vector3(0.07f, 0.018f, 0.74f), drainWarnMat);
-
-            // 경첩 기준 피벗 (뚜껑이 위로 열리고 닫히는 연출)
-            GameObject pivotObj = new GameObject("DrainGratePivot");
-            pivotObj.transform.SetParent(floorDrainObj.transform, false);
-            pivotObj.transform.localPosition = new Vector3(0f, 0.020f, 0.36f);
-            floorDrainGratePivot = pivotObj.transform;
-
-            // 격자형 철제 배수구 뚜껑
-            CreateVisualPart("GrateOuterN", floorDrainGratePivot, new Vector3(0f, 0f, -0.03f), new Vector3(0.72f, 0.018f, 0.06f), drainSteelMat);
-            CreateVisualPart("GrateOuterS", floorDrainGratePivot, new Vector3(0f, 0f, -0.69f), new Vector3(0.72f, 0.018f, 0.06f), drainSteelMat);
-            CreateVisualPart("GrateOuterE", floorDrainGratePivot, new Vector3(0.33f, 0f, -0.36f), new Vector3(0.06f, 0.018f, 0.72f), drainSteelMat);
-            CreateVisualPart("GrateOuterW", floorDrainGratePivot, new Vector3(-0.33f, 0f, -0.36f), new Vector3(0.06f, 0.018f, 0.72f), drainSteelMat);
-            for (int bar = 0; bar < 5; bar++)
+            Material drainSteelMat;
+            if (airductSteelMat != null)
             {
-                float zOff = -0.14f - bar * 0.11f;
-                CreateVisualPart($"GrateBar_{bar}", floorDrainGratePivot, new Vector3(0f, 0f, zOff), new Vector3(0.66f, 0.016f, 0.038f), drainSteelMat);
+                // Airduct 아틀라스 중 여백 없는 순수 아연도금 강철 영역(좌하단 0.03..0.33)만 타일링해 깔끔한 금속 질감 적용
+                drainSteelMat = new Material(airductSteelMat) { name = "Runtime_FloorDrainSteel" };
+                Vector2 steelScale = new Vector2(0.30f, 0.30f);
+                Vector2 steelOffset = new Vector2(0.03f, 0.03f);
+                if (drainSteelMat.HasProperty("_BaseMap"))
+                {
+                    drainSteelMat.SetTextureScale("_BaseMap", steelScale);
+                    drainSteelMat.SetTextureOffset("_BaseMap", steelOffset);
+                }
+                if (drainSteelMat.HasProperty("_BumpMap"))
+                {
+                    drainSteelMat.SetTextureScale("_BumpMap", steelScale);
+                    drainSteelMat.SetTextureOffset("_BumpMap", steelOffset);
+                }
+                if (drainSteelMat.HasProperty("_MetallicGlossMap"))
+                {
+                    drainSteelMat.SetTextureScale("_MetallicGlossMap", steelScale);
+                    drainSteelMat.SetTextureOffset("_MetallicGlossMap", steelOffset);
+                }
+                if (drainSteelMat.HasProperty("_OcclusionMap"))
+                {
+                    drainSteelMat.SetTextureScale("_OcclusionMap", steelScale);
+                    drainSteelMat.SetTextureOffset("_OcclusionMap", steelOffset);
+                }
+                createdMaterials.Add(drainSteelMat);
+            }
+            else
+            {
+                drainSteelMat = CreateLitMaterial(new Color(0.36f, 0.40f, 0.44f, 1f));
+            }
+            Material drainCollarMat = CreateLitMaterial(new Color(0.24f, 0.27f, 0.30f, 1f));
+            if (drainCollarMat != null)
+            {
+                if (drainCollarMat.HasProperty("_Metallic")) drainCollarMat.SetFloat("_Metallic", 0.72f);
+                if (drainCollarMat.HasProperty("_Smoothness")) drainCollarMat.SetFloat("_Smoothness", 0.38f);
+            }
+            Material drainPitWallMat = CreateLitMaterial(new Color(0.09f, 0.10f, 0.12f, 1f));
+            if (drainPitWallMat != null && drainPitWallMat.HasProperty("_Smoothness"))
+            {
+                drainPitWallMat.SetFloat("_Smoothness", 0.08f);
+            }
+            Material drainPitMat = CreateLitMaterial(new Color(0.020f, 0.024f, 0.030f, 1f));
+            if (drainPitMat != null)
+            {
+                if (drainPitMat.HasProperty("_Metallic")) drainPitMat.SetFloat("_Metallic", 0f);
+                if (drainPitMat.HasProperty("_Smoothness")) drainPitMat.SetFloat("_Smoothness", 0.04f);
+            }
+            Material drainHoleMat = CreateLitMaterial(new Color(0.005f, 0.007f, 0.010f, 1f));
+            if (drainHoleMat != null)
+            {
+                if (drainHoleMat.HasProperty("_Metallic")) drainHoleMat.SetFloat("_Metallic", 0f);
+                if (drainHoleMat.HasProperty("_Smoothness")) drainHoleMat.SetFloat("_Smoothness", 0.02f);
             }
 
+            // 무광 어두운 집수정 바닥 + 내부 측벽 + 중앙 원형 배수관 구멍 (뚜껑을 위로 열면 실제 배수구 내부가 보이도록 구성)
+            CreateVisualPart("DrainPitFloor", floorDrainObj.transform, new Vector3(0f, 0.002f, 0f), new Vector3(0.72f, 0.004f, 0.72f), drainPitMat);
+            CreateVisualPart("DrainPitInnerN", floorDrainObj.transform, new Vector3(0f, 0.008f, 0.345f), new Vector3(0.70f, 0.014f, 0.03f), drainPitWallMat);
+            CreateVisualPart("DrainPitInnerS", floorDrainObj.transform, new Vector3(0f, 0.008f, -0.345f), new Vector3(0.70f, 0.014f, 0.03f), drainPitWallMat);
+            CreateVisualPart("DrainPitInnerE", floorDrainObj.transform, new Vector3(0.345f, 0.008f, 0f), new Vector3(0.03f, 0.014f, 0.70f), drainPitWallMat);
+            CreateVisualPart("DrainPitInnerW", floorDrainObj.transform, new Vector3(-0.345f, 0.008f, 0f), new Vector3(0.03f, 0.014f, 0.70f), drainPitWallMat);
+
+            GameObject pipeCollar = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            pipeCollar.name = "DrainPipeCollar";
+            Collider pipeCollarCol = pipeCollar.GetComponent<Collider>();
+            if (pipeCollarCol != null) Destroy(pipeCollarCol);
+            pipeCollar.transform.SetParent(floorDrainObj.transform, false);
+            pipeCollar.transform.localPosition = new Vector3(0f, 0.005f, 0f);
+            pipeCollar.transform.localScale = new Vector3(0.38f, 0.004f, 0.38f);
+            Renderer pipeCollarRen = pipeCollar.GetComponent<Renderer>();
+            if (pipeCollarRen != null && drainCollarMat != null) pipeCollarRen.sharedMaterial = drainCollarMat;
+
+            GameObject pipeHole = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            pipeHole.name = "DrainPipeHole";
+            Collider pipeHoleCol = pipeHole.GetComponent<Collider>();
+            if (pipeHoleCol != null) Destroy(pipeHoleCol);
+            pipeHole.transform.SetParent(floorDrainObj.transform, false);
+            pipeHole.transform.localPosition = new Vector3(0f, 0.0065f, 0f);
+            pipeHole.transform.localScale = new Vector3(0.28f, 0.004f, 0.28f);
+            Renderer pipeHoleRen = pipeHole.GetComponent<Renderer>();
+            if (pipeHoleRen != null && drainHoleMat != null)
+            {
+                pipeHoleRen.sharedMaterial = drainHoleMat;
+                pipeHoleRen.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+
+            // 형광 노란 큐브 대신 바닥에 자연스럽게 안착되는 다크 스틸 매립 테두리 + 후면(+Z) 경첩 힌지 2기
+            CreateVisualPart("DrainFrameN", floorDrainObj.transform, new Vector3(0f, 0.009f, 0.385f), new Vector3(0.84f, 0.016f, 0.065f), drainCollarMat);
+            CreateVisualPart("DrainFrameS", floorDrainObj.transform, new Vector3(0f, 0.009f, -0.385f), new Vector3(0.84f, 0.016f, 0.065f), drainCollarMat);
+            CreateVisualPart("DrainFrameE", floorDrainObj.transform, new Vector3(0.385f, 0.009f, 0f), new Vector3(0.065f, 0.016f, 0.72f), drainCollarMat);
+            CreateVisualPart("DrainFrameW", floorDrainObj.transform, new Vector3(-0.385f, 0.009f, 0f), new Vector3(0.065f, 0.016f, 0.72f), drainCollarMat);
+            CreateVisualPart("DrainHingeL", floorDrainObj.transform, new Vector3(-0.22f, 0.019f, 0.365f), new Vector3(0.075f, 0.022f, 0.036f), drainCollarMat);
+            CreateVisualPart("DrainHingeR", floorDrainObj.transform, new Vector3(0.22f, 0.019f, 0.365f), new Vector3(0.075f, 0.022f, 0.036f), drainCollarMat);
+
+            // 경첩 기준 피벗 (+Z 힌지 중심으로 위로 +96° 회전하여 자연스럽게 열림)
+            GameObject pivotObj = new GameObject("DrainGratePivot");
+            pivotObj.transform.SetParent(floorDrainObj.transform, false);
+            pivotObj.transform.localPosition = new Vector3(0f, 0.019f, 0.355f);
+            floorDrainGratePivot = pivotObj.transform;
+
+            // Airduct BMT PBR 아연도금 강철 머티리얼을 입힌 실제 개방 슬롯형 철제 배수구 그레이팅 뚜껑
+            CreateVisualPart("GrateOuterN", floorDrainGratePivot, new Vector3(0f, 0f, -0.025f), new Vector3(0.70f, 0.018f, 0.050f), drainSteelMat);
+            CreateVisualPart("GrateOuterS", floorDrainGratePivot, new Vector3(0f, 0f, -0.685f), new Vector3(0.70f, 0.018f, 0.050f), drainSteelMat);
+            CreateVisualPart("GrateOuterE", floorDrainGratePivot, new Vector3(0.325f, 0f, -0.355f), new Vector3(0.050f, 0.018f, 0.70f), drainSteelMat);
+            CreateVisualPart("GrateOuterW", floorDrainGratePivot, new Vector3(-0.325f, 0f, -0.355f), new Vector3(0.050f, 0.018f, 0.70f), drainSteelMat);
+            CreateVisualPart("GrateSpineCenter", floorDrainGratePivot, new Vector3(0f, -0.002f, -0.355f), new Vector3(0.030f, 0.014f, 0.64f), drainCollarMat);
+            for (int bar = 0; bar < 8; bar++)
+            {
+                float zOff = -0.088f - bar * 0.076f;
+                CreateVisualPart($"GrateBar_{bar}", floorDrainGratePivot, new Vector3(0f, 0f, zOff), new Vector3(0.62f, 0.016f, 0.030f), drainSteelMat);
+            }
+            CreateVisualPart("GratePullTab", floorDrainGratePivot, new Vector3(0f, 0.011f, -0.66f), new Vector3(0.11f, 0.006f, 0.026f), drainCollarMat);
+
+            floorDrainObj.transform.SetParent(propsRoot, false);
+            floorDrainObj.transform.position = new Vector3(floorDrainPos.x, cachedFloodFloorTopY + 0.002f, floorDrainPos.z);
             AttachInteractCollider(floorDrainObj, DailyEventInteractKind.FloorDrain, 0, new Vector3(1.15f, 0.55f, 1.15f), new Vector3(0f, 0.25f, 0f));
 
             // URP 물결·빗방울 파문·배수 소용돌이 셰이더 기반 수면 Quad
@@ -5511,22 +5804,185 @@ namespace OpenSourceTeam6.UI.Unity
             }
             floodPlaneObj.SetActive(false);
 
-            // 3. Day 6 Counter Emergency Phone (between monitor & manual)
+            // 3. Day 6 Emergency Smartphone on Right Counter Table (Checkout_2/Counter_Top)
+            Vector3 phoneTablePos = ResolveRightCounterSmartphoneAnchor();
             emergencyPhoneObj = new GameObject("Counter_EmergencyPhone");
-            emergencyPhoneObj.transform.SetParent(propsRoot, false);
-            emergencyPhoneObj.transform.position = new Vector3(-5.62f, 1.045f, -2.40f);
+            emergencyPhoneObj.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            emergencyPhoneObj.transform.localScale = Vector3.one;
+            emergencyPhoneScreenMat = null;
 
-            Material phoneRedMat = CreateLitMaterial(new Color(0.85f, 0.12f, 0.14f, 1f));
-            Material phoneDarkMat = CreateLitMaterial(new Color(0.16f, 0.16f, 0.20f, 1f));
-            Material beaconMat = CreateLitMaterial(new Color(1.0f, 0.88f, 0.16f, 1f));
-            CreateVisualPart("PhoneBase", emergencyPhoneObj.transform, new Vector3(0f, 0.05f, 0f), new Vector3(0.22f, 0.10f, 0.20f), phoneRedMat);
-            CreateVisualPart("PhoneHandset", emergencyPhoneObj.transform, new Vector3(0f, 0.12f, 0f), new Vector3(0.26f, 0.05f, 0.08f), phoneDarkMat);
-            GameObject beacon = CreateVisualPart("PhoneAlertBeacon", emergencyPhoneObj.transform, new Vector3(0f, 0.26f, 0f), new Vector3(0.12f, 0.12f, 0.12f), beaconMat);
+            Material beaconMat = CreateLitMaterial(new Color(1.0f, 0.24f, 0.16f, 1f));
+            if (beaconMat != null)
+            {
+                beaconMat.EnableKeyword("_EMISSION");
+                if (beaconMat.HasProperty("_EmissionColor"))
+                {
+                    beaconMat.SetColor("_EmissionColor", new Color(1.4f, 0.25f, 0.12f, 1f));
+                }
+            }
+
+            GameObject phonePrefab = Resources.Load<GameObject>("Tools/Phone/EmployeePhone");
+            if (phonePrefab != null)
+            {
+                GameObject model = Instantiate(phonePrefab, emergencyPhoneObj.transform, false);
+                model.name = "EmergencySmartphoneAsset";
+                // 화면(+Z)이 위(+Y)를 향하고, 상단(+Y)이 매장 방향(+Z)을 향하도록 자연스럽게 테이블에 안착
+                model.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.Euler(-90f, 174f, 0f));
+                model.transform.localScale = Vector3.one;
+
+                Collider[] cols = model.GetComponentsInChildren<Collider>(true);
+                for (int i = 0; i < cols.Length; i++)
+                {
+                    if (cols[i] != null) Destroy(cols[i]);
+                }
+
+                Rigidbody[] rbs = model.GetComponentsInChildren<Rigidbody>(true);
+                for (int i = 0; i < rbs.Length; i++)
+                {
+                    if (rbs[i] != null) Destroy(rbs[i]);
+                }
+
+                if (TryComputeCombinedRendererBounds(model, out Bounds rawBounds))
+                {
+                    float horizontalMax = Mathf.Max(rawBounds.size.x, rawBounds.size.z);
+                    if (horizontalMax > 0.0001f)
+                    {
+                        const float targetPhoneLength = 0.22f;
+                        model.transform.localScale *= (targetPhoneLength / horizontalMax);
+                    }
+
+                    if (TryComputeCombinedRendererBounds(model, out Bounds scaledBounds))
+                    {
+                        model.transform.localPosition -= new Vector3(
+                            scaledBounds.center.x,
+                            scaledBounds.min.y - 0.001f,
+                            scaledBounds.center.z);
+                    }
+                }
+
+                MeshRenderer phoneRenderer = model.GetComponentInChildren<MeshRenderer>(true);
+                if (phoneRenderer != null)
+                {
+                    Material[] mats = phoneRenderer.sharedMaterials;
+                    if (mats != null && mats.Length >= 2 && mats[1] != null)
+                    {
+                        Material screenMat = new Material(mats[1]) { name = "Runtime_CounterSmartphoneScreen" };
+                        if (screenMat.HasProperty("_BaseMap")) screenMat.SetTexture("_BaseMap", null);
+                        if (screenMat.HasProperty("_MainTex")) screenMat.SetTexture("_MainTex", null);
+                        if (screenMat.HasProperty("_EmissionMap")) screenMat.SetTexture("_EmissionMap", null);
+                        if (screenMat.HasProperty("_Smoothness")) screenMat.SetFloat("_Smoothness", 0.92f);
+                        screenMat.EnableKeyword("_EMISSION");
+                        createdMaterials.Add(screenMat);
+
+                        mats[1] = screenMat;
+                        phoneRenderer.sharedMaterials = mats;
+                        emergencyPhoneScreenMat = screenMat;
+                    }
+                }
+            }
+            else
+            {
+                Material phoneBodyMat = CreateLitMaterial(new Color(0.12f, 0.14f, 0.18f, 1f));
+                Material phoneScreenMat = CreateLitMaterial(new Color(0.18f, 0.42f, 0.72f, 1f));
+                CreateVisualPart("PhoneBody", emergencyPhoneObj.transform, new Vector3(0f, 0.008f, 0f), new Vector3(0.11f, 0.014f, 0.21f), phoneBodyMat);
+                CreateVisualPart("PhoneScreen", emergencyPhoneObj.transform, new Vector3(0f, 0.016f, 0f), new Vector3(0.095f, 0.003f, 0.185f), phoneScreenMat);
+                emergencyPhoneScreenMat = phoneScreenMat;
+            }
+
+            GameObject beacon = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            beacon.name = "PhoneAlertBeacon";
+            beacon.transform.SetParent(emergencyPhoneObj.transform, false);
+            beacon.transform.localPosition = new Vector3(0f, 0.19f, 0f);
+            beacon.transform.localScale = new Vector3(0.075f, 0.075f, 0.075f);
+            Collider beaconCol = beacon.GetComponent<Collider>();
+            if (beaconCol != null) Destroy(beaconCol);
             emergencyPhoneBeaconRenderer = beacon.GetComponent<Renderer>();
-            if (emergencyPhoneBeaconRenderer != null) emergencyPhoneBeaconRenderer.enabled = false;
-            AttachInteractCollider(emergencyPhoneObj, DailyEventInteractKind.EmergencyPhone, 0, new Vector3(0.36f, 0.36f, 0.36f), new Vector3(0f, 0.14f, 0f));
+            if (emergencyPhoneBeaconRenderer != null)
+            {
+                if (beaconMat != null) emergencyPhoneBeaconRenderer.sharedMaterial = beaconMat;
+                emergencyPhoneBeaconRenderer.enabled = false;
+            }
+
+            emergencyPhoneObj.transform.SetParent(propsRoot, false);
+            emergencyPhoneObj.transform.position = phoneTablePos;
+            AttachInteractCollider(emergencyPhoneObj, DailyEventInteractKind.EmergencyPhone, 0, new Vector3(0.50f, 0.34f, 0.44f), new Vector3(0f, 0.12f, 0f));
+            UpdateEmergencyPhoneScreenVisual(alertPulseOn: false);
 
             RefreshStaticPropsVisibility();
+        }
+
+        private static Vector3 ResolveRightCounterSmartphoneAnchor()
+        {
+            GameObject rightCounterTop = GameObject.Find("ConvenienceStore_Map/Checkout_2/Counter_Top");
+            if (rightCounterTop != null)
+            {
+                Renderer rend = rightCounterTop.GetComponentInChildren<Renderer>(true);
+                if (rend != null)
+                {
+                    Bounds b = rend.bounds;
+                    return new Vector3(
+                        b.center.x,
+                        b.max.y,
+                        Mathf.Lerp(b.min.z, b.max.z, 0.44f));
+                }
+
+                Collider col = rightCounterTop.GetComponentInChildren<Collider>(true);
+                if (col != null)
+                {
+                    Bounds b = col.bounds;
+                    return new Vector3(
+                        b.center.x,
+                        b.max.y,
+                        Mathf.Lerp(b.min.z, b.max.z, 0.44f));
+                }
+            }
+
+            return new Vector3(-3.00f, 1.04f, -2.34f);
+        }
+
+        private void UpdateEmergencyPhoneScreenVisual(bool alertPulseOn)
+        {
+            if (emergencyPhoneScreenMat == null) return;
+
+            Color baseCol;
+            Color emissiveCol;
+            if (CanReportArsonist)
+            {
+                if (alertPulseOn)
+                {
+                    baseCol = new Color(0.95f, 0.18f, 0.14f, 1f);
+                    emissiveCol = new Color(1.45f, 0.18f, 0.12f, 1f);
+                }
+                else
+                {
+                    baseCol = new Color(0.88f, 0.56f, 0.14f, 1f);
+                    emissiveCol = new Color(1.15f, 0.68f, 0.16f, 1f);
+                }
+            }
+            else if (IsPoliceHandlingArsonist)
+            {
+                baseCol = new Color(0.16f, 0.54f, 0.88f, 1f);
+                emissiveCol = new Color(0.20f, 0.72f, 1.05f, 1f);
+            }
+            else
+            {
+                // 검은 카운터 위에서도 또렷하게 식별되는 은은한 스마트폰 대기 화면 광원
+                baseCol = new Color(0.14f, 0.28f, 0.46f, 1f);
+                emissiveCol = new Color(0.16f, 0.42f, 0.74f, 1f);
+            }
+
+            if (emergencyPhoneScreenMat.HasProperty("_BaseColor"))
+            {
+                emergencyPhoneScreenMat.SetColor("_BaseColor", baseCol);
+            }
+            if (emergencyPhoneScreenMat.HasProperty("_Color"))
+            {
+                emergencyPhoneScreenMat.SetColor("_Color", baseCol);
+            }
+            if (emergencyPhoneScreenMat.HasProperty("_EmissionColor"))
+            {
+                emergencyPhoneScreenMat.SetColor("_EmissionColor", emissiveCol);
+            }
         }
 
         private Material ResolveFloodWaterMaterial()
@@ -5907,12 +6363,12 @@ namespace OpenSourceTeam6.UI.Unity
             if (hasArsonist)
             {
                 urgent = true;
-                statusBuilder.Append($"[방화범! 전화기[E]→112 / 알바 '신고해' {Mathf.CeilToInt(arsonistRemainingSeconds)}초]  ");
+                statusBuilder.Append($"[방화범! 우측 테이블 스마트폰[E]→112 / 알바 '신고해' {Mathf.CeilToInt(arsonistRemainingSeconds)}초]  ");
             }
             else if (arsonistObj != null && arsonistPhase == ArsonistPhase.EnteringStore)
             {
                 urgent = true;
-                statusBuilder.Append("[방화범 침입 중! 전화기[E]→112]  ");
+                statusBuilder.Append("[방화범 침입 중! 우측 테이블 스마트폰[E]→112]  ");
             }
             else if (arsonistObj != null && arsonistPhase == ArsonistPhase.PoliceResponding)
             {

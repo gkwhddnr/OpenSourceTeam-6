@@ -113,6 +113,7 @@ namespace OpenSourceTeam6.UI.Unity
             public Transform Root;
             public NpcCharacterAnimation Anim;
             public Animator Animator;
+            public Animator GunAnimator;
             public Vector3[] EnterWaypoints;
             public Vector3[] ExitWaypoints;
             public float EnterDelay;
@@ -1720,6 +1721,7 @@ namespace OpenSourceTeam6.UI.Unity
                     out Transform actorRoot,
                     out NpcCharacterAnimation anim,
                     out Animator enforcerAnimator,
+                    out Animator gunAnimator,
                     out GameObject muzzleObj,
                     out Light muzzleLight);
 
@@ -1731,6 +1733,7 @@ namespace OpenSourceTeam6.UI.Unity
                     Root = actorRoot,
                     Anim = anim,
                     Animator = enforcerAnimator,
+                    GunAnimator = gunAnimator,
                     EnterWaypoints = enterPath,
                     ExitWaypoints = exitPath,
                     EnterDelay = specs[i].enterDelay,
@@ -2014,6 +2017,7 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (shortfallEnforcers.Length > 0)
             {
+                if (shortfallEnforcers[0].GunAnimator != null) shortfallEnforcers[0].GunAnimator.SetTrigger("Fire");
                 if (shortfallEnforcers[0].MuzzleFlashObj != null) shortfallEnforcers[0].MuzzleFlashObj.SetActive(true);
                 if (shortfallEnforcers[0].MuzzleFlashLight != null) shortfallEnforcers[0].MuzzleFlashLight.intensity = 28f;
             }
@@ -2918,9 +2922,11 @@ namespace OpenSourceTeam6.UI.Unity
             out Transform actorRoot,
             out NpcCharacterAnimation anim,
             out Animator animator,
+            out Animator gunAnimator,
             out GameObject muzzleFlashObj,
             out Light muzzleFlashLight)
         {
+            gunAnimator = null;
             muzzleFlashObj = null;
             muzzleFlashLight = null;
             animator = null;
@@ -2937,6 +2943,8 @@ namespace OpenSourceTeam6.UI.Unity
                     // NpcCharacterAnimation.PoseRightHand(Point)와 동일한 손가락/손등 기저로 HandgunSocket 생성:
                     // 소켓 +Z = 총구(조준 방향), +Y = 슬라이드 상단, -Y = 손바닥 그립 (추후 총 프리팹 그대로 교체 가능)
                     Transform socket = CreateRightHandWeaponSocket(animator, rightHand);
+                    Vector3 muzzleLocalPos = new Vector3(0f, 0.033f, 0.205f);
+                    Vector3 muzzleLightLocalPos = new Vector3(0f, 0.033f, 0.235f);
 
                     GameObject externalGunPrefab = customEnforcerHandgunPrefab ?? Resources.Load<GameObject>("Endings/Weapons/Handgun");
                     if (externalGunPrefab != null)
@@ -2944,11 +2952,36 @@ namespace OpenSourceTeam6.UI.Unity
                         GameObject gunInst = Instantiate(externalGunPrefab, socket, false);
                         gunInst.name = "HandgunAsset";
                         gunInst.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+
                         Collider[] cols = gunInst.GetComponentsInChildren<Collider>(true);
                         for (int c = 0; c < cols.Length; c++)
                         {
                             if (cols[c] != null) Destroy(cols[c]);
                         }
+
+                        Rigidbody[] rbs = gunInst.GetComponentsInChildren<Rigidbody>(true);
+                        for (int r = 0; r < rbs.Length; r++)
+                        {
+                            if (rbs[r] != null) Destroy(rbs[r]);
+                        }
+
+                        MonoBehaviour[] behaviours = gunInst.GetComponentsInChildren<MonoBehaviour>(true);
+                        for (int b = 0; b < behaviours.Length; b++)
+                        {
+                            if (behaviours[b] != null) Destroy(behaviours[b]);
+                        }
+
+                        Transform barrelLocation = FindChildRecursiveByName(gunInst.transform, "Barrel_Location");
+                        if (barrelLocation != null)
+                        {
+                            // Nokobot M1911 Handgun: 그립이 손바닥 소켓 원점에 맞물리도록 오프셋 및 스케일 정렬
+                            gunInst.transform.localPosition = new Vector3(0f, -0.042f, -0.008f);
+                            gunInst.transform.localScale = Vector3.one * 1.05f;
+                            muzzleLocalPos = socket.InverseTransformPoint(barrelLocation.position);
+                            muzzleLightLocalPos = muzzleLocalPos + new Vector3(0f, 0f, 0.03f);
+                        }
+
+                        gunAnimator = gunInst.GetComponentInChildren<Animator>(true);
                     }
                     else
                     {
@@ -2962,9 +2995,9 @@ namespace OpenSourceTeam6.UI.Unity
                         MakeCyl("PistolBarrel", gun, new Vector3(0f, 0.033f, 0.158f), new Vector3(0.016f, 0.026f, 0.016f), matGunMetal).transform.localEulerAngles = new Vector3(90f, 0f, 0f);
                     }
 
-                    muzzleFlashObj = MakeSphere("MuzzleFlash", socket, new Vector3(0f, 0.033f, 0.205f), new Vector3(0.15f, 0.15f, 0.21f), matMuzzleFlash);
+                    muzzleFlashObj = MakeSphere("MuzzleFlash", socket, muzzleLocalPos, new Vector3(0.15f, 0.15f, 0.21f), matMuzzleFlash);
                     muzzleFlashObj.SetActive(false);
-                    muzzleFlashLight = CreateLocalPointLight(socket, "MuzzleFlashLight", new Vector3(0f, 0.033f, 0.235f), new Color(1.00f, 0.72f, 0.26f), 12f, 0f);
+                    muzzleFlashLight = CreateLocalPointLight(socket, "MuzzleFlashLight", muzzleLightLocalPos, new Color(1.00f, 0.72f, 0.26f), 12f, 0f);
                 }
                 return;
             }
@@ -4964,26 +4997,62 @@ namespace OpenSourceTeam6.UI.Unity
             out GameObject bombObj,
             out Light ledLight)
         {
-            bombObj = MakeGroup("01_TimeBomb", parent);
-            bombObj.transform.position = worldPos;
+            bombObj = new GameObject("01_TimeBomb");
+            bombObj.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            bombObj.transform.localScale = Vector3.one;
 
-            Vector3[] sticks =
+            float ledHeight = 0.26f;
+            float lightHeight = 0.35f;
+
+            GameObject bombPrefab = Resources.Load<GameObject>("Endings/Props/TimeBomb");
+            if (bombPrefab != null)
             {
-                new Vector3(-0.09f, 0.08f, 0f), new Vector3(0f, 0.08f, 0f), new Vector3(0.09f, 0.08f, 0f),
-                new Vector3(-0.045f, 0.15f, 0f), new Vector3(0.045f, 0.15f, 0f)
-            };
-            for (int i = 0; i < sticks.Length; i++)
+                GameObject model = Instantiate(bombPrefab, bombObj.transform, false);
+                model.name = "TimeBombAsset";
+                // 아날로그 타이머 시계면이 외부 엔딩 카메라(+Z)를 정면으로 향하도록 정렬
+                model.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.Euler(0f, -127f, 0f));
+                model.transform.localScale = Vector3.one;
+
+                StripRuntimePropPhysics(model);
+
+                if (TryComputePropBounds(model, out Bounds rawBounds) && rawBounds.size.y > 0.001f)
+                {
+                    const float targetHeight = 0.48f;
+                    float scaleFactor = targetHeight / rawBounds.size.y;
+                    model.transform.localScale = Vector3.one * scaleFactor;
+
+                    if (TryComputePropBounds(model, out Bounds scaledBounds))
+                    {
+                        model.transform.localPosition -= new Vector3(scaledBounds.center.x, scaledBounds.min.y, scaledBounds.center.z);
+                        ledHeight = scaledBounds.size.y + 0.015f;
+                        lightHeight = scaledBounds.size.y + 0.10f;
+                    }
+                }
+
+                MakeSphere("TimerLED", bombObj.transform, new Vector3(0f, ledHeight, 0.04f), new Vector3(0.038f, 0.038f, 0.038f), matLedGlow);
+            }
+            else
             {
-                GameObject st = MakeCyl("Dynamite_" + i, bombObj.transform, sticks[i], new Vector3(0.075f, 0.22f, 0.075f), matRed);
-                st.transform.localEulerAngles = new Vector3(90f, 0f, 0f);
+                Vector3[] sticks =
+                {
+                    new Vector3(-0.09f, 0.08f, 0f), new Vector3(0f, 0.08f, 0f), new Vector3(0.09f, 0.08f, 0f),
+                    new Vector3(-0.045f, 0.15f, 0f), new Vector3(0.045f, 0.15f, 0f)
+                };
+                for (int i = 0; i < sticks.Length; i++)
+                {
+                    GameObject st = MakeCyl("Dynamite_" + i, bombObj.transform, sticks[i], new Vector3(0.075f, 0.22f, 0.075f), matRed);
+                    st.transform.localEulerAngles = new Vector3(90f, 0f, 0f);
+                }
+
+                MakeBox("Band_1", bombObj.transform, new Vector3(0f, 0.11f, -0.10f), new Vector3(0.28f, 0.16f, 0.05f), matBlack);
+                MakeBox("Band_2", bombObj.transform, new Vector3(0f, 0.11f,  0.10f), new Vector3(0.28f, 0.16f, 0.05f), matBlack);
+                MakeBox("TimerBox", bombObj.transform, new Vector3(0f, 0.21f, 0f), new Vector3(0.18f, 0.07f, 0.14f), matMetal);
+                MakeSphere("TimerLED", bombObj.transform, new Vector3(0f, 0.26f, 0.03f), new Vector3(0.05f, 0.05f, 0.05f), matLedGlow);
             }
 
-            MakeBox("Band_1", bombObj.transform, new Vector3(0f, 0.11f, -0.10f), new Vector3(0.28f, 0.16f, 0.05f), matBlack);
-            MakeBox("Band_2", bombObj.transform, new Vector3(0f, 0.11f,  0.10f), new Vector3(0.28f, 0.16f, 0.05f), matBlack);
-            MakeBox("TimerBox", bombObj.transform, new Vector3(0f, 0.21f, 0f), new Vector3(0.18f, 0.07f, 0.14f), matMetal);
-            MakeSphere("TimerLED", bombObj.transform, new Vector3(0f, 0.26f, 0.03f), new Vector3(0.05f, 0.05f, 0.05f), matLedGlow);
-
-            ledLight = CreateWorldPointLight(bombObj.transform, "BombBlinkLight", worldPos + new Vector3(0f, 0.35f, 0.15f), Color.red, 5.5f, 5f);
+            bombObj.transform.SetParent(parent, false);
+            bombObj.transform.position = worldPos;
+            ledLight = CreateWorldPointLight(bombObj.transform, "BombBlinkLight", worldPos + new Vector3(0f, lightHeight, 0.15f), Color.red, 5.5f, 5f);
         }
 
         private void BuildBombDebrisCluster(Transform parent, float cx, float storeWidth, float frontZ, float groundY, Material matGlass, Material matCharred, Shader urpLit)
@@ -5062,17 +5131,96 @@ namespace OpenSourceTeam6.UI.Unity
 
         private static void BuildRedGasolineCanister(Transform parent, Vector3 worldPos, float rotY, Material matRed, Material matMetal, Material matYellow)
         {
-            Transform can = MakeGroup("GasolineCanister", parent).transform;
+            GameObject canObj = new GameObject("GasolineCanister");
+            Transform can = canObj.transform;
+            can.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            can.localScale = Vector3.one;
+
+            GameObject gasPrefab = Resources.Load<GameObject>("Tools/GasCan/GasCan");
+            if (gasPrefab != null)
+            {
+                GameObject model = Instantiate(gasPrefab, can, false);
+                model.name = "GasCanAsset";
+                StripRuntimePropPhysics(model);
+
+                if (TryComputePropBounds(model, out Bounds rawBounds) && rawBounds.size.y > 0.001f)
+                {
+                    const float targetHeight = 0.46f;
+                    float scaleFactor = targetHeight / rawBounds.size.y;
+                    model.transform.localScale *= scaleFactor;
+
+                    if (TryComputePropBounds(model, out Bounds scaledBounds))
+                    {
+                        model.transform.localPosition -= new Vector3(scaledBounds.center.x, scaledBounds.min.y, scaledBounds.center.z);
+                    }
+                }
+            }
+            else
+            {
+                MakeBox("Body", can, new Vector3(0f, 0.20f, 0f), new Vector3(0.28f, 0.36f, 0.16f), matRed);
+                MakeBox("HazardStripe", can, new Vector3(0f, 0.20f, 0f), new Vector3(0.286f, 0.06f, 0.166f), matYellow);
+                MakeBox("HandleTop", can, new Vector3(-0.04f, 0.42f, 0f), new Vector3(0.18f, 0.04f, 0.05f), matRed);
+                MakeBox("HandlePost_L", can, new Vector3(-0.11f, 0.39f, 0f), new Vector3(0.04f, 0.05f, 0.05f), matRed);
+                MakeBox("HandlePost_R", can, new Vector3(0.03f, 0.39f, 0f), new Vector3(0.04f, 0.05f, 0.05f), matRed);
+                GameObject spout = MakeCyl("Spout", can, new Vector3(0.11f, 0.42f, 0f), new Vector3(0.04f, 0.08f, 0.04f), matMetal);
+                spout.transform.localEulerAngles = new Vector3(0f, 0f, -24f);
+            }
+
+            can.SetParent(parent, false);
             can.position = worldPos;
             can.eulerAngles = new Vector3(0f, rotY, 0f);
+        }
 
-            MakeBox("Body", can, new Vector3(0f, 0.20f, 0f), new Vector3(0.28f, 0.36f, 0.16f), matRed);
-            MakeBox("HazardStripe", can, new Vector3(0f, 0.20f, 0f), new Vector3(0.286f, 0.06f, 0.166f), matYellow);
-            MakeBox("HandleTop", can, new Vector3(-0.04f, 0.42f, 0f), new Vector3(0.18f, 0.04f, 0.05f), matRed);
-            MakeBox("HandlePost_L", can, new Vector3(-0.11f, 0.39f, 0f), new Vector3(0.04f, 0.05f, 0.05f), matRed);
-            MakeBox("HandlePost_R", can, new Vector3(0.03f, 0.39f, 0f), new Vector3(0.04f, 0.05f, 0.05f), matRed);
-            GameObject spout = MakeCyl("Spout", can, new Vector3(0.11f, 0.42f, 0f), new Vector3(0.04f, 0.08f, 0.04f), matMetal);
-            spout.transform.localEulerAngles = new Vector3(0f, 0f, -24f);
+        private static Transform FindChildRecursiveByName(Transform root, string targetName)
+        {
+            if (root == null || string.IsNullOrEmpty(targetName)) return null;
+            for (int i = 0; i < root.childCount; i++)
+            {
+                Transform child = root.GetChild(i);
+                if (child == null) continue;
+                if (string.Equals(child.name, targetName, StringComparison.OrdinalIgnoreCase)) return child;
+                Transform found = FindChildRecursiveByName(child, targetName);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        private static void StripRuntimePropPhysics(GameObject obj)
+        {
+            if (obj == null) return;
+            Collider[] cols = obj.GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < cols.Length; i++)
+            {
+                if (cols[i] != null) Destroy(cols[i]);
+            }
+            Rigidbody[] rbs = obj.GetComponentsInChildren<Rigidbody>(true);
+            for (int i = 0; i < rbs.Length; i++)
+            {
+                if (rbs[i] != null) Destroy(rbs[i]);
+            }
+        }
+
+        private static bool TryComputePropBounds(GameObject root, out Bounds combined)
+        {
+            combined = default;
+            if (root == null) return false;
+            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
+            bool hasBounds = false;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer r = renderers[i];
+                if (r == null) continue;
+                if (!hasBounds)
+                {
+                    combined = r.bounds;
+                    hasBounds = true;
+                }
+                else
+                {
+                    combined.Encapsulate(r.bounds);
+                }
+            }
+            return hasBounds;
         }
 
         // =========================================================================

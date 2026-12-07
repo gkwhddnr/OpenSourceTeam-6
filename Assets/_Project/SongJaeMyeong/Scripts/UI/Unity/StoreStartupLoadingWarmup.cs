@@ -287,7 +287,8 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 "Endings/PyroParticles/Materials/FireParticleFlameSheetMaterial",
                 "Endings/PyroParticles/Materials/FireParticalSmokeMaterial",
-                "Endings/Gold/Materials/Gold Coins Mat"
+                "Endings/Gold/Materials/Gold Coins Mat",
+                "Tools/Broom/Materials/Gardening_Tools_001_MAT_01"
             };
             for (int i = 0; i < endingResourceMats.Length && targetList.Count < MaxNonCharacterProxyCount; i++)
             {
@@ -295,6 +296,35 @@ namespace OpenSourceTeam6.UI.Unity
                 if (endingMat != null)
                 {
                     TryAddUniqueMaterial(endingMat, seenVariantKeys, targetList);
+                }
+            }
+
+            string[] propResourcePrefabs =
+            {
+                "Tools/Phone/EmployeePhone",
+                "Tools/GasCan/GasCan",
+                "Tools/Drain/FloorDrainGrate",
+                "Props/DiningTrash/TrashPizzaBox",
+                "Props/DiningTrash/MealPizzaBox",
+                "Props/DiningTrash/TrashSodaCan",
+                "Props/DiningTrash/TrashCrumpledBottle",
+                "Props/DiningTrash/TrashCrumpledCan",
+                "Endings/Weapons/Handgun",
+                "Endings/Props/TimeBomb"
+            };
+            for (int i = 0; i < propResourcePrefabs.Length && targetList.Count < MaxNonCharacterProxyCount; i++)
+            {
+                GameObject propPrefab = Resources.Load<GameObject>(propResourcePrefabs[i]);
+                if (propPrefab == null) continue;
+                Renderer[] propRenderers = propPrefab.GetComponentsInChildren<Renderer>(true);
+                for (int r = 0; r < propRenderers.Length && targetList.Count < MaxNonCharacterProxyCount; r++)
+                {
+                    Material[] mats = propRenderers[r] != null ? propRenderers[r].sharedMaterials : null;
+                    if (mats == null) continue;
+                    for (int m = 0; m < mats.Length && targetList.Count < MaxNonCharacterProxyCount; m++)
+                    {
+                        TryAddUniqueMaterial(mats[m], seenVariantKeys, targetList);
+                    }
                 }
             }
 

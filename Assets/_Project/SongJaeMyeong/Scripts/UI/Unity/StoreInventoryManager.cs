@@ -3783,20 +3783,48 @@ namespace OpenSourceTeam6.UI.Unity
             firstPersonWipeToolObj = new GameObject("FirstPersonMopWipeTool");
             firstPersonWipeToolObj.transform.SetParent(camTransform, false);
 
-            Shader lit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-            Material handleMat = lit != null ? new Material(lit) { color = new Color(0.68f, 0.50f, 0.30f, 1f) } : null;
-            Material clampMat = lit != null ? new Material(lit) { color = new Color(0.18f, 0.22f, 0.28f, 1f) } : null;
-            Material padMat = lit != null ? new Material(lit) { color = new Color(0.22f, 0.68f, 0.62f, 1f) } : null;
-            if (handleMat != null) transientWipeMaterials.Add(handleMat);
-            if (clampMat != null) transientWipeMaterials.Add(clampMat);
-            if (padMat != null) transientWipeMaterials.Add(padMat);
+            GameObject broomPrefab = Resources.Load<GameObject>("Tools/Broom/Broom_001")
+                                     ?? Resources.Load<GameObject>("Tools/Broom/Broom_002");
+            if (broomPrefab != null)
+            {
+                GameObject broomVisual = Instantiate(broomPrefab, firstPersonWipeToolObj.transform, false);
+                broomVisual.name = "Broom_Visual";
+                // Broom_001 FBX: Y=0 빗솔 바닥, +Y=손잡이(1.76m), Z축이 넓은 빗솔 폭(0.33m) → Y축 90도 회전해 1인칭 좌우 폭 정렬
+                broomVisual.transform.localPosition = new Vector3(0f, -0.14f, 0f);
+                broomVisual.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
+                broomVisual.transform.localScale = Vector3.one * 0.56f;
 
-            CreateWipeToolPrimitive(PrimitiveType.Cylinder, "Handle", firstPersonWipeToolObj.transform,
-                new Vector3(0f, 0.22f, 0f), Vector3.zero, new Vector3(0.028f, 0.28f, 0.028f), handleMat);
-            CreateWipeToolPrimitive(PrimitiveType.Cube, "Clamp", firstPersonWipeToolObj.transform,
-                new Vector3(0f, -0.04f, 0f), Vector3.zero, new Vector3(0.22f, 0.036f, 0.08f), clampMat);
-            CreateWipeToolPrimitive(PrimitiveType.Cube, "MopPad", firstPersonWipeToolObj.transform,
-                new Vector3(0f, -0.075f, 0f), Vector3.zero, new Vector3(0.27f, 0.042f, 0.115f), padMat);
+                Collider[] broomCols = broomVisual.GetComponentsInChildren<Collider>(true);
+                for (int i = 0; i < broomCols.Length; i++)
+                {
+                    if (broomCols[i] != null) Destroy(broomCols[i]);
+                }
+
+                Renderer[] broomRends = broomVisual.GetComponentsInChildren<Renderer>(true);
+                for (int i = 0; i < broomRends.Length; i++)
+                {
+                    if (broomRends[i] == null) continue;
+                    broomRends[i].shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    broomRends[i].receiveShadows = false;
+                }
+            }
+            else
+            {
+                Shader lit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                Material handleMat = lit != null ? new Material(lit) { color = new Color(0.68f, 0.50f, 0.30f, 1f) } : null;
+                Material clampMat = lit != null ? new Material(lit) { color = new Color(0.18f, 0.22f, 0.28f, 1f) } : null;
+                Material padMat = lit != null ? new Material(lit) { color = new Color(0.22f, 0.68f, 0.62f, 1f) } : null;
+                if (handleMat != null) transientWipeMaterials.Add(handleMat);
+                if (clampMat != null) transientWipeMaterials.Add(clampMat);
+                if (padMat != null) transientWipeMaterials.Add(padMat);
+
+                CreateWipeToolPrimitive(PrimitiveType.Cylinder, "Handle", firstPersonWipeToolObj.transform,
+                    new Vector3(0f, 0.22f, 0f), Vector3.zero, new Vector3(0.028f, 0.28f, 0.028f), handleMat);
+                CreateWipeToolPrimitive(PrimitiveType.Cube, "Clamp", firstPersonWipeToolObj.transform,
+                    new Vector3(0f, -0.04f, 0f), Vector3.zero, new Vector3(0.22f, 0.036f, 0.08f), clampMat);
+                CreateWipeToolPrimitive(PrimitiveType.Cube, "MopPad", firstPersonWipeToolObj.transform,
+                    new Vector3(0f, -0.075f, 0f), Vector3.zero, new Vector3(0.27f, 0.042f, 0.115f), padMat);
+            }
 
             firstPersonWipeToolObj.SetActive(false);
         }

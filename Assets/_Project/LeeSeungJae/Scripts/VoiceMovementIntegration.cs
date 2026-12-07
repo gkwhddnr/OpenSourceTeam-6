@@ -2575,44 +2575,82 @@ namespace EmployeeVoice
                 root.transform.localRotation = Quaternion.Euler(12f, -20f, 18f);
             }
 
-            if (employeePhoneBodyMat == null)
+            GameObject phonePrefab = Resources.Load<GameObject>("Tools/Phone/EmployeePhone");
+            if (phonePrefab != null)
             {
-                Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-                employeePhoneBodyMat = new Material(shader) { color = new Color(0.10f, 0.12f, 0.16f, 1f) };
-                if (employeePhoneBodyMat.HasProperty("_BaseColor"))
+                GameObject model = Instantiate(phonePrefab, root.transform, false);
+                model.name = "EmployeePhoneAsset";
+                model.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+                model.transform.localScale = Vector3.one;
+
+                Collider[] cols = model.GetComponentsInChildren<Collider>(true);
+                for (int i = 0; i < cols.Length; i++)
                 {
-                    employeePhoneBodyMat.SetColor("_BaseColor", new Color(0.10f, 0.12f, 0.16f, 1f));
+                    if (cols[i] != null) Destroy(cols[i]);
+                }
+
+                Rigidbody[] rbs = model.GetComponentsInChildren<Rigidbody>(true);
+                for (int i = 0; i < rbs.Length; i++)
+                {
+                    if (rbs[i] != null) Destroy(rbs[i]);
+                }
+
+                MeshFilter mf = model.GetComponentInChildren<MeshFilter>(true);
+                if (mf != null && mf.sharedMesh != null)
+                {
+                    Bounds meshBounds = mf.sharedMesh.bounds;
+                    if (meshBounds.size.z > meshBounds.size.y)
+                    {
+                        model.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                    }
+
+                    float maxExtent = Mathf.Max(meshBounds.size.x, Mathf.Max(meshBounds.size.y, meshBounds.size.z));
+                    float uniformScale = maxExtent > 0.0001f ? (0.142f / maxExtent) : 1f;
+                    model.transform.localScale = Vector3.one * uniformScale;
+                    model.transform.localPosition = -(model.transform.localRotation * (meshBounds.center * uniformScale));
                 }
             }
-            if (employeePhoneScreenMat == null)
+            else
             {
-                Shader unlit = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
-                employeePhoneScreenMat = new Material(unlit) { color = new Color(0.24f, 0.76f, 1.00f, 1f) };
-                if (employeePhoneScreenMat.HasProperty("_BaseColor"))
+                if (employeePhoneBodyMat == null)
                 {
-                    employeePhoneScreenMat.SetColor("_BaseColor", new Color(0.24f, 0.76f, 1.00f, 1f));
+                    Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                    employeePhoneBodyMat = new Material(shader) { color = new Color(0.10f, 0.12f, 0.16f, 1f) };
+                    if (employeePhoneBodyMat.HasProperty("_BaseColor"))
+                    {
+                        employeePhoneBodyMat.SetColor("_BaseColor", new Color(0.10f, 0.12f, 0.16f, 1f));
+                    }
                 }
+                if (employeePhoneScreenMat == null)
+                {
+                    Shader unlit = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
+                    employeePhoneScreenMat = new Material(unlit) { color = new Color(0.24f, 0.76f, 1.00f, 1f) };
+                    if (employeePhoneScreenMat.HasProperty("_BaseColor"))
+                    {
+                        employeePhoneScreenMat.SetColor("_BaseColor", new Color(0.24f, 0.76f, 1.00f, 1f));
+                    }
+                }
+
+                GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                body.name = "PhoneBody";
+                body.transform.SetParent(root.transform, false);
+                body.transform.localPosition = Vector3.zero;
+                body.transform.localScale = new Vector3(0.068f, 0.132f, 0.012f);
+                Collider bodyCol = body.GetComponent<Collider>();
+                if (bodyCol != null) Destroy(bodyCol);
+                Renderer bodyRend = body.GetComponent<Renderer>();
+                if (bodyRend != null) bodyRend.sharedMaterial = employeePhoneBodyMat;
+
+                GameObject screen = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                screen.name = "PhoneScreen";
+                screen.transform.SetParent(root.transform, false);
+                screen.transform.localPosition = new Vector3(0f, 0.002f, 0.005f);
+                screen.transform.localScale = new Vector3(0.056f, 0.112f, 0.004f);
+                Collider screenCol = screen.GetComponent<Collider>();
+                if (screenCol != null) Destroy(screenCol);
+                Renderer screenRend = screen.GetComponent<Renderer>();
+                if (screenRend != null) screenRend.sharedMaterial = employeePhoneScreenMat;
             }
-
-            GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            body.name = "PhoneBody";
-            body.transform.SetParent(root.transform, false);
-            body.transform.localPosition = Vector3.zero;
-            body.transform.localScale = new Vector3(0.068f, 0.132f, 0.012f);
-            Collider bodyCol = body.GetComponent<Collider>();
-            if (bodyCol != null) Destroy(bodyCol);
-            Renderer bodyRend = body.GetComponent<Renderer>();
-            if (bodyRend != null) bodyRend.sharedMaterial = employeePhoneBodyMat;
-
-            GameObject screen = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            screen.name = "PhoneScreen";
-            screen.transform.SetParent(root.transform, false);
-            screen.transform.localPosition = new Vector3(0f, 0.002f, 0.005f);
-            screen.transform.localScale = new Vector3(0.056f, 0.112f, 0.004f);
-            Collider screenCol = screen.GetComponent<Collider>();
-            if (screenCol != null) Destroy(screenCol);
-            Renderer screenRend = screen.GetComponent<Renderer>();
-            if (screenRend != null) screenRend.sharedMaterial = employeePhoneScreenMat;
 
             employeePhoneProp = root;
             employeePhonePropRemaining = Mathf.Max(0.6f, durationSeconds);
