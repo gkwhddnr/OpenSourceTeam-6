@@ -1,8 +1,8 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
-COPY Gateway.csproj ./
+COPY Server~/Gateway/Gateway.csproj ./
 RUN dotnet restore Gateway.csproj
-COPY *.cs appsettings.json ./
+COPY Server~/Gateway/*.cs Server~/Gateway/appsettings.json ./
 RUN dotnet publish Gateway.csproj -c Release --no-restore -o /out /p:UseAppHost=false
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0

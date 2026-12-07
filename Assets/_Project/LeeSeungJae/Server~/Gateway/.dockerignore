@@ -1,6 +1,0 @@
-*
-!Gateway.csproj
-!*.cs
-!appsettings.json
-!Dockerfile
-!.dockerignore
