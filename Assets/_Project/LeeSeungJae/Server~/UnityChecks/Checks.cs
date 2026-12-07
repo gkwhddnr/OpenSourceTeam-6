@@ -120,24 +120,29 @@ internal static class Checks
     public static async Task Main(string[] args)
     {
         CheckVisitReviews();
-        const string render = "https://gateway-check.onrender.com";
+        const string render = GatewayEmployeeAiService.DefaultBaseUrl;
+        Check(GatewayEmployeeAiService.ResolveBaseUri("http://127.0.0.1:5127/") == new Uri(render),
+            "legacy scene default resolves to the live Render service");
+        Check(GatewayEmployeeAiService.ResolveBaseUri(null) == new Uri(render),
+            "unset scene address resolves to the live Render service");
+        Check(GatewayEmployeeAiService.ResolveBaseUri("http://localhost:5127") == new Uri("http://localhost:5127/"),
+            "an explicit local development address remains local");
         string demoToken = new string('A', 64);
-        Check(GatewayEmployeeAiService.ResolveDemoToken(new Uri(render), render + "/", demoToken) == demoToken,
+        Check(GatewayEmployeeAiService.ResolveDemoToken(new Uri(render), demoToken) == demoToken,
             "exact Render origin has a demo token");
-        Check(GatewayEmployeeAiService.ResolveDemoToken(new Uri("http://127.0.0.1:5127"), render, demoToken) == null &&
-            GatewayEmployeeAiService.ResolveDemoToken(new Uri("https://other.example"), render, demoToken) == null,
+        Check(GatewayEmployeeAiService.ResolveDemoToken(new Uri("http://127.0.0.1:5127"), demoToken) == null &&
+            GatewayEmployeeAiService.ResolveDemoToken(new Uri("https://other.example"), demoToken) == null,
             "loopback and other providers never receive the Render token");
-        foreach (var (destination, allowed, key) in new[]
+        foreach (var (destination, key) in new[]
         {
-            (render, "https://different.onrender.com", demoToken),
-            (render, render + "/api/v1", demoToken),
-            (render, render, "bad-token"),
-            (render + ":8443", render, demoToken),
-            (render + "/another-path", render, demoToken)
+            ("https://different.onrender.com", demoToken),
+            (render, "bad-token"),
+            (render + ":8443", demoToken),
+            (render + "/another-path", demoToken)
         })
         {
             bool rejected = false;
-            try { GatewayEmployeeAiService.ResolveDemoToken(new Uri(destination), allowed, key); }
+            try { GatewayEmployeeAiService.ResolveDemoToken(new Uri(destination), key); }
             catch (InvalidOperationException) { rejected = true; }
             Check(rejected, "unsafe Render destination or token is rejected");
         }
