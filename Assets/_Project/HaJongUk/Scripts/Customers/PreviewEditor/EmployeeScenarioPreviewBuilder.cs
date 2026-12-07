@@ -15,6 +15,7 @@ namespace OpenSourceTeam6.Customers.Editor
         public const string ScenePath = Project + "/Scenes/HJU_EmployeeScenario_Preview.unity";
         private const string Materials = Project + "/Scenes/HJU_EmployeeScenario_Preview";
         private const string ControllerPath = Project + "/Assets/CharacterAnimation/HJU_StoreCharacter.controller";
+        private const string EventRosterPath = Project + "/Assets/CharacterAnimation/HJU_CustomerPedestrianRoster.asset";
         private const string Vendor = "Assets/ThirdParty/polyperfect/Low Poly Animated People/- Prefabs/";
 
         [MenuItem("OpenSourceTeam6/Customers/Create Employee Scenario Preview")]
@@ -26,11 +27,12 @@ namespace OpenSourceTeam6.Customers.Editor
                 throw new InvalidOperationException("The preview scene already exists. Open it directly.");
 
             var controller = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(ControllerPath);
+            var eventRoster = AssetDatabase.LoadAssetAtPath<NpcCharacterRoster>(EventRosterPath);
             var employeePrefab = AssetDatabase.LoadAssetAtPath<GameObject>(Vendor + "man_casual.prefab");
             var receiverPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(Vendor + "woman_casual.prefab");
             Shader shader = Shader.Find("Universal Render Pipeline/Lit");
-            if (controller == null || employeePrefab == null || receiverPrefab == null || shader == null)
-                throw new InvalidOperationException("The preview requires the store animation controller, the two character prefabs, and URP Lit.");
+            if (controller == null || eventRoster == null || employeePrefab == null || receiverPrefab == null || shader == null)
+                throw new InvalidOperationException("The preview requires the store animation controller, character roster and prefabs, and URP Lit.");
 
             var previous = SceneManager.GetActiveScene();
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
@@ -134,6 +136,7 @@ namespace OpenSourceTeam6.Customers.Editor
                 serialized.FindProperty("droppedProp").objectReferenceValue = droppedProp;
                 serialized.FindProperty("drinkProp").objectReferenceValue = drinkProp;
                 serialized.FindProperty("phoneProp").objectReferenceValue = phoneProp;
+                serialized.FindProperty("eventRoster").objectReferenceValue = eventRoster;
                 SetArray(serialized.FindProperty("stationObjects"), stations);
                 SetArray(serialized.FindProperty("contactPoints"), contacts);
                 serialized.ApplyModifiedPropertiesWithoutUndo();

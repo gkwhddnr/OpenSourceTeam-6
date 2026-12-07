@@ -167,33 +167,20 @@ namespace OpenSourceTeam6.UI.Unity
                     : (result.OutcomeGrade == DayOutcomeGrade.UnstableAngerSuccess ? "목표 달성 (불안정)" : "목표 미달 (사출 위험)");
                 extraInfoSummaryText.text =
                     $"추가정보 :  {gradeLabel} · 당일 매출 +{result.FinalSalesRevenueWon:N0}원 (판매 {todayUnitsSold}개)\n" +
-                    "↳  클릭 시 태그(Item_*)별 · 품목별 판매 로그 전체 스크롤 출력  ▾";
+                    "↳  클릭 시 정산 및 판매 내역 보기  ▾";
             }
 
             if (extraInfoDetailBodyText != null)
             {
                 int totalCosts = result.CostOfGoodsWon + result.FixedOperatingCostWon;
-                bool isItemSalesOnly = result.CheckoutRevenueWon == 0 &&
-                                       result.RestockRevenueWon == 0 &&
-                                       !result.RestockShortagePenaltyApplied;
-                string penaltyLine = result.RestockShortagePenaltyApplied ? "적용 (-20%)" : "없음";
-                string revenueBreakdownLine = isItemSalesOnly
-                    ? $"• 당일 총매출 +{result.FinalSalesRevenueWon:N0}원 (판매 물품 {todayUnitsSold}개 합계)"
-                    : $"• 당일 총매출 +{result.FinalSalesRevenueWon:N0}원 (업무 +{(result.CheckoutRevenueWon + result.RestockRevenueWon):N0}원 / 물품 +{itemSalesRevenueWon:N0}원)";
-                string costBreakdownLine = isItemSalesOnly
-                    ? $"• 차감 비용 -{totalCosts:N0}원 (영업원가 -{result.CostOfGoodsWon:N0}원 / 알바 일일급여 -{result.FixedOperatingCostWon:N0}원)"
-                    : $"• 차감 비용 -{totalCosts:N0}원 (영업원가 -{result.CostOfGoodsWon:N0}원 / 알바 일일급여 -{result.FixedOperatingCostWon:N0}원 / 진열패널티 {penaltyLine})";
                 string invBlock = string.IsNullOrWhiteSpace(inventoryDetailReport)
-                    ? $"[ 당일 판매 {todayUnitsSold}개 · 물품 매출 {itemSalesRevenueWon:N0}원 · 누적 매출 {cumulativeRevenueWon:N0}원 ]"
+                    ? "[ 판매 내역 ]\n  • 당일 판매 품목 없음"
                     : inventoryDetailReport;
                 string profitSign = result.NetProfitWon >= 0 ? "+" : "";
 
                 extraInfoDetailBodyText.text =
-                    $"[ 자산 정산 공식 :  당일 매출 - 영업원가 - 알바급여 = 당일 순수익 ]\n" +
-                    $"{revenueBreakdownLine}\n" +
-                    $"{costBreakdownLine}\n" +
-                    $"• 기초 자산 {result.StartingBalanceWon:N0}원  +  순수익 {profitSign}{result.NetProfitWon:N0}원  =  최종 보유 자산 {result.FinalBalanceWon:N0}원\n" +
-                    $"• 알바 종료 스트레스: {Mathf.RoundToInt(result.EndingStress)} / 100  ·  분노 거부: {result.AngerRefusalCount}회\n" +
+                    $"• 매출 +{result.FinalSalesRevenueWon:N0}원  /  비용 -{totalCosts:N0}원 (원가 -{result.CostOfGoodsWon:N0}원 · 급여 -{result.FixedOperatingCostWon:N0}원)\n" +
+                    $"• 최종 자산 {result.FinalBalanceWon:N0}원  (순익 {profitSign}{result.NetProfitWon:N0}원)\n" +
                     "─────────────────────────────────────────\n" +
                     invBlock;
 
@@ -275,8 +262,8 @@ namespace OpenSourceTeam6.UI.Unity
             if (extraInfoSummaryText != null)
             {
                 extraInfoSummaryText.text = isExtraInfoExpanded
-                    ? extraInfoSummaryText.text.Replace("▾", "▴").Replace("출력", "접기")
-                    : extraInfoSummaryText.text.Replace("▴", "▾").Replace("접기", "출력");
+                    ? extraInfoSummaryText.text.Replace("▾", "▴").Replace("보기", "접기")
+                    : extraInfoSummaryText.text.Replace("▴", "▾").Replace("접기", "보기");
             }
         }
 

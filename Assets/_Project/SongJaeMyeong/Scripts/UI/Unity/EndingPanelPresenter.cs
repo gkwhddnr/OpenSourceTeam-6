@@ -704,6 +704,8 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 case StoreEndingType.NormalEnding1_SuccessLowStress:
                     return "[ 3D 시네마틱 재생 중 · 진엔딩 : 억만장자 펜트하우스 ]\n우측 하단 '▶ 3D 컷신 보기' 또는 [Esc]로 전체 화면 컷신으로 돌아갈 수 있습니다.";
+                case StoreEndingType.NormalEnding2_SuccessHighStress:
+                    return "[ 3D 시네마틱 재생 중 · 노말엔딩 2 : 고독한 성공 (홀로 남은 억만장자) ]\n우측 하단 '▶ 3D 컷신 보기' 또는 [Esc]로 전체 화면 컷신으로 돌아갈 수 있습니다.";
                 case StoreEndingType.BadEnding1_TargetShortfall:
                     return "[ 3D 시네마틱 재생 중 · 매출 실패 엔딩 : 본사 추심원 강제 사출 ]\n우측 하단 '▶ 3D 컷신 보기' 또는 [Esc]로 전체 화면 컷신으로 돌아갈 수 있습니다.";
                 case StoreEndingType.BadEnding2_StressOverflow:

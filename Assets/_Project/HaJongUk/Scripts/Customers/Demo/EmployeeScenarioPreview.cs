@@ -10,6 +10,7 @@ namespace OpenSourceTeam6.Customers.Demo
     {
         private enum Station { Clear, Handoff, Shelf, Ground, Bowl, Plate, Drink, Table, Drain, Phone, Celebration }
         private enum CustomerAction { Purchase, WalkToSeat, Sit, Eat, Stand, CollectPackaging, WalkToBin, Discard, Exit }
+        private enum EventScene { None, Escort, Fire }
 
         private static readonly (CustomerAction Action, float Seconds)[] Takeaway =
         {
@@ -38,6 +39,7 @@ namespace OpenSourceTeam6.Customers.Demo
             public readonly float Seconds;
             public readonly float Travel;
             public readonly (CustomerAction Action, float Seconds)[] CustomerSteps;
+            public readonly EventScene Event;
 
             public Beat(int chapter, string label, NpcAnimationState state, Station station, float seconds, float travel = 0f)
             {
@@ -48,6 +50,7 @@ namespace OpenSourceTeam6.Customers.Demo
                 Seconds = seconds;
                 Travel = travel;
                 CustomerSteps = null;
+                Event = EventScene.None;
             }
 
             public Beat(string label, (CustomerAction Action, float Seconds)[] steps)
@@ -58,8 +61,15 @@ namespace OpenSourceTeam6.Customers.Demo
                 Station = steps == Takeaway ? Station.Handoff : Station.Bowl;
                 Travel = 0f;
                 CustomerSteps = steps;
+                Event = EventScene.None;
                 Seconds = 0f;
                 foreach (var step in steps) Seconds += step.Seconds;
+            }
+
+            public Beat(int chapter, string label, EventScene eventScene, float seconds)
+                : this(chapter, label, NpcAnimationState.Walk, Station.Clear, seconds)
+            {
+                Event = eventScene;
             }
         }
 
@@ -460,6 +470,7 @@ namespace OpenSourceTeam6.Customers.Demo
             new(3, "Raise hands", NpcAnimationState.Surrender, Station.Clear, 2.8f),
             new(3, "Call for assistance", NpcAnimationState.PhoneCall, Station.Phone, 3f),
             new(3, "Signal to stop", NpcAnimationState.StopGesture, Station.Clear, 2.5f),
+            new(3, "Police escort after 112 report", EventScene.Escort, EmployeeEventPreview.EscortSeconds),
             new(4, "Text while walking", NpcAnimationState.WalkTexting, Station.Phone, 3.8f, 2.4f),
             new(4, "Text while standing", NpcAnimationState.IdleTexting, Station.Phone, 3f),
             new(4, "Give a thumbs-up", NpcAnimationState.ThumbsUp, Station.Clear, 2.3f),
@@ -468,6 +479,7 @@ namespace OpenSourceTeam6.Customers.Demo
             new(5, "Stand alone", NpcAnimationState.Lonely, Station.Clear, 3f),
             new(5, "Stumble while running", NpcAnimationState.FallReaction, Station.Clear, 2.2f, 2.2f),
             new(5, "Give a warning gesture", NpcAnimationState.Warn, Station.Clear, 2.7f),
+            new(5, "Employee fire ending", EventScene.Fire, EmployeeEventPreview.FireSeconds),
             new(6, "Drop an item while stocking", NpcAnimationState.StockSlip, Station.Shelf, NpcMistakeMotion.StockSlipSeconds),
             new(6, "Trip and get back up", NpcAnimationState.WalkFall, Station.Clear, NpcMistakeMotion.WalkFallSeconds, NpcMistakeMotion.WalkFallTravel),
             new("Pick up purchase and leave", Takeaway),
@@ -483,6 +495,7 @@ namespace OpenSourceTeam6.Customers.Demo
         [SerializeField] private Transform droppedProp;
         [SerializeField] private Transform drinkProp;
         [SerializeField] private Transform phoneProp;
+        [SerializeField] private NpcCharacterRoster eventRoster;
 
         private Transform actor;
         private Animator animator;
@@ -502,13 +515,15 @@ namespace OpenSourceTeam6.Customers.Demo
         private bool hasSelection;
         private ConfettiPreview confetti;
         private CustomerPreview customerPreview;
+        private EmployeeEventPreview eventPreview;
         private GUIStyle titleStyle;
         private Vector2 scroll;
 
         private Beat CurrentBeat => Beats[selection];
 
         public int ClipCount => Beats.Length;
-        public NpcAnimationState ActiveState => CurrentBeat.CustomerSteps == null ? CurrentBeat.State : customerPreview.State;
+        public NpcAnimationState ActiveState => CurrentBeat.Event != EventScene.None ? eventPreview.State :
+            CurrentBeat.CustomerSteps == null ? CurrentBeat.State : customerPreview.State;
         public float NormalizedProgress => Mathf.Clamp01(elapsed / CurrentBeat.Seconds);
         public bool IsPlaying => playing;
 
@@ -542,24 +557,24 @@ namespace OpenSourceTeam6.Customers.Demo
 
         public bool SelectClip(int index)
         {
-            if ((uint)index >= (uint)Beats.Length || employee == null || !employee.CanShow(Beats[index].State))
+            if ((uint)index >= (uint)Beats.Length || employee == null)
                 return false;
 
             Beat beat = Beats[index];
-            bool hasStandUp = beat.CustomerSteps != null && employee.CanShow(NpcAnimationState.DiningStandUp);
-            if (beat.CustomerSteps != null &&
-                (GetStation(Station.Handoff) == null || GetStation(Station.Bowl) == null ||
-                 Array.Exists(beat.CustomerSteps, step => !employee.CanShow(CustomerPreview.MotionFor(beat.CustomerSteps, step.Action, hasStandUp)))))
-                return false;
+            if (!CanSelectBeat(beat, out bool hasStandUp)) return false;
 
-            if (hasSelection && CurrentBeat.CustomerSteps != null)
-                customerPreview.Reset();
-            if (hasSelection && beat.CustomerSteps == null && ActiveState == beat.State)
+            if (hasSelection)
             {
-                int hash = Animator.StringToHash(animator.GetLayerName(0) + "." + beat.State);
-                animator.Play(hash, 0, 0f);
+                if (CurrentBeat.Event != EventScene.None)
+                    eventPreview.Hide();
+                if (CurrentBeat.CustomerSteps != null)
+                    customerPreview.Reset();
+                if (CurrentBeat.Event == EventScene.None && beat.Event == EventScene.None &&
+                    beat.CustomerSteps == null && ActiveState == beat.State)
+                    employee.Replay(beat.State);
             }
 
+            employee.gameObject.SetActive(beat.Event != EventScene.Escort);
             confetti?.Reset();
             selection = index;
             chapter = beat.Chapter;
@@ -571,6 +586,8 @@ namespace OpenSourceTeam6.Customers.Demo
             drinkPose.Restore();
             stockSlipPose.Restore();
             stockSlipRelease = null;
+            if (beat.Event != EventScene.None)
+                eventPreview.Begin(beat.Event == EventScene.Escort);
             if (beat.CustomerSteps != null)
             {
                 customerPreview ??= new CustomerPreview(this);
@@ -580,6 +597,35 @@ namespace OpenSourceTeam6.Customers.Demo
             ApplyPose(beat);
             if (beat.CustomerSteps != null) customerPreview.UpdateProps();
             return true;
+        }
+
+        private bool CanSelectBeat(Beat beat, out bool hasStandUp)
+        {
+            hasStandUp = false;
+            if (beat.Event != EventScene.None)
+            {
+                eventPreview ??= new EmployeeEventPreview(transform, employee, actorHome, eventRoster);
+                return beat.Event != EventScene.Escort || eventPreview.HasEscortCast;
+            }
+
+            // The employee is hidden during the police scene; capability checks need an active Animator.
+            bool wasActive = employee.gameObject.activeSelf;
+            if (!wasActive) employee.gameObject.SetActive(true);
+            try
+            {
+                if (!employee.CanShow(beat.State)) return false;
+                if (beat.CustomerSteps == null) return true;
+                if (GetStation(Station.Handoff) == null || GetStation(Station.Bowl) == null) return false;
+                hasStandUp = employee.CanShow(NpcAnimationState.DiningStandUp);
+                foreach (var step in beat.CustomerSteps)
+                    if (!employee.CanShow(CustomerPreview.MotionFor(beat.CustomerSteps, step.Action, hasStandUp)))
+                        return false;
+                return true;
+            }
+            finally
+            {
+                if (!wasActive) employee.gameObject.SetActive(false);
+            }
         }
 
         private GameObject GetStation(Station station) => stationObjects != null && (int)station < stationObjects.Length
@@ -601,6 +647,7 @@ namespace OpenSourceTeam6.Customers.Demo
             employee.SetPaused(!value);
             if (receiver != null && receiver.gameObject.activeInHierarchy)
                 receiver.SetPaused(!value);
+            eventPreview?.SetPaused(!value);
         }
 
         private void Update()
@@ -622,6 +669,16 @@ namespace OpenSourceTeam6.Customers.Demo
 
         private void ApplyPose(Beat beat)
         {
+            if (beat.Event == EventScene.Escort)
+            {
+                eventPreview.SampleEscort(elapsed);
+                return;
+            }
+            if (beat.Event == EventScene.Fire)
+            {
+                eventPreview.SampleFire(elapsed);
+                return;
+            }
             if (beat.CustomerSteps != null)
             {
                 customerPreview.Sample(elapsed, beat.Seconds);
@@ -664,15 +721,33 @@ namespace OpenSourceTeam6.Customers.Demo
 
         private void OnEnable()
         {
+            if (hasSelection && CurrentBeat.Event != EventScene.None)
+            {
+                eventPreview.Begin(CurrentBeat.Event == EventScene.Escort);
+                ApplyPose(CurrentBeat);
+                SetPlaying(playing);
+            }
             if (hasSelection && CurrentBeat.Station == Station.Celebration)
                 confetti?.Resume(elapsed, CurrentBeat.Seconds);
         }
 
-        private void OnDisable() => confetti?.Hide();
+        private void OnDisable()
+        {
+            confetti?.Hide();
+            eventPreview?.Hide();
+        }
+
+        private void OnDestroy() => eventPreview?.Release();
 
         private void LateUpdate()
         {
             if (!hasSelection) return;
+
+            if (CurrentBeat.Event == EventScene.Escort)
+            {
+                eventPreview.UpdateEscortProps();
+                return;
+            }
 
             if (CurrentBeat.CustomerSteps != null)
             {
@@ -745,6 +820,8 @@ namespace OpenSourceTeam6.Customers.Demo
             GUILayout.Label($"{Chapters[beat.Chapter]}  /  {beat.Label}");
             if (beat.CustomerSteps != null)
                 GUILayout.Label(customerPreview.StepLabel);
+            if (beat.Event != EventScene.None)
+                GUILayout.Label(eventPreview.StepLabel);
             GUILayout.Label($"{elapsed:0.0} / {beat.Seconds:0.0} sec");
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Play all"))

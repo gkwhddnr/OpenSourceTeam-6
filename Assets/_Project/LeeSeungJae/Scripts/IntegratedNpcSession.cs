@@ -57,9 +57,11 @@ namespace EmployeeVoice
 
             ui.DayStarted += OnReviewDayStarted;
             ui.AppendDaySettlementDetails += OnSettlementDetails;
+            ui.EventReputationPenaltyRecorded += OnEventReputationPenaltyRecorded;
             population.CustomerEntered += OnCustomerEntered;
             population.CustomerExited += OnCustomerExited;
             population.CustomerRemoved += reviews.Discard;
+            population.CustomerCheckoutTimedOut += OnCustomerCheckoutTimedOut;
             if (inventory != null)
             {
                 inventory.CustomerItemReserved += reviews.Acquired;
@@ -74,12 +76,14 @@ namespace EmployeeVoice
             {
                 ui.DayStarted -= OnReviewDayStarted;
                 ui.AppendDaySettlementDetails -= OnSettlementDetails;
+                ui.EventReputationPenaltyRecorded -= OnEventReputationPenaltyRecorded;
             }
             if (population != null)
             {
                 population.CustomerEntered -= OnCustomerEntered;
                 population.CustomerExited -= OnCustomerExited;
                 population.CustomerRemoved -= reviews.Discard;
+                population.CustomerCheckoutTimedOut -= OnCustomerCheckoutTimedOut;
             }
             if (inventory != null)
             {
@@ -119,8 +123,10 @@ namespace EmployeeVoice
         {
             if (!includeCleanlinessInVisitReviews || inventory == null) return null;
             StoreDailyEventsController events = inventory.DailyEventsController;
-            return StoreVisitReviews.DirtScore(inventory.ActiveSpillCount, events.ActiveTrashCount,
-                events.ActiveMessyShelfCount, events.FloodLevel01);
+            int trash = events != null ? events.ActiveTrashCount : 0;
+            int messy = events != null ? events.ActiveMessyShelfCount : 0;
+            float flood = events != null ? events.FloodLevel01 : 0f;
+            return StoreVisitReviews.DirtScore(inventory.ActiveSpillCount, trash, messy, flood);
         }
 
         private void OnCustomerExited(int id, string wantedTag, bool confirmedStockout, CustomerQuestionResult result)
@@ -135,13 +141,30 @@ namespace EmployeeVoice
             reviews.Exit(id, wantedTag, confirmedStockout, reply, ReadCurrentDirt());
         }
 
+        private void OnCustomerCheckoutTimedOut(int id, string productTag, float waitedSeconds)
+        {
+            // 계산 대기 초과로 이탈한 손님은 매대 픽업 이력으로 긍정 평가를 받지 않도록 방문 기록에서 제외하고,
+            // StoreUiSessionController.EventReputationPenaltyRecorded 경로의 계산 대기 이탈 평가 감점으로 반영한다.
+            reviews.Discard(id);
+        }
+
+        private void OnEventReputationPenaltyRecorded(string reason, float penaltyPoints)
+        {
+            reviews.RecordEventPenalty(reason, penaltyPoints);
+        }
+
         private void OnSettlementDetails(StringBuilder report)
         {
             reviews.CloseDay();
             string nextTraffic = reviews.ArrivalIntervalFactor < 1f ? "증가" :
                 reviews.ArrivalIntervalFactor > 1f ? "감소" : "보통";
-            string average = reviews.ReviewCount > 0 ? $"{reviews.Average:0.#}점" : "—";
+            double shownAvg = reviews.EventPenaltyCount > 0 ? reviews.EffectiveAverage : reviews.Average;
+            string average = reviews.ReviewCount > 0 ? $"{shownAvg:0.#}점" : "—";
             report.AppendLine($"손님 평가 {reviews.ReviewCount}건 · 평균 {average} · 주요 감점 {reviews.MainIssue}");
+            if (reviews.EventPenaltyCount > 0)
+            {
+                report.AppendLine($"매장 평가 감점 {reviews.EventPenaltyCount}건 · -{reviews.EventPenaltyTotal:0.#}점 ({reviews.TopEventPenaltyReason})");
+            }
             report.AppendLine($"매장 평판 {reviews.Reputation:0.#}점 · 다음 영업일 손님 유입 {nextTraffic}");
             if (damagedProducts.Count == 0) return;
             report.AppendLine("진열 중 상품 파손");

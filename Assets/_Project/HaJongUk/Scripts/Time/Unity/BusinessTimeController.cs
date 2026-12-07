@@ -13,9 +13,12 @@ namespace OpenSourceTeam6.Time.Unity
         [SerializeField, Range(1, 48)] private float closingHour = 32;
         private bool demoClockEnabled, externalClockOwned;
         private float demoElapsed, demoDurationSeconds = 60;
+        private bool ambientPreviewActive;
+        private float ambientPreviewProgress;
+        private float ambientPreviewElapsedHours;
         public BusinessClock Clock { get; } = new BusinessClock();
-        public float GameHour => Mathf.Repeat(Mathf.Lerp(openingHour, closingHour, (float)Clock.Progress), 24);
-        public float ElapsedGameHours => (closingHour - openingHour) * (float)Clock.Progress;
+        public float GameHour => Mathf.Repeat(Mathf.Lerp(openingHour, closingHour, ambientPreviewActive ? ambientPreviewProgress : (float)Clock.Progress), 24);
+        public float ElapsedGameHours => ambientPreviewActive ? ambientPreviewElapsedHours : (closingHour - openingHour) * (float)Clock.Progress;
         public event Action<int> ClosingRequested;
         private void OnEnable() { Clock.Closing += OnClosing; }
         private void OnDisable() { Clock.Closing -= OnClosing; }
@@ -72,6 +75,19 @@ namespace OpenSourceTeam6.Time.Unity
         }
         public bool ApplyExternalProgress(int dayId, double progress)
         { return !standaloneClock && Clock.SetProgress(dayId, progress); }
+
+        /// <summary>로비·일차 종료 등 비영업 구간에서 하늘·조명 시각을 독립적으로 표시/초기화한다.</summary>
+        public void SetAmbientPreview(float normalizedProgress, float elapsedHours)
+        {
+            ambientPreviewActive = true;
+            ambientPreviewProgress = float.IsFinite(normalizedProgress) ? Mathf.Repeat(normalizedProgress, 1f) : 0f;
+            ambientPreviewElapsedHours = float.IsFinite(elapsedHours) ? Mathf.Max(0f, elapsedHours) : 0f;
+        }
+
+        public void ClearAmbientPreview()
+        {
+            ambientPreviewActive = false;
+        }
         private void OnClosing(int dayId) { ClosingRequested?.Invoke(dayId); }
     }
 }

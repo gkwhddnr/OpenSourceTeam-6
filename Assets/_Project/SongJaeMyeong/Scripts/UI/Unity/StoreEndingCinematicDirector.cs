@@ -82,10 +82,12 @@ namespace OpenSourceTeam6.UI.Unity
         {
             public bool Valid;
             public AmbientMode AmbientMode;
+            public Color AmbientLight;
             public Color AmbientSkyColor;
             public Color AmbientEquatorColor;
             public Color AmbientGroundColor;
             public float AmbientIntensity;
+            public float ReflectionIntensity;
             public bool Fog;
             public FogMode FogMode;
             public Color FogColor;
@@ -111,6 +113,7 @@ namespace OpenSourceTeam6.UI.Unity
             public Transform Root;
             public NpcCharacterAnimation Anim;
             public Animator Animator;
+            public Animator GunAnimator;
             public Vector3[] EnterWaypoints;
             public Vector3[] ExitWaypoints;
             public float EnterDelay;
@@ -193,6 +196,17 @@ namespace OpenSourceTeam6.UI.Unity
         private float billionaireAnimElapsed;
         private int billionaireActivePerformanceMode; // 0=MoneyGun, 1=Dance1(Standing_Dancing), 2=Dance2(PartyHandsUp)
 
+        private NpcCharacterAnimation lonelyPlayerAnim;
+        private Animator lonelyPlayerAnimator;
+        private float lonelyPoseElapsed;
+        private Vector3 lWideStart;
+        private Vector3 lWideEnd;
+        private Vector3 lWideLook;
+        private Vector3 lPlayerClosePos;
+        private Vector3 lPlayerCloseLook;
+        private Vector3 lMessageClosePos;
+        private Vector3 lMessageCloseLook;
+
         // Arson shot presets & dynamic state (world space aligned to real store)
         private Vector3 aWideStart;
         private Vector3 aWideEnd;
@@ -207,7 +221,6 @@ namespace OpenSourceTeam6.UI.Unity
         private Vector3 arsonistStartPos;
         private Vector3 arsonistEscapeDir;
         private float arsonSceneElapsed;
-        private bool arsonistFleeing;
 
         // Bomb Terror state & shots
         private Vector3 tHeroStartPos;
@@ -228,6 +241,8 @@ namespace OpenSourceTeam6.UI.Unity
         private Quaternion bombPartTimerInitialRot = Quaternion.identity;
         private Vector3 bombPartTimerInitialPos;
         private Vector3 bombWalkExitDir;
+        private Vector3 bombBlastLookTarget;
+        private const float BombFireRecoilDuration = 1.45f;
         private GameObject bombPropObj;
         private GameObject bombRuinsRoot;
         private Light bombBlinkLight;
@@ -305,6 +320,7 @@ namespace OpenSourceTeam6.UI.Unity
         public static bool SupportsCinematic(StoreEndingType endingType)
         {
             return endingType == StoreEndingType.NormalEnding1_SuccessLowStress ||
+                   endingType == StoreEndingType.NormalEnding2_SuccessHighStress ||
                    endingType == StoreEndingType.BadEnding1_TargetShortfall ||
                    endingType == StoreEndingType.BadEnding2_StressOverflow ||
                    endingType == StoreEndingType.BadEnding3_Arsonist;
@@ -365,6 +381,10 @@ namespace OpenSourceTeam6.UI.Unity
                     BuildBillionairePenthouseStage();
                     break;
 
+                case StoreEndingType.NormalEnding2_SuccessHighStress:
+                    BuildLonelyHighStressPenthouseStage();
+                    break;
+
                 case StoreEndingType.BadEnding1_TargetShortfall:
                     BuildTargetShortfallStage();
                     break;
@@ -380,7 +400,10 @@ namespace OpenSourceTeam6.UI.Unity
 
             string initialQuote = BuildFallbackEndingReactionQuote(activeEndingType, persona, lastInGameEmployeeDialogue);
             BuildCinematicLetterboxHud(persona, initialQuote);
-            RequestLiveAiEndingReaction(activeEndingType, persona, endingStress);
+            if (activeEndingType != StoreEndingType.NormalEnding2_SuccessHighStress)
+            {
+                RequestLiveAiEndingReaction(activeEndingType, persona, endingStress);
+            }
         }
 
         public void StopAndRestore()
@@ -401,6 +424,9 @@ namespace OpenSourceTeam6.UI.Unity
             ClearSpawnedTransientEffects();
             RestoreCollapsedBombBuilding();
             arsonCharMaterials.Clear();
+            lonelyPlayerAnim = null;
+            lonelyPlayerAnimator = null;
+            lonelyPoseElapsed = 0f;
 
             isPlaying = false;
 
@@ -441,7 +467,6 @@ namespace OpenSourceTeam6.UI.Unity
             arsonFlickerLights = Array.Empty<Light>();
             arsonistRoot = null;
             arsonistAnim = null;
-            arsonistFleeing = false;
             arsonSceneElapsed = 0f;
 
             bombPartTimerRoot = null;
@@ -533,6 +558,10 @@ namespace OpenSourceTeam6.UI.Unity
                     UpdateBillionaireCamera(dt);
                     break;
 
+                case StoreEndingType.NormalEnding2_SuccessHighStress:
+                    UpdateLonelyPenthouseCamera(dt);
+                    break;
+
                 case StoreEndingType.BadEnding1_TargetShortfall:
                     UpdateTargetShortfall(dt);
                     break;
@@ -553,6 +582,11 @@ namespace OpenSourceTeam6.UI.Unity
             if (activeEndingType == StoreEndingType.NormalEnding1_SuccessLowStress)
             {
                 ApplyBillionaireDance2LateUpdatePose();
+                return;
+            }
+            if (activeEndingType == StoreEndingType.NormalEnding2_SuccessHighStress)
+            {
+                ApplyLonelySlumpLateUpdatePose();
                 return;
             }
             if (activeEndingType == StoreEndingType.BadEnding1_TargetShortfall && shortfallPhase >= 3)
@@ -854,6 +888,676 @@ namespace OpenSourceTeam6.UI.Unity
         }
 
         // =========================================================================
+        // 1-B. 노말엔딩 2: 고스트레스 외로운 억만장자 (NormalEnding2_SuccessHighStress)
+        //      7일차 목표 달성 + 스트레스 60 이상 → 어두운 펜트하우스, 나만 비추는 스포트라이트,
+        //      알바 없는 빈 철제 의자 및 바닥 핏자국 다잉메시지("너혼자 잘먹고 잘살아라")
+        // =========================================================================
+
+        private void BuildLonelyHighStressPenthouseStage()
+        {
+            lonelyPlayerAnim = null;
+            lonelyPlayerAnimator = null;
+            lonelyPoseElapsed = 0f;
+
+            Transform roomRoot = MakeGroup("EndingRoom_LonelyHighStress", stageRoot.transform).transform;
+            roomRoot.position = BillionaireRoomOrigin;
+
+            Shader urpLit = ResolveUrpLitShader();
+            Texture2D marbleTex = CreateProceduralMarbleTexture();
+            Material matDarkMarbleFloor = CreateRuntimeMat(urpLit, new Color(0.28f, 0.29f, 0.32f, 1f), 0.02f, 0.28f);
+            matDarkMarbleFloor.SetTexture("_BaseMap", marbleTex);
+            matDarkMarbleFloor.SetTextureScale("_BaseMap", new Vector2(5f, 4.5f));
+
+            // 우측 다잉메시지 대리석은 무광(smoothness 0.14)으로 낮춰 조명 난반사 없이 어둠과 핏자국 대비 극대화
+            Material matColdMarble = CreateRuntimeMat(urpLit, new Color(0.42f, 0.43f, 0.46f, 1f), 0.02f, 0.14f);
+            Material matDarkWall = CreateRuntimeMat(urpLit, new Color(0.11f, 0.12f, 0.15f, 1f), 0.0f, 0.12f);
+            Material matDarkTrim = CreateRuntimeMat(urpLit, new Color(0.10f, 0.10f, 0.12f, 1f), 0.04f, 0.18f);
+            Material matMutedGold = CreateRuntimeMat(urpLit, new Color(0.46f, 0.36f, 0.12f, 1f), 0.52f, 0.34f);
+            Material matMutedGoldBrushed = CreateRuntimeMat(urpLit, new Color(0.32f, 0.26f, 0.10f, 1f), 0.45f, 0.28f);
+            Material matDarkVelvetRed = CreateRuntimeMat(urpLit, new Color(0.18f, 0.025f, 0.035f, 1f), 0.0f, 0.12f);
+            Material matCarpetGold = CreateRuntimeMat(urpLit, new Color(0.30f, 0.23f, 0.09f, 1f), 0.25f, 0.22f);
+            Material matNightWindow = CreateRuntimeMat(urpLit, new Color(0.015f, 0.018f, 0.03f, 1f), 0.05f, 0.40f);
+            Material matDeadBulb = CreateRuntimeMat(urpLit, new Color(0.10f, 0.11f, 0.13f, 1f), 0.05f, 0.30f);
+            Material matColdIron = CreateRuntimeMat(urpLit, new Color(0.24f, 0.26f, 0.30f, 1f), 0.72f, 0.46f);
+            Material matRustSteel = CreateRuntimeMat(urpLit, new Color(0.15f, 0.16f, 0.19f, 1f), 0.62f, 0.32f);
+
+            // 1. 진엔딩과 동일한 대리석 룸 구조 — 칠흑같이 어둡고 불 꺼진 야간 분위기
+            Transform arch = MakeGroup("01_DarkLonelyRoom", roomRoot).transform;
+            const float roomW = 12.0f;
+            const float roomD = 10.0f;
+            const float roomH = 4.6f;
+
+            MakeBox("Floor_Marble", arch, new Vector3(0f, -0.05f, 0f), new Vector3(roomW, 0.10f, roomD), matDarkMarbleFloor);
+            MakeBox("Ceiling_Dark", arch, new Vector3(0f, roomH + 0.05f, 0f), new Vector3(roomW, 0.10f, roomD), matDarkWall);
+            MakeBox("Wall_Back", arch, new Vector3(0f, roomH * 0.5f, roomD * 0.5f), new Vector3(roomW, roomH, 0.24f), matDarkWall);
+            MakeBox("Wall_Front", arch, new Vector3(0f, roomH * 0.5f, -6.5f), new Vector3(roomW, roomH, 0.24f), matDarkWall);
+            MakeBox("Wall_Left", arch, new Vector3(-roomW * 0.5f, roomH * 0.5f, -0.75f), new Vector3(0.24f, roomH, roomD + 1.5f), matDarkWall);
+            MakeBox("Wall_Right", arch, new Vector3(roomW * 0.5f, roomH * 0.5f, -0.75f), new Vector3(0.24f, roomH, roomD + 1.5f), matDarkWall);
+            MakeBox("Floor_Marble_FrontExt", arch, new Vector3(0f, -0.05f, -5.75f), new Vector3(roomW, 0.10f, 1.6f), matDarkMarbleFloor);
+            MakeBox("Ceiling_Dark_FrontExt", arch, new Vector3(0f, roomH + 0.05f, -5.75f), new Vector3(roomW, 0.10f, 1.6f), matDarkWall);
+
+            MakeBox("Molding_Back", arch, new Vector3(0f, roomH - 0.10f, roomD * 0.5f - 0.14f), new Vector3(roomW, 0.14f, 0.08f), matMutedGoldBrushed);
+            MakeBox("Molding_Left", arch, new Vector3(-roomW * 0.5f + 0.14f, roomH - 0.10f, 0f), new Vector3(0.08f, 0.14f, roomD), matMutedGoldBrushed);
+            MakeBox("Molding_Right", arch, new Vector3(roomW * 0.5f - 0.14f, roomH - 0.10f, 0f), new Vector3(0.08f, 0.14f, roomD), matMutedGoldBrushed);
+            MakeBox("Baseboard_Back", arch, new Vector3(0f, 0.12f, roomD * 0.5f - 0.14f), new Vector3(roomW, 0.24f, 0.08f), matDarkTrim);
+            MakeBox("Baseboard_Left", arch, new Vector3(-roomW * 0.5f + 0.14f, 0.12f, 0f), new Vector3(0.08f, 0.24f, roomD), matDarkTrim);
+            MakeBox("Baseboard_Right", arch, new Vector3(roomW * 0.5f - 0.14f, 0.12f, 0f), new Vector3(0.08f, 0.24f, roomD), matDarkTrim);
+
+            float[] backWinX = { -3.5f, 0f, 3.5f };
+            for (int i = 0; i < backWinX.Length; i++)
+            {
+                Transform win = MakeGroup("NightWindow_Back_" + i, arch).transform;
+                win.localPosition = new Vector3(backWinX[i], 2.35f, roomD * 0.5f - 0.15f);
+                MakeBox("DarkPane", win, Vector3.zero, new Vector3(2.10f, 3.10f, 0.04f), matNightWindow);
+                MakeBox("Frame_L", win, new Vector3(-1.08f, 0f, -0.03f), new Vector3(0.10f, 3.24f, 0.10f), matMutedGoldBrushed);
+                MakeBox("Frame_R", win, new Vector3(1.08f, 0f, -0.03f), new Vector3(0.10f, 3.24f, 0.10f), matMutedGoldBrushed);
+                MakeBox("Frame_T", win, new Vector3(0f, 1.58f, -0.03f), new Vector3(2.26f, 0.12f, 0.10f), matMutedGoldBrushed);
+                MakeBox("Frame_B", win, new Vector3(0f, -1.58f, -0.03f), new Vector3(2.26f, 0.12f, 0.12f), matMutedGoldBrushed);
+                MakeBox("Mullion_V", win, new Vector3(0f, 0f, -0.03f), new Vector3(0.05f, 3.10f, 0.06f), matDarkTrim);
+                MakeBox("Mullion_H", win, new Vector3(0f, 0.35f, -0.03f), new Vector3(2.10f, 0.05f, 0.06f), matDarkTrim);
+            }
+
+            float[] sideWinZ = { -1.4f, 1.8f };
+            for (int z = 0; z < sideWinZ.Length; z++)
+            {
+                for (int s = 0; s < 2; s++)
+                {
+                    float side = s == 0 ? -1f : 1f;
+                    Transform sw = MakeGroup("NightWindow_Side", arch).transform;
+                    sw.localPosition = new Vector3(side * (roomW * 0.5f - 0.15f), 2.35f, sideWinZ[z]);
+                    MakeBox("DarkPane", sw, Vector3.zero, new Vector3(0.04f, 2.90f, 1.90f), matNightWindow);
+                    MakeBox("Frame_T", sw, new Vector3(-side * 0.03f, 1.48f, 0f), new Vector3(0.10f, 0.10f, 2.04f), matMutedGoldBrushed);
+                    MakeBox("Frame_B", sw, new Vector3(-side * 0.03f, -1.48f, 0f), new Vector3(0.10f, 0.10f, 2.04f), matMutedGoldBrushed);
+                }
+            }
+
+            float[] colX = { -5.1f, -1.85f, 1.85f, 5.1f };
+            for (int i = 0; i < colX.Length; i++)
+            {
+                Transform col = MakeGroup("MarbleColumn_" + i, arch).transform;
+                col.localPosition = new Vector3(colX[i], 0f, 4.45f);
+                MakeBox("Base", col, new Vector3(0f, 0.14f, 0f), new Vector3(0.56f, 0.28f, 0.56f), matColdMarble);
+                MakeBox("BaseGoldRing", col, new Vector3(0f, 0.30f, 0f), new Vector3(0.50f, 0.06f, 0.50f), matMutedGold);
+                MakeCyl("Shaft", col, new Vector3(0f, roomH * 0.5f, 0f), new Vector3(0.38f, roomH * 0.44f, 0.38f), matColdMarble);
+                MakeBox("CapGoldRing", col, new Vector3(0f, roomH - 0.30f, 0f), new Vector3(0.50f, 0.07f, 0.50f), matMutedGold);
+                MakeBox("Cap", col, new Vector3(0f, roomH - 0.14f, 0f), new Vector3(0.58f, 0.26f, 0.58f), matColdMarble);
+            }
+
+            MakeBox("Carpet_GoldBorder", arch, new Vector3(0f, 0.008f, -1.55f), new Vector3(2.80f, 0.016f, 5.40f), matCarpetGold);
+            MakeBox("Carpet_RedVelvet", arch, new Vector3(0f, 0.012f, -1.55f), new Vector3(2.44f, 0.016f, 5.10f), matDarkVelvetRed);
+
+            // 단상: 우측(빈 철제 의자 쪽)은 붉은 카펫을 걷어내 차가운 대리석 위로 핏자국 다잉메시지가 선명히 대비되게 구성
+            const float daisTopY = 0.34f;
+            Transform dais = MakeGroup("RoyalDais", arch).transform;
+            MakeBox("Step1_Marble", dais, new Vector3(0f, 0.085f, 1.50f), new Vector3(4.90f, 0.17f, 3.20f), matColdMarble);
+            MakeBox("Step1_GoldTrim", dais, new Vector3(0f, 0.165f, 1.50f), new Vector3(4.94f, 0.03f, 3.24f), matMutedGold);
+            MakeBox("Step2_Marble", dais, new Vector3(0f, 0.255f, 1.60f), new Vector3(4.25f, 0.17f, 2.55f), matColdMarble);
+            MakeBox("Step2_GoldTrim", dais, new Vector3(0f, 0.335f, 1.60f), new Vector3(4.29f, 0.03f, 2.59f), matMutedGold);
+            MakeBox("Step2_Carpet_LeftOnly", dais, new Vector3(-0.98f, 0.348f, 1.55f), new Vector3(1.88f, 0.014f, 2.15f), matDarkVelvetRed);
+
+            // 불 꺼진 샹들리에
+            Transform chand = MakeGroup("UnlitChandelier", arch).transform;
+            chand.localPosition = new Vector3(0f, roomH, 1.15f);
+            MakeCyl("Chain", chand, new Vector3(0f, -0.45f, 0f), new Vector3(0.06f, 0.45f, 0.06f), matMutedGoldBrushed);
+            MakeCyl("UpperRing", chand, new Vector3(0f, -0.92f, 0f), new Vector3(1.15f, 0.035f, 1.15f), matMutedGoldBrushed);
+            MakeCyl("LowerRing", chand, new Vector3(0f, -1.24f, 0f), new Vector3(1.65f, 0.04f, 1.65f), matMutedGoldBrushed);
+            MakeSphere("CenterCrystal", chand, new Vector3(0f, -1.42f, 0f), new Vector3(0.24f, 0.30f, 0.24f), matDeadBulb);
+            for (int b = 0; b < 8; b++)
+            {
+                float ang = b * 45f * Mathf.Deg2Rad;
+                Vector3 bp = new Vector3(Mathf.Cos(ang) * 0.78f, -1.16f, Mathf.Sin(ang) * 0.78f);
+                MakeCyl("CandleStem_" + b, chand, bp + new Vector3(0f, -0.05f, 0f), new Vector3(0.03f, 0.08f, 0.03f), matMutedGoldBrushed);
+                MakeSphere("Bulb_" + b, chand, bp + new Vector3(0f, 0.07f, 0f), new Vector3(0.11f, 0.15f, 0.11f), matDeadBulb);
+            }
+
+            // 2. 좌측: 내 황금 의자 / 우측(알바 자리): 알바 없음 + 황금 의자 대신 차가운 빈 철제 의자 + 쓰러진 잔
+            Transform seatsGroup = MakeGroup("02_LonelySeats", roomRoot).transform;
+            BuildGoldenThrone(seatsGroup, "GoldenThrone_Player", new Vector3(-1.32f, daisTopY, 2.02f), 168f, matMutedGold, matDarkVelvetRed);
+            BuildColdMetalChair(seatsGroup, "MetalChair_EmptyEmployee", new Vector3(1.26f, daisTopY, 1.94f), 206f, matColdIron, matRustSteel);
+            BuildLonelySideTable(seatsGroup, new Vector3(0f, daisTopY, 1.92f), matMutedGold, matColdMarble);
+
+            // 3. 빈 철제 의자 밑 불규칙한 핏자국 웅덩이·번짐 & 다잉메시지("너혼자 잘먹고 잘살아라")
+            BuildBloodDyingMessageUnderChair(roomRoot, daisTopY, urpLit);
+
+            // 4. 플레이어 혼자만 단상 좌측에 배치 — 외로워하는 모션(Lonely / Idle_HardDay + 어깨·고개 떨군 외로운 자세 보강)
+            Transform charGroup = MakeGroup("03_LonelyPlayer", roomRoot).transform;
+            Vector3 playerLocalPos = new Vector3(-0.92f, daisTopY + 0.015f, 0.90f);
+            Vector3 playerWorldPos = charGroup.TransformPoint(playerLocalPos);
+            Quaternion playerRot = Quaternion.Euler(0f, 166f, 0f);
+            if (TrySpawnCustomizedRoleCharacter(
+                    charGroup,
+                    "LonelyBillionaire_Player",
+                    playerWorldPos,
+                    playerRot,
+                    isEmployee: false,
+                    fallbackPreferredNames: new[] { "man_casual", "man_business", "man_astronaut" },
+                    out GameObject playerObj,
+                    out lonelyPlayerAnim,
+                    out Animator playerAnimator))
+            {
+                lonelyPlayerAnimator = playerAnimator;
+                if (playerAnimator != null)
+                {
+                    playerAnimator.updateMode = AnimatorUpdateMode.UnscaledTime;
+                    playerAnimator.Rebind();
+                    int lonelyHash = Animator.StringToHash("Base Layer.Lonely");
+                    if (playerAnimator.HasState(0, lonelyHash))
+                    {
+                        playerAnimator.Play(lonelyHash, 0, 0f);
+                    }
+                }
+                ShowPreferredAnimation(lonelyPlayerAnim, NpcAnimationState.Lonely, NpcAnimationState.Wait);
+                if (playerAnimator != null)
+                {
+                    playerAnimator.Update(0.05f);
+                    Transform visualRoot = playerObj.transform.childCount > 0 ? playerObj.transform.GetChild(0) : null;
+                    GroundStandingCharacterToFloor(playerObj.transform, visualRoot, playerAnimator, playerWorldPos.y);
+                }
+            }
+
+            // 5. 어둠 속에 잠긴 금괴 & 지폐 타워 (우측 단상 다잉메시지·공중 부유 소품 제거)
+            BuildGoldMountains(roomRoot, daisTopY, matMutedGold, keepRightDaisClear: true);
+            BuildGreenCashTowers(roomRoot, daisTopY, urpLit, keepRightDaisClear: true);
+
+            // 6. 주변을 칠흑같이 어둡게 낮추고(스카이박스 반사 차단 + 방향광 0 + 극저 앰비언트), 나만 비추는 단독 스포트라이트 극대화!
+            RenderSettings.ambientMode = AmbientMode.Flat;
+            RenderSettings.ambientLight = new Color(0.008f, 0.009f, 0.013f, 1f);
+            RenderSettings.ambientSkyColor = new Color(0.008f, 0.009f, 0.013f, 1f);
+            RenderSettings.ambientEquatorColor = new Color(0.006f, 0.007f, 0.010f, 1f);
+            RenderSettings.ambientGroundColor = new Color(0.004f, 0.004f, 0.006f, 1f);
+            RenderSettings.ambientIntensity = 0.10f;
+            RenderSettings.reflectionIntensity = 0.02f;
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.ExponentialSquared;
+            RenderSettings.fogColor = new Color(0.006f, 0.007f, 0.011f);
+            RenderSettings.fogDensity = 0.032f;
+
+            SetSceneDirectionalLights(new Vector3(42f, 155f, 0f), new Color(0.10f, 0.12f, 0.18f), 0f, LightShadows.None);
+
+            Transform lightGroup = MakeGroup("06_LonelyLighting", roomRoot).transform;
+
+            // 나(플레이어)만 강하게 비추는 좁고 선명한 천장 단독 스포트라이트
+            GameObject spotObj = new GameObject("SpotLight_LonelyPlayerOnly");
+            spotObj.transform.SetParent(lightGroup, false);
+            spotObj.transform.localPosition = new Vector3(-0.92f, 4.35f, 0.78f);
+            Vector3 playerSpotTarget = roomRoot.TransformPoint(new Vector3(-0.92f, daisTopY + 0.55f, 0.90f));
+            spotObj.transform.LookAt(playerSpotTarget);
+            Light spot = spotObj.AddComponent<Light>();
+            spot.type = LightType.Spot;
+            spot.color = new Color(0.96f, 0.97f, 1.00f);
+            spot.range = 6.2f;
+            spot.spotAngle = 28f;
+            spot.innerSpotAngle = 12f;
+            spot.intensity = 95f;
+            spot.shadows = LightShadows.Soft;
+
+            // 플레이어 얼굴·어깨만 아주 좁은 반경으로 잡아주는 초근접 림 라이트 (방 주변에는 빛이 새지 않음)
+            CreateLocalPointLight(lightGroup, "Light_PlayerCloseCatch", new Vector3(-0.92f, daisTopY + 1.52f, 0.42f), new Color(0.92f, 0.94f, 1.00f), 1.65f, 1.6f);
+
+            // 천장에서 나에게만 떨어지는 은은한 볼류메트릭 빛기둥 원뿔(스포트라이트 시선 집중)
+            BuildLonelySpotlightBeamCone(lightGroup, new Vector3(-0.92f, daisTopY + 2.02f, 0.88f));
+
+            // 빈 철제 의자 윤곽만 어둠 속에서 희미하게 드러내는 극미세 후방 림 (바닥 주황 번짐 완전 제거)
+            CreateLocalPointLight(lightGroup, "Light_EmptyChairHint", new Vector3(1.30f, daisTopY + 1.65f, 2.28f), new Color(0.55f, 0.60f, 0.72f), 2.10f, 0.55f);
+
+            // 7. 카메라 샷 구성 (스포트라이트 속 혼자 서 있는 나 강조 → 어둠 속 빈 철제 의자 & 핏자국 다잉메시지 줌인)
+            lWideStart = BillionaireRoomOrigin + new Vector3(-1.95f, 1.72f, -4.25f);
+            lWideEnd = BillionaireRoomOrigin + new Vector3(1.55f, 1.98f, -3.90f);
+            lWideLook = BillionaireRoomOrigin + new Vector3(-0.08f, 1.15f, 1.05f);
+
+            lPlayerClosePos = BillionaireRoomOrigin + new Vector3(-1.38f, 1.70f, -1.55f);
+            lPlayerCloseLook = BillionaireRoomOrigin + new Vector3(-0.92f, daisTopY + 1.12f, 0.90f);
+
+            lMessageClosePos = BillionaireRoomOrigin + new Vector3(1.12f, daisTopY + 1.72f, -0.35f);
+            lMessageCloseLook = BillionaireRoomOrigin + new Vector3(1.12f, daisTopY + 0.14f, 1.32f);
+
+            endingCamera.clearFlags = CameraClearFlags.SolidColor;
+            endingCamera.backgroundColor = new Color(0.005f, 0.006f, 0.010f, 1f);
+            endingCamera.fieldOfView = 45f;
+            endingCamera.transform.position = lWideStart;
+            endingCamera.transform.LookAt(lWideLook);
+        }
+
+        private void BuildLonelySpotlightBeamCone(Transform parent, Vector3 localCenter)
+        {
+            Shader unlitShader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Transparent");
+            if (unlitShader == null) return;
+
+            Material beamMat = new Material(unlitShader) { name = "Runtime_LonelySpotBeam" };
+            beamMat.SetColor("_BaseColor", new Color(0.88f, 0.92f, 1.00f, 0.045f));
+            if (beamMat.HasProperty("_Color")) beamMat.SetColor("_Color", new Color(0.88f, 0.92f, 1.00f, 0.045f));
+            if (beamMat.HasProperty("_Surface")) beamMat.SetFloat("_Surface", 1f);
+            if (beamMat.HasProperty("_Blend")) beamMat.SetFloat("_Blend", 0f);
+            if (beamMat.HasProperty("_SrcBlend")) beamMat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            if (beamMat.HasProperty("_DstBlend")) beamMat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            if (beamMat.HasProperty("_ZWrite")) beamMat.SetFloat("_ZWrite", 0f);
+            beamMat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            beamMat.renderQueue = (int)RenderQueue.Transparent;
+            createdRuntimeAssets.Add(beamMat);
+
+            GameObject beam = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            beam.name = "SpotlightBeamColumn";
+            beam.transform.SetParent(parent, false);
+            beam.transform.localPosition = localCenter;
+            beam.transform.localRotation = Quaternion.identity;
+            beam.transform.localScale = new Vector3(1.15f, 2.02f, 1.15f);
+            Collider col = beam.GetComponent<Collider>();
+            if (col != null) Destroy(col);
+            Renderer r = beam.GetComponent<Renderer>();
+            if (r != null)
+            {
+                r.sharedMaterial = beamMat;
+                r.shadowCastingMode = ShadowCastingMode.Off;
+                r.receiveShadows = false;
+            }
+        }
+
+        private void UpdateLonelyPenthouseCamera(float dt)
+        {
+            lonelyPoseElapsed += dt;
+            if (lonelyPlayerAnim != null)
+            {
+                ShowPreferredAnimation(lonelyPlayerAnim, NpcAnimationState.Lonely, NpcAnimationState.Wait);
+            }
+
+            if (autoPlayCinematic)
+            {
+                cinematicElapsed += dt;
+                // 0~7초: 스포트라이트 속 혼자 고개 숙인 나 & 어두운 펜트하우스 와이드 패닝
+                // 7~13초: 어둠 속 빈 철제 의자 & 바닥 핏자국 다잉메시지("너혼자 잘먹고 잘살아라")로 줌인
+                // 13~20초: 다시 단독 스포트라이트 속 나에게로 서서히 복귀
+                float cycle = Mathf.Repeat(cinematicElapsed, 20f);
+                Vector3 pos;
+                Vector3 look;
+                if (cycle < 7f)
+                {
+                    float t = Mathf.SmoothStep(0f, 1f, cycle / 7f);
+                    pos = Vector3.Lerp(lWideStart, lWideEnd, t);
+                    look = Vector3.Lerp(lWideLook + new Vector3(-0.42f, 0.08f, 0f), lWideLook + new Vector3(0.32f, -0.08f, 0.14f), t);
+                }
+                else if (cycle < 13f)
+                {
+                    float t = Mathf.SmoothStep(0f, 1f, (cycle - 7f) / 6f);
+                    pos = Vector3.Lerp(lWideEnd, lMessageClosePos, t);
+                    look = Vector3.Lerp(lWideLook + new Vector3(0.32f, -0.08f, 0.14f), lMessageCloseLook, t);
+                }
+                else
+                {
+                    float t = Mathf.SmoothStep(0f, 1f, (cycle - 13f) / 7f);
+                    pos = Vector3.Lerp(lMessageClosePos, lWideStart, t);
+                    look = Vector3.Lerp(lMessageCloseLook, lWideLook + new Vector3(-0.42f, 0.08f, 0f), t);
+                }
+
+                endingCamera.transform.position = pos;
+                endingCamera.transform.LookAt(look);
+            }
+            else if (manualShotIndex > 0)
+            {
+                Vector3 targetPos = lWideStart;
+                Vector3 targetLook = lWideLook;
+                if (manualShotIndex == 1)
+                {
+                    targetPos = BillionaireRoomOrigin + new Vector3(0.05f, 1.92f, -4.45f);
+                    targetLook = lWideLook;
+                }
+                else if (manualShotIndex == 2)
+                {
+                    targetPos = lPlayerClosePos;
+                    targetLook = lPlayerCloseLook;
+                }
+                else if (manualShotIndex == 3)
+                {
+                    targetPos = lMessageClosePos;
+                    targetLook = lMessageCloseLook;
+                }
+
+                endingCamera.transform.position = Vector3.Lerp(endingCamera.transform.position, targetPos, dt * 4.5f);
+                Quaternion targetRot = Quaternion.LookRotation((targetLook - endingCamera.transform.position).normalized, Vector3.up);
+                endingCamera.transform.rotation = Quaternion.Slerp(endingCamera.transform.rotation, targetRot, dt * 4.5f);
+            }
+        }
+
+        private void ApplyLonelySlumpLateUpdatePose()
+        {
+            if (lonelyPlayerAnimator == null || !lonelyPlayerAnimator.isHuman) return;
+
+            // Lonely(Idle_HardDay) 클립 위에 축 처진 어깨·고개 숙임·깊은 한숨 호흡을 덧입혀 외로움을 분명하게 표현
+            float sigh = Mathf.Sin(lonelyPoseElapsed * 1.15f);
+            float headSway = Mathf.Sin(lonelyPoseElapsed * 0.45f);
+
+            Transform spine = lonelyPlayerAnimator.GetBoneTransform(HumanBodyBones.Spine);
+            Transform chest = lonelyPlayerAnimator.GetBoneTransform(HumanBodyBones.Chest);
+            Transform neck = lonelyPlayerAnimator.GetBoneTransform(HumanBodyBones.Neck);
+            Transform head = lonelyPlayerAnimator.GetBoneTransform(HumanBodyBones.Head);
+            Transform lShoulder = lonelyPlayerAnimator.GetBoneTransform(HumanBodyBones.LeftShoulder);
+            Transform rShoulder = lonelyPlayerAnimator.GetBoneTransform(HumanBodyBones.RightShoulder);
+            Transform lUpperArm = lonelyPlayerAnimator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+            Transform rUpperArm = lonelyPlayerAnimator.GetBoneTransform(HumanBodyBones.RightUpperArm);
+            Transform lLowerArm = lonelyPlayerAnimator.GetBoneTransform(HumanBodyBones.LeftLowerArm);
+            Transform rLowerArm = lonelyPlayerAnimator.GetBoneTransform(HumanBodyBones.RightLowerArm);
+
+            if (spine != null) spine.localRotation *= Quaternion.Euler(10f + sigh * 1.8f, 0f, 0f);
+            if (chest != null) chest.localRotation *= Quaternion.Euler(11f + sigh * 2.2f, 0f, 0f);
+            if (neck != null) neck.localRotation *= Quaternion.Euler(12f + sigh * 1.5f, -5f + headSway * 4f, 0f);
+            if (head != null) head.localRotation *= Quaternion.Euler(18f + sigh * 2.0f, -8f + headSway * 5f, 4f * headSway);
+            if (lShoulder != null) lShoulder.localRotation *= Quaternion.Euler(8f, 0f, -7f - sigh * 1.5f);
+            if (rShoulder != null) rShoulder.localRotation *= Quaternion.Euler(8f, 0f,  7f + sigh * 1.5f);
+            if (lUpperArm != null) lUpperArm.localRotation *= Quaternion.Euler(12f, 0f, -8f);
+            if (rUpperArm != null) rUpperArm.localRotation *= Quaternion.Euler(12f, 0f,  8f);
+            if (lLowerArm != null) lLowerArm.localRotation *= Quaternion.Euler(14f, 0f, 0f);
+            if (rLowerArm != null) rLowerArm.localRotation *= Quaternion.Euler(14f, 0f, 0f);
+        }
+
+        private void BuildColdMetalChair(Transform parent, string objName, Vector3 localPos, float rotY, Material matIron, Material matDarkSteel)
+        {
+            Transform chair = MakeGroup(objName, parent).transform;
+            chair.localPosition = localPos;
+            chair.localEulerAngles = new Vector3(0f, rotY, 0f);
+
+            // 차가운 철제 파이프 다리 4개 + 하단 보강 가로대
+            float[] lx = { -0.23f, 0.23f };
+            float[] lz = { -0.23f, 0.23f };
+            for (int ix = 0; ix < lx.Length; ix++)
+            {
+                for (int iz = 0; iz < lz.Length; iz++)
+                {
+                    MakeCyl("MetalLeg", chair, new Vector3(lx[ix], 0.22f, lz[iz]), new Vector3(0.026f, 0.22f, 0.026f), matIron);
+                    MakeCyl("RubberCap", chair, new Vector3(lx[ix], 0.014f, lz[iz]), new Vector3(0.034f, 0.014f, 0.034f), matDarkSteel);
+                }
+            }
+
+            MakeBox("CrossBrace_L", chair, new Vector3(-0.23f, 0.15f, 0f), new Vector3(0.022f, 0.022f, 0.44f), matIron);
+            MakeBox("CrossBrace_R", chair, new Vector3( 0.23f, 0.15f, 0f), new Vector3(0.022f, 0.022f, 0.44f), matIron);
+            MakeBox("CrossBrace_B", chair, new Vector3(0f, 0.15f, -0.23f), new Vector3(0.44f, 0.022f, 0.022f), matIron);
+
+            // 얇고 차가운 철판 좌석
+            MakeBox("MetalSeatFrame", chair, new Vector3(0f, 0.44f, 0f), new Vector3(0.50f, 0.026f, 0.48f), matIron);
+            MakeBox("MetalSeatPan", chair, new Vector3(0f, 0.456f, 0.01f), new Vector3(0.44f, 0.016f, 0.42f), matDarkSteel);
+
+            // 등받이 철제 기둥 2개 + 수평 철판 2단
+            MakeCyl("BackPost_L", chair, new Vector3(-0.22f, 0.72f, -0.22f), new Vector3(0.026f, 0.28f, 0.026f), matIron);
+            MakeCyl("BackPost_R", chair, new Vector3( 0.22f, 0.72f, -0.22f), new Vector3(0.026f, 0.28f, 0.026f), matIron);
+            MakeBox("BackSlat_Top", chair, new Vector3(0f, 0.92f, -0.22f), new Vector3(0.46f, 0.13f, 0.022f), matDarkSteel);
+            MakeBox("BackSlat_Mid", chair, new Vector3(0f, 0.73f, -0.22f), new Vector3(0.44f, 0.07f, 0.020f), matIron);
+        }
+
+        private void BuildLonelySideTable(Transform parent, Vector3 localPos, Material matGold, Material matMarble)
+        {
+            Transform table = MakeGroup("LonelySideTable", parent).transform;
+            table.localPosition = localPos;
+
+            MakeCyl("TableBase", table, new Vector3(0f, 0.03f, 0f), new Vector3(0.46f, 0.03f, 0.46f), matGold);
+            MakeCyl("TablePillar", table, new Vector3(0f, 0.33f, 0f), new Vector3(0.08f, 0.30f, 0.08f), matGold);
+            MakeCyl("TableTop_Rim", table, new Vector3(0f, 0.64f, 0f), new Vector3(0.76f, 0.03f, 0.76f), matGold);
+            MakeCyl("TableTop_Marble", table, new Vector3(0f, 0.655f, 0f), new Vector3(0.71f, 0.025f, 0.71f), matMarble);
+
+            // 좌측(사장) 잔만 홀로 서 있고, 우측(알바) 잔은 옆으로 쓰러져 방치된 연출
+            Transform cupLeft = MakeGroup("GoldenGoblet_PlayerAlone", table).transform;
+            cupLeft.localPosition = new Vector3(-0.18f, 0.68f, 0.06f);
+            MakeCyl("Foot", cupLeft, new Vector3(0f, 0.01f, 0f), new Vector3(0.07f, 0.01f, 0.07f), matGold);
+            MakeCyl("Stem", cupLeft, new Vector3(0f, 0.06f, 0f), new Vector3(0.018f, 0.05f, 0.018f), matGold);
+            MakeCyl("Bowl", cupLeft, new Vector3(0f, 0.14f, 0f), new Vector3(0.08f, 0.05f, 0.08f), matGold);
+
+            Transform cupRight = MakeGroup("GoldenGoblet_KnockedOver", table).transform;
+            cupRight.localPosition = new Vector3(0.16f, 0.70f, -0.02f);
+            cupRight.localEulerAngles = new Vector3(84f, 38f, 0f);
+            MakeCyl("Foot", cupRight, new Vector3(0f, 0.01f, 0f), new Vector3(0.07f, 0.01f, 0.07f), matGold);
+            MakeCyl("Stem", cupRight, new Vector3(0f, 0.06f, 0f), new Vector3(0.018f, 0.05f, 0.018f), matGold);
+            MakeCyl("Bowl", cupRight, new Vector3(0f, 0.14f, 0f), new Vector3(0.08f, 0.05f, 0.08f), matGold);
+        }
+
+        private void BuildBloodDyingMessageUnderChair(Transform roomRoot, float daisTopY, Shader urpLit)
+        {
+            Transform bloodGroup = MakeGroup("02B_BloodDyingMessage", roomRoot).transform;
+
+            // 1. 철제 의자 아래~다잉메시지 주변의 불규칙하고 거친 혈흔 웅덩이·끌림 자국 (동그란 원판 제거)
+            Texture2D jaggedSmearTex = CreateProceduralJaggedBloodSmearTexture(seed: 17);
+            Texture2D jaggedPoolTex = CreateProceduralJaggedBloodSmearTexture(seed: 53);
+            Material matBloodUnder = CreateUnlitBloodSmearMaterial(jaggedPoolTex, new Color(0.72f, 0.72f, 0.72f, 0.94f));
+            Material matBloodTrail = CreateUnlitBloodSmearMaterial(jaggedSmearTex, new Color(0.66f, 0.66f, 0.66f, 0.88f));
+
+            CreateBloodDecalQuad(bloodGroup, "ChairBloodPool_Under", new Vector3(1.24f, daisTopY + 0.014f, 1.84f), 26f, new Vector2(1.48f, 1.12f), matBloodUnder);
+            CreateBloodDecalQuad(bloodGroup, "ChairBloodSmear_Mid", new Vector3(1.04f, daisTopY + 0.015f, 1.38f), -34f, new Vector2(1.62f, 0.96f), matBloodTrail);
+            CreateBloodDecalQuad(bloodGroup, "ChairBloodSmear_Edge", new Vector3(1.18f, daisTopY + 0.016f, 0.94f), 148f, new Vector2(1.36f, 0.72f), matBloodTrail);
+
+            // URP_DirtyWaterSpill 셰이더가 있으면 _SpreadProgress = 1.0f로 불규칙한 스플래터 레이어도 중첩
+            Material baseSpillMat = Resources.Load<Material>("Spills/Mat_DirtyWaterSpill");
+            Shader spillShader = (baseSpillMat != null ? baseSpillMat.shader : null)
+                ?? Resources.Load<Shader>("Spills/URP_DirtyWaterSpill")
+                ?? Shader.Find("ConvenienceStore/URP_DirtyWaterSpill");
+            Texture2D spillAtlas = (baseSpillMat != null && baseSpillMat.HasProperty("_SplatterAtlas")
+                ? baseSpillMat.GetTexture("_SplatterAtlas") as Texture2D
+                : null)
+                ?? Resources.Load<Texture2D>("Spills/Tex_FloorSpillSplatterAtlas");
+            if (spillShader != null && spillAtlas != null)
+            {
+                Material spillOverlay = CreateSpillBloodMaterial(spillShader, spillAtlas, variantIndex: 2f, mirrorFlip: -1f, seed: 8.31f);
+                spillOverlay.SetFloat("_SpreadProgress", 1.0f);
+                CreateBloodDecalQuad(bloodGroup, "ChairBloodAtlas_Splatter", new Vector3(1.18f, daisTopY + 0.017f, 1.56f), -19f, new Vector2(1.44f, 1.18f), spillOverlay);
+            }
+
+            // 2. 철제 의자 밑 바닥에 피로 휘갈겨 적은 다잉메시지 ("너혼자 잘먹고 잘살아라")
+            GameObject canvasObj = new GameObject("DyingMessageFloorCanvas", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler));
+            canvasObj.transform.SetParent(bloodGroup, false);
+            canvasObj.transform.localPosition = new Vector3(1.06f, daisTopY + 0.022f, 1.12f);
+            // X +90도 회전: 바닥에 평평하게 눕고, 앞쪽 카메라(-Z→+Z)에서 좌→우 정방향으로 읽힘
+            canvasObj.transform.localRotation = Quaternion.Euler(90f, -7f, 0f);
+            canvasObj.transform.localScale = Vector3.one * 0.00235f;
+
+            Canvas worldCanvas = canvasObj.GetComponent<Canvas>();
+            worldCanvas.renderMode = RenderMode.WorldSpace;
+            worldCanvas.sortingOrder = 10;
+
+            RectTransform canvasRt = canvasObj.GetComponent<RectTransform>();
+            canvasRt.sizeDelta = new Vector2(720f, 340f);
+
+            Font handFont = ResolveHandwritingFont();
+
+            // 뒤쪽 번짐(어두운 핏자국 그림자 레이어)
+            Text smearText = CreateUiLabel(
+                "BloodMessageSmear",
+                canvasObj.transform,
+                handFont,
+                "너혼자\n잘먹고 잘살아라",
+                76,
+                new Color(0.20f, 0.006f, 0.006f, 0.90f),
+                TextAnchor.MiddleCenter);
+            smearText.lineSpacing = 1.08f;
+            StretchRect(smearText.rectTransform, 6f, -6f, 6f, -6f);
+
+            // 앞쪽 검붉은 핏자국 글씨 레이어
+            Text mainText = CreateUiLabel(
+                "BloodMessageMain",
+                canvasObj.transform,
+                handFont,
+                "너혼자\n잘먹고 잘살아라",
+                76,
+                new Color(0.54f, 0.018f, 0.018f, 0.98f),
+                TextAnchor.MiddleCenter);
+            mainText.lineSpacing = 1.08f;
+            StretchRect(mainText.rectTransform, 0f, 0f, 0f, 0f);
+
+            Outline bloodOutline = mainText.gameObject.AddComponent<Outline>();
+            bloodOutline.effectColor = new Color(0.14f, 0.004f, 0.004f, 0.92f);
+            bloodOutline.effectDistance = new Vector2(2.5f, -2.5f);
+        }
+
+        private Material CreateUnlitBloodSmearMaterial(Texture2D bloodTex, Color tint)
+        {
+            Shader shader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Sprites/Default");
+            Material mat = new Material(shader) { name = "Runtime_JaggedBloodSmear" };
+            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", bloodTex);
+            if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", bloodTex);
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", tint);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", tint);
+            if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1f);
+            if (mat.HasProperty("_Blend")) mat.SetFloat("_Blend", 0f);
+            if (mat.HasProperty("_SrcBlend")) mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 0f);
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.renderQueue = (int)RenderQueue.Transparent;
+            createdRuntimeAssets.Add(mat);
+            return mat;
+        }
+
+        private Texture2D CreateProceduralJaggedBloodSmearTexture(int seed)
+        {
+            const int sz = 256;
+            Texture2D tex = new Texture2D(sz, sz, TextureFormat.RGBA32, false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+            Color[] pixels = new Color[sz * sz];
+            System.Random rng = new System.Random(seed);
+
+            // 비대칭 혈흔 덩어리(4개) + 손가락/끌림 줄기(9개) + 거친 튄 핏방울(26개)
+            int blobCount = 4;
+            Vector2[] blobPos = new Vector2[blobCount];
+            Vector2[] blobRad = new Vector2[blobCount];
+            float[] blobAng = new float[blobCount];
+            for (int i = 0; i < blobCount; i++)
+            {
+                blobPos[i] = new Vector2((float)(rng.NextDouble() * 0.62 - 0.31), (float)(rng.NextDouble() * 0.56 - 0.28));
+                blobRad[i] = new Vector2((float)(0.16 + rng.NextDouble() * 0.22), (float)(0.09 + rng.NextDouble() * 0.16));
+                blobAng[i] = (float)(rng.NextDouble() * Mathf.PI * 2f);
+            }
+
+            int streakCount = 9;
+            Vector2[] sA = new Vector2[streakCount];
+            Vector2[] sB = new Vector2[streakCount];
+            float[] sW = new float[streakCount];
+            for (int i = 0; i < streakCount; i++)
+            {
+                Vector2 start = new Vector2((float)(rng.NextDouble() * 0.70 - 0.35), (float)(rng.NextDouble() * 0.64 - 0.32));
+                float dirAng = (float)(rng.NextDouble() * Mathf.PI * 2f);
+                float len = (float)(0.24 + rng.NextDouble() * 0.44);
+                sA[i] = start;
+                sB[i] = start + new Vector2(Mathf.Cos(dirAng), Mathf.Sin(dirAng)) * len;
+                sW[i] = (float)(0.012 + rng.NextDouble() * 0.030);
+            }
+
+            int speckCount = 26;
+            Vector2[] spPos = new Vector2[speckCount];
+            Vector2[] spDir = new Vector2[speckCount];
+            float[] spLen = new float[speckCount];
+            float[] spW = new float[speckCount];
+            for (int i = 0; i < speckCount; i++)
+            {
+                float a = (float)(rng.NextDouble() * Mathf.PI * 2f);
+                float r = (float)(0.20 + rng.NextDouble() * 0.62);
+                spPos[i] = new Vector2(Mathf.Cos(a) * r, Mathf.Sin(a) * r);
+                spDir[i] = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+                spLen[i] = (float)(0.015 + rng.NextDouble() * 0.065);
+                spW[i] = (float)(0.008 + rng.NextDouble() * 0.022);
+            }
+
+            Color deepBlood = new Color(0.18f, 0.005f, 0.007f, 1f);
+            Color darkCrimson = new Color(0.42f, 0.014f, 0.018f, 1f);
+            float seedOff = seed * 0.137f;
+
+            for (int y = 0; y < sz; y++)
+            {
+                float ny = (y / (float)(sz - 1)) * 2f - 1f;
+                for (int x = 0; x < sz; x++)
+                {
+                    float nx = (x / (float)(sz - 1)) * 2f - 1f;
+                    Vector2 p = new Vector2(nx, ny);
+
+                    float n1 = Mathf.PerlinNoise(nx * 4.2f + 11.3f + seedOff, ny * 4.2f + 7.1f);
+                    float n2 = Mathf.PerlinNoise(nx * 11.5f + 3.7f, ny * 11.5f + 19.4f + seedOff);
+                    float warp = (n1 - 0.5f) * 0.22f + (n2 - 0.5f) * 0.09f;
+
+                    float density = 0f;
+
+                    for (int i = 0; i < blobCount; i++)
+                    {
+                        Vector2 d = p - blobPos[i];
+                        float ca = Mathf.Cos(blobAng[i]);
+                        float sa = Mathf.Sin(blobAng[i]);
+                        float rx = (d.x * ca - d.y * sa) / blobRad[i].x;
+                        float ry = (d.x * sa + d.y * ca) / blobRad[i].y;
+                        float ang = Mathf.Atan2(ry, rx);
+                        float jagged = 0.24f * Mathf.Sin(ang * 3f + i * 1.9f) +
+                                       0.16f * Mathf.Cos(ang * 5f - i * 2.3f) +
+                                       0.10f * Mathf.Sin(ang * 9f + seedOff);
+                        float dist = Mathf.Sqrt(rx * rx + ry * ry) + warp * 1.6f - jagged;
+                        float v = 1f - Mathf.SmoothStep(0.72f, 1.04f, dist);
+                        if (v > density) density = v;
+                    }
+
+                    for (int i = 0; i < streakCount; i++)
+                    {
+                        Vector2 ab = sB[i] - sA[i];
+                        float abLenSq = Mathf.Max(0.0001f, ab.sqrMagnitude);
+                        float t = Mathf.Clamp01(Vector2.Dot(p - sA[i], ab) / abLenSq);
+                        Vector2 proj = sA[i] + ab * t;
+                        float dist = Vector2.Distance(p, proj) + Mathf.Abs(warp) * 0.12f;
+                        float w = sW[i] * Mathf.Lerp(1.25f, 0.28f, t);
+                        float v = (1f - Mathf.SmoothStep(w * 0.55f, w * 1.25f, dist)) * Mathf.Lerp(0.92f, 0.52f, t);
+                        if (v > density) density = v;
+                    }
+
+                    for (int i = 0; i < speckCount; i++)
+                    {
+                        Vector2 d = p - spPos[i];
+                        float along = Vector2.Dot(d, spDir[i]);
+                        float perp = Mathf.Abs(d.x * -spDir[i].y + d.y * spDir[i].x);
+                        float norm = Mathf.Sqrt((along * along) / (spLen[i] * spLen[i]) + (perp * perp) / (spW[i] * spW[i]));
+                        float v = (1f - Mathf.SmoothStep(0.65f, 1.05f, norm + warp * 0.9f)) * 0.88f;
+                        if (v > density) density = v;
+                    }
+
+                    // 가장자리 부드럽게 컷오프
+                    float edgeFade = 1f - Mathf.SmoothStep(0.84f, 0.99f, Mathf.Max(Mathf.Abs(nx), Mathf.Abs(ny)));
+                    float alpha = Mathf.Clamp01(density * edgeFade);
+                    Color col = Color.Lerp(darkCrimson, deepBlood, Mathf.Clamp01(alpha * 0.85f + n2 * 0.25f));
+                    col.a = alpha;
+                    pixels[y * sz + x] = col;
+                }
+            }
+
+            tex.SetPixels(pixels);
+            tex.Apply(false, false);
+            createdRuntimeAssets.Add(tex);
+            return tex;
+        }
+
+        private void CreateBloodDecalQuad(Transform parent, string name, Vector3 localPos, float yawDeg, Vector2 size, Material mat)
+        {
+            GameObject q = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            q.name = name;
+            q.transform.SetParent(parent, false);
+            q.transform.localPosition = localPos;
+            q.transform.localRotation = Quaternion.Euler(90f, yawDeg, 0f);
+            q.transform.localScale = new Vector3(size.x, size.y, 1f);
+            Collider col = q.GetComponent<Collider>();
+            if (col != null) Destroy(col);
+            Renderer r = q.GetComponent<Renderer>();
+            if (r != null)
+            {
+                r.sharedMaterial = mat;
+                r.shadowCastingMode = ShadowCastingMode.Off;
+            }
+        }
+
+        private Font ResolveHandwritingFont()
+        {
+            Font[] loadedFonts = Resources.FindObjectsOfTypeAll<Font>();
+            for (int i = 0; i < loadedFonts.Length; i++)
+            {
+                Font f = loadedFonts[i];
+                if (f != null && f.name.IndexOf("Kyobo", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return f;
+                }
+            }
+
+            return ResolveUiFont();
+        }
+
+        // =========================================================================
         // 2. 매출 실패 엔딩: 매장 내부 양복 조직원 처형 (BadEnding1_TargetShortfall)
         // =========================================================================
 
@@ -1017,6 +1721,7 @@ namespace OpenSourceTeam6.UI.Unity
                     out Transform actorRoot,
                     out NpcCharacterAnimation anim,
                     out Animator enforcerAnimator,
+                    out Animator gunAnimator,
                     out GameObject muzzleObj,
                     out Light muzzleLight);
 
@@ -1028,6 +1733,7 @@ namespace OpenSourceTeam6.UI.Unity
                     Root = actorRoot,
                     Anim = anim,
                     Animator = enforcerAnimator,
+                    GunAnimator = gunAnimator,
                     EnterWaypoints = enterPath,
                     ExitWaypoints = exitPath,
                     EnterDelay = specs[i].enterDelay,
@@ -1311,6 +2017,7 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (shortfallEnforcers.Length > 0)
             {
+                if (shortfallEnforcers[0].GunAnimator != null) shortfallEnforcers[0].GunAnimator.SetTrigger("Fire");
                 if (shortfallEnforcers[0].MuzzleFlashObj != null) shortfallEnforcers[0].MuzzleFlashObj.SetActive(true);
                 if (shortfallEnforcers[0].MuzzleFlashLight != null) shortfallEnforcers[0].MuzzleFlashLight.intensity = 28f;
             }
@@ -2177,8 +2884,9 @@ namespace OpenSourceTeam6.UI.Unity
             out NpcCharacterAnimation anim,
             out Animator animator)
         {
-            if (TrySpawnRosterCharacter(parent, "Ending_ShortfallBoss", worldPos, worldRot,
-                new[] { "man_casual", "man_astronaut", "man_skate" },
+            if (TrySpawnCustomizedRoleCharacter(parent, "Ending_ShortfallBoss", worldPos, worldRot,
+                isEmployee: false,
+                fallbackPreferredNames: new[] { "man_casual", "man_astronaut", "man_skate" },
                 out GameObject rootObj, out anim, out animator))
             {
                 actorRoot = rootObj.transform;
@@ -2214,9 +2922,11 @@ namespace OpenSourceTeam6.UI.Unity
             out Transform actorRoot,
             out NpcCharacterAnimation anim,
             out Animator animator,
+            out Animator gunAnimator,
             out GameObject muzzleFlashObj,
             out Light muzzleFlashLight)
         {
+            gunAnimator = null;
             muzzleFlashObj = null;
             muzzleFlashLight = null;
             animator = null;
@@ -2233,6 +2943,8 @@ namespace OpenSourceTeam6.UI.Unity
                     // NpcCharacterAnimation.PoseRightHand(Point)와 동일한 손가락/손등 기저로 HandgunSocket 생성:
                     // 소켓 +Z = 총구(조준 방향), +Y = 슬라이드 상단, -Y = 손바닥 그립 (추후 총 프리팹 그대로 교체 가능)
                     Transform socket = CreateRightHandWeaponSocket(animator, rightHand);
+                    Vector3 muzzleLocalPos = new Vector3(0f, 0.033f, 0.205f);
+                    Vector3 muzzleLightLocalPos = new Vector3(0f, 0.033f, 0.235f);
 
                     GameObject externalGunPrefab = customEnforcerHandgunPrefab ?? Resources.Load<GameObject>("Endings/Weapons/Handgun");
                     if (externalGunPrefab != null)
@@ -2240,11 +2952,36 @@ namespace OpenSourceTeam6.UI.Unity
                         GameObject gunInst = Instantiate(externalGunPrefab, socket, false);
                         gunInst.name = "HandgunAsset";
                         gunInst.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+
                         Collider[] cols = gunInst.GetComponentsInChildren<Collider>(true);
                         for (int c = 0; c < cols.Length; c++)
                         {
                             if (cols[c] != null) Destroy(cols[c]);
                         }
+
+                        Rigidbody[] rbs = gunInst.GetComponentsInChildren<Rigidbody>(true);
+                        for (int r = 0; r < rbs.Length; r++)
+                        {
+                            if (rbs[r] != null) Destroy(rbs[r]);
+                        }
+
+                        MonoBehaviour[] behaviours = gunInst.GetComponentsInChildren<MonoBehaviour>(true);
+                        for (int b = 0; b < behaviours.Length; b++)
+                        {
+                            if (behaviours[b] != null) Destroy(behaviours[b]);
+                        }
+
+                        Transform barrelLocation = FindChildRecursiveByName(gunInst.transform, "Barrel_Location");
+                        if (barrelLocation != null)
+                        {
+                            // Nokobot M1911 Handgun: 그립이 손바닥 소켓 원점에 맞물리도록 오프셋 및 스케일 정렬
+                            gunInst.transform.localPosition = new Vector3(0f, -0.042f, -0.008f);
+                            gunInst.transform.localScale = Vector3.one * 1.05f;
+                            muzzleLocalPos = socket.InverseTransformPoint(barrelLocation.position);
+                            muzzleLightLocalPos = muzzleLocalPos + new Vector3(0f, 0f, 0.03f);
+                        }
+
+                        gunAnimator = gunInst.GetComponentInChildren<Animator>(true);
                     }
                     else
                     {
@@ -2258,9 +2995,9 @@ namespace OpenSourceTeam6.UI.Unity
                         MakeCyl("PistolBarrel", gun, new Vector3(0f, 0.033f, 0.158f), new Vector3(0.016f, 0.026f, 0.016f), matGunMetal).transform.localEulerAngles = new Vector3(90f, 0f, 0f);
                     }
 
-                    muzzleFlashObj = MakeSphere("MuzzleFlash", socket, new Vector3(0f, 0.033f, 0.205f), new Vector3(0.15f, 0.15f, 0.21f), matMuzzleFlash);
+                    muzzleFlashObj = MakeSphere("MuzzleFlash", socket, muzzleLocalPos, new Vector3(0.15f, 0.15f, 0.21f), matMuzzleFlash);
                     muzzleFlashObj.SetActive(false);
-                    muzzleFlashLight = CreateLocalPointLight(socket, "MuzzleFlashLight", new Vector3(0f, 0.033f, 0.235f), new Color(1.00f, 0.72f, 0.26f), 12f, 0f);
+                    muzzleFlashLight = CreateLocalPointLight(socket, "MuzzleFlashLight", muzzleLightLocalPos, new Color(1.00f, 0.72f, 0.26f), 12f, 0f);
                 }
                 return;
             }
@@ -2382,6 +3119,7 @@ namespace OpenSourceTeam6.UI.Unity
 
             // 1. 실제 편의점 출입문 앞에 시한폭탄(다이너마이트 묶음 + 점멸 LED) 설치
             Vector3 bombPos = new Vector3(doorX, groundY + 0.02f, frontZ + 0.45f);
+            bombBlastLookTarget = bombPos + new Vector3(0f, 1.15f, 0f);
             BuildTimeBombProp(stageRoot.transform, bombPos, matBombRed, matBombMetal, matBlack, matLedGlow, out bombPropObj, out bombBlinkLight);
 
             // 2. 폭발을 등지고 기폭 스위치를 든 화난 알바생 (실제 man_paramedic 캐릭터 우선 사용!)
@@ -2449,7 +3187,7 @@ namespace OpenSourceTeam6.UI.Unity
                 bombPartTimerRoot.SetPositionAndRotation(bombPartTimerInitialPos, bombPartTimerInitialRot);
             }
             if (bombDetonatorArm != null) bombDetonatorArm.localRotation = bombDetonatorInitialRot;
-            ShowPreferredAnimation(bombPartTimerAnim, NpcAnimationState.Warn, NpcAnimationState.Idle);
+            ShowPreferredAnimation(bombPartTimerAnim, NpcAnimationState.Suspicious, NpcAnimationState.Idle, bombBlastLookTarget, 0f);
             if (bombPropObj != null) bombPropObj.SetActive(true);
             if (bombFlashLight != null) bombFlashLight.intensity = 0f;
 
@@ -2491,7 +3229,7 @@ namespace OpenSourceTeam6.UI.Unity
                 yield return null;
             }
 
-            // Phase 1: 시한폭탄 빨간 LED 가속 점멸 + 기폭 직전 알바생 기폭장치 들어올림
+            // Phase 1: 시한폭탄 빨간 LED 가속 점멸 + 직원 화재 연출(Suspicious → Warn → 기폭장치 들어올림)
             while (t < countdownSeconds)
             {
                 t += Time.unscaledDeltaTime;
@@ -2502,11 +3240,21 @@ namespace OpenSourceTeam6.UI.Unity
                     bombBlinkLight.intensity = Mathf.Sin(t * freq * Mathf.PI) > 0f ? 6.5f : 0.2f;
                 }
 
-                if (progress > 0.76f)
+                if (progress < 0.60f)
+                {
+                    float scanProgress = Mathf.Clamp01(progress / 0.60f);
+                    ShowPreferredAnimation(bombPartTimerAnim, NpcAnimationState.Suspicious, NpcAnimationState.Idle, bombBlastLookTarget, scanProgress);
+                }
+                else if (progress <= 0.78f)
+                {
+                    float warnProgress = Mathf.InverseLerp(0.60f, 0.78f, progress);
+                    ShowPreferredAnimation(bombPartTimerAnim, NpcAnimationState.Warn, NpcAnimationState.Idle, bombBlastLookTarget, warnProgress);
+                }
+                else
                 {
                     if (bombDetonatorArm != null)
                     {
-                        float lift = Mathf.InverseLerp(0.76f, 1.0f, progress);
+                        float lift = Mathf.InverseLerp(0.78f, 1.0f, progress);
                         bombDetonatorArm.localRotation = Quaternion.Slerp(bombDetonatorInitialRot, Quaternion.Euler(-68f, 0f, 0f), lift);
                     }
                     else if (bombPartTimerAnim != null && bombPartTimerAnim.CanShow(NpcAnimationState.Point))
@@ -2518,12 +3266,12 @@ namespace OpenSourceTeam6.UI.Unity
                 yield return null;
             }
 
-            // Phase 2: 기폭!! 연쇄 대폭발 + 편의점 건물 붕괴!
+            // Phase 2: 기폭!! 연쇄 대폭발 + 편의점 건물 붕괴 + 직원 FireRecoil 반동 후 도주!
             bombDetonated = true;
             bombWalkingAway = true;
             bombPostBlastElapsed = 0f;
             if (bombPropObj != null) bombPropObj.SetActive(false);
-            if (bombPartTimerAnim != null) bombPartTimerAnim.Show(NpcAnimationState.Walk);
+            ShowPreferredAnimation(bombPartTimerAnim, NpcAnimationState.FireRecoil, NpcAnimationState.Idle, bombBlastLookTarget, 0f);
 
             float cx = bombStoreLayout.StoreCenterX;
             float halfW = bombStoreLayout.StoreWidth * 0.5f;
@@ -2582,15 +3330,27 @@ namespace OpenSourceTeam6.UI.Unity
                 bombPostBlastElapsed += dt;
             }
 
-            // 알바생이 폭발 직후 화면 우측 앞쪽으로 걸어나가 시야에서 완전히 사라짐
+            // 알바생: 폭발 직후 FireRecoil(불길에 움찔하며 뒤로 물러남) → 이후 화면 밖으로 전력 질주 도주
             if (bombWalkingAway && !bombPartTimerExited && bombPartTimerRoot != null)
             {
-                Quaternion walkRot = Quaternion.LookRotation(bombWalkExitDir, Vector3.up);
-                bombPartTimerRoot.rotation = Quaternion.Slerp(bombPartTimerRoot.rotation, walkRot, dt * 5.0f);
-                bombPartTimerRoot.position += bombWalkExitDir * (2.35f * dt);
-                if (bombPartTimerAnim != null)
+                if (bombPostBlastElapsed < BombFireRecoilDuration)
                 {
-                    bombPartTimerAnim.Show(NpcAnimationState.Walk);
+                    float recoilProgress = Mathf.Clamp01(bombPostBlastElapsed / BombFireRecoilDuration);
+                    float easedRecoil = Mathf.SmoothStep(0f, 1f, recoilProgress);
+                    Vector3 toBlast = bombBlastLookTarget - bombPartTimerInitialPos;
+                    toBlast.y = 0f;
+                    Vector3 blastDir = toBlast.sqrMagnitude > 0.01f ? toBlast.normalized : Vector3.back;
+                    Quaternion faceBlastRot = Quaternion.LookRotation(blastDir, Vector3.up);
+                    bombPartTimerRoot.rotation = Quaternion.Slerp(bombPartTimerRoot.rotation, faceBlastRot, dt * 8.5f);
+                    bombPartTimerRoot.position = bombPartTimerInitialPos - blastDir * (0.36f * easedRecoil);
+                    ShowPreferredAnimation(bombPartTimerAnim, NpcAnimationState.FireRecoil, NpcAnimationState.Idle, bombBlastLookTarget, recoilProgress);
+                }
+                else
+                {
+                    Quaternion runRot = Quaternion.LookRotation(bombWalkExitDir, Vector3.up);
+                    bombPartTimerRoot.rotation = Quaternion.Slerp(bombPartTimerRoot.rotation, runRot, dt * 7.5f);
+                    bombPartTimerRoot.position += bombWalkExitDir * (4.15f * dt);
+                    ShowPreferredAnimation(bombPartTimerAnim, NpcAnimationState.Run, NpcAnimationState.Walk);
                 }
 
                 // 카메라 프레임 밖으로 충분히 벗어나면 완전히 비활성화 → 박살난 편의점만 덩그러니 남음
@@ -2898,17 +3658,18 @@ namespace OpenSourceTeam6.UI.Unity
             Material matHazardYellow = CreateRuntimeMat(urpLit, new Color(0.95f, 0.78f, 0.14f, 1f), 0.05f, 0.40f);
 
             arsonSceneElapsed = 0f;
-            arsonistFleeing = false;
             arsonistStartPos = new Vector3(cx - 2.1f, groundY, frontZ + 3.45f);
             arsonistEscapeDir = new Vector3(-0.82f, 0f, 0.57f).normalized;
-            Vector3 arsonistLook = new Vector3(cx + 0.8f, groundY + 1.2f, frontZ);
-            SpawnArsonistCharacterForEnding(stageRoot.transform, arsonistStartPos, arsonistLook, matMetal, matFlameGlow, urpLit, out arsonistRoot, out arsonistAnim);
+            Vector3 arsonistRunLook = arsonistStartPos + arsonistEscapeDir * 5f;
+            SpawnArsonistCharacterForEnding(stageRoot.transform, arsonistStartPos, arsonistRunLook, matMetal, matFlameGlow, urpLit, out arsonistRoot, out arsonistAnim);
             BuildRedGasolineCanister(stageRoot.transform, arsonistStartPos + new Vector3(0.85f, 0f, -0.45f), 25f, matGasRed, matMetal, matHazardYellow);
 
-            // 불타는 편의점 앞에서 무릎 꿇고 얼굴을 감싼 채 오열하는 사장님(플레이어)
+            // 불타는 편의점 앞에서 무릎 꿇고 얼굴을 감싼 채 오열하는 사장님(플레이어) — 실제 도로/인도 표면에 무릎 높이 맞춤
             Vector3 playerKneelPos = new Vector3(cx + 1.45f, groundY, frontZ + 4.30f);
-            Vector3 playerLookStore = new Vector3(cx + 0.4f, groundY + 1.4f, frontZ);
-            SpawnKneelingCryingPlayerForArson(stageRoot.transform, playerKneelPos, playerLookStore, groundY, urpLit);
+            float kneelGroundY = ResolveOutdoorGroundSurfaceY(playerKneelPos, groundY);
+            playerKneelPos.y = kneelGroundY;
+            Vector3 playerLookStore = new Vector3(cx + 0.4f, kneelGroundY + 1.4f, frontZ);
+            SpawnKneelingCryingPlayerForArson(stageRoot.transform, playerKneelPos, playerLookStore, kneelGroundY, urpLit);
 
             // 3. 시간이 지날수록 편의점 건물 전체가 새까맣게 그을려 타들어 가도록 머티리얼 복제 준비
             PrepareArsonBuildingCharring();
@@ -2950,33 +3711,17 @@ namespace OpenSourceTeam6.UI.Unity
                 l.intensity = 7.5f + (n - 0.5f) * 2f * 2.6f;
             }
 
-            // 방화범: 0.9초간 불길을 지켜본 뒤 도로 좌측으로 전력 질주해 화면 밖으로 도망!
-            if (arsonistRoot != null && arsonistRoot.gameObject.activeSelf)
+            // 방화범: 별도 제자리 모션 없이 시작 직후부터 도로 좌측으로 전력 질주해 화면 밖으로 도주
+            if (arsonistRoot != null && arsonistRoot.gameObject.activeSelf && cinematicRevealLeadRemaining <= 0f)
             {
-                if (!arsonistFleeing && arsonSceneElapsed >= 0.90f)
-                {
-                    arsonistFleeing = true;
-                    if (arsonistAnim != null)
-                    {
-                        NpcAnimationState fleeState = arsonistAnim.CanShow(NpcAnimationState.NinjaSprint)
-                            ? NpcAnimationState.NinjaSprint
-                            : (arsonistAnim.CanShow(NpcAnimationState.Run)
-                                ? NpcAnimationState.Run
-                                : NpcAnimationState.Walk);
-                        arsonistAnim.Show(fleeState);
-                    }
-                }
+                ShowPreferredAnimation(arsonistAnim, NpcAnimationState.Run, NpcAnimationState.Walk);
+                Quaternion runRot = Quaternion.LookRotation(arsonistEscapeDir, Vector3.up);
+                arsonistRoot.rotation = Quaternion.Slerp(arsonistRoot.rotation, runRot, dt * 10f);
+                arsonistRoot.position += arsonistEscapeDir * (4.65f * dt);
 
-                if (arsonistFleeing)
+                if (Vector3.Distance(arsonistRoot.position, arsonistStartPos) > 22f)
                 {
-                    Quaternion runRot = Quaternion.LookRotation(arsonistEscapeDir, Vector3.up);
-                    arsonistRoot.rotation = Quaternion.Slerp(arsonistRoot.rotation, runRot, dt * 8.5f);
-                    arsonistRoot.position += arsonistEscapeDir * (4.65f * dt);
-
-                    if (Vector3.Distance(arsonistRoot.position, arsonistStartPos) > 22f)
-                    {
-                        arsonistRoot.gameObject.SetActive(false);
-                    }
+                    arsonistRoot.gameObject.SetActive(false);
                 }
             }
 
@@ -3224,7 +3969,7 @@ namespace OpenSourceTeam6.UI.Unity
             }
         }
 
-        private void BuildGoldMountains(Transform roomRoot, float daisTopY, Material fallbackGoldMat)
+        private void BuildGoldMountains(Transform roomRoot, float daisTopY, Material fallbackGoldMat, bool keepRightDaisClear = false)
         {
             Transform goldGroup = MakeGroup("04_GoldMountains", roomRoot).transform;
             GameObject goldStackPrefab = Resources.Load<GameObject>(GoldIgnotsResourcePath);
@@ -3303,6 +4048,10 @@ namespace OpenSourceTeam6.UI.Unity
             };
             for (int i = 0; i < scatteredIngots.Length; i++)
             {
+                if (keepRightDaisClear && scatteredIngots[i].y > daisTopY + 0.30f)
+                {
+                    continue;
+                }
                 Vector3 wp = roomRoot.TransformPoint(scatteredIngots[i]);
                 if (singleIngotPrefab != null)
                 {
@@ -3354,7 +4103,7 @@ namespace OpenSourceTeam6.UI.Unity
             box.transform.localEulerAngles = new Vector3(0f, rotY, 0f);
         }
 
-        private void BuildGreenCashTowers(Transform roomRoot, float daisTopY, Shader urpLit)
+        private void BuildGreenCashTowers(Transform roomRoot, float daisTopY, Shader urpLit, bool keepRightDaisClear = false)
         {
             Texture2D billTopTex = CreateProceduralGreenBillTopTexture();
             Texture2D billSideTex = CreateProceduralGreenBillSideTexture();
@@ -3403,6 +4152,12 @@ namespace OpenSourceTeam6.UI.Unity
             };
             for (int i = 0; i < scatteredBundles.Length; i++)
             {
+                if (keepRightDaisClear &&
+                    ((scatteredBundles[i].x > 0.10f && scatteredBundles[i].y >= daisTopY - 0.02f) ||
+                     scatteredBundles[i].y > daisTopY + 0.30f))
+                {
+                    continue;
+                }
                 CreateCashBundle(cashGroup, "CashBundle_Loose_" + i, scatteredBundles[i], i * 37f + 12f, 1.15f, matSingleTop, matSide, matStrap);
                 if (i % 3 == 0)
                 {
@@ -3465,16 +4220,18 @@ namespace OpenSourceTeam6.UI.Unity
         private static void ShowPreferredAnimation(
             NpcCharacterAnimation anim,
             NpcAnimationState primary,
-            NpcAnimationState fallback)
+            NpcAnimationState fallback,
+            Vector3? target = null,
+            float progress = 0f)
         {
             if (anim == null) return;
             if (anim.CanShow(primary))
             {
-                anim.Show(primary);
+                anim.Show(primary, target, progress);
             }
             else if (anim.CanShow(fallback))
             {
-                anim.Show(fallback);
+                anim.Show(fallback, target, progress);
             }
             else
             {
@@ -3714,7 +4471,7 @@ namespace OpenSourceTeam6.UI.Unity
             Quaternion baseRot = Quaternion.Euler(0f, rotY, 0f);
             Vector3 worldBase = parent.TransformPoint(daisLocalPos);
 
-            if (TrySpawnRosterCharacter(parent, name, worldBase, baseRot, prefNames, out GameObject root, out NpcCharacterAnimation anim, out Animator animator))
+            if (TrySpawnCustomizedRoleCharacter(parent, name, worldBase, baseRot, isEmployee, prefNames, out GameObject root, out NpcCharacterAnimation anim, out Animator animator))
             {
                 if (anim != null)
                 {
@@ -3834,22 +4591,32 @@ namespace OpenSourceTeam6.UI.Unity
             out Transform detonatorArmPivot)
         {
             detonatorArmPivot = null;
-            if (TrySpawnRosterCharacter(parent, "Ending_AngryEmployee", worldPos, Quaternion.identity,
-                new[] { "man_paramedic", "woman_paramedic", "man_casual" },
+            if (TrySpawnCustomizedRoleCharacter(parent, "Ending_AngryEmployee", worldPos, Quaternion.identity,
+                isEmployee: true,
+                fallbackPreferredNames: new[] { "man_paramedic", "woman_paramedic", "man_casual" },
                 out GameObject rootObj, out anim, out Animator animator))
             {
                 actorRoot = rootObj.transform;
                 ShowPreferredAnimation(anim, NpcAnimationState.Warn, NpcAnimationState.Idle);
+                if (animator != null)
+                {
+                    animator.updateMode = AnimatorUpdateMode.UnscaledTime;
+                    animator.Update(0.05f);
+                }
 
                 Transform rightHand = animator != null ? animator.GetBoneTransform(HumanBodyBones.RightHand) : null;
                 if (rightHand != null)
                 {
-                    Transform det = MakeGroup("DetonatorProp", rightHand).transform;
-                    det.localPosition = new Vector3(0f, 0.06f, 0.04f);
-                    det.localRotation = Quaternion.identity;
-                    MakeBox("DetonatorBody", det, Vector3.zero, new Vector3(0.08f, 0.14f, 0.06f), matMetal);
-                    MakeCyl("DetonatorAntenna", det, new Vector3(0.02f, 0.11f, 0f), new Vector3(0.012f, 0.08f, 0.012f), matMetal);
-                    MakeCyl("DetonatorButton", det, new Vector3(0f, 0.08f, 0f), new Vector3(0.045f, 0.025f, 0.045f), matLedGlow);
+                    // 손가락·손등 기저로 계산된 오른손 손바닥 소켓에 기폭 스위치를 밀착 배치 (+Y 버튼/안테나가 엄지 쪽 -X를 향함)
+                    Transform socket = CreateRightHandWeaponSocket(animator, rightHand);
+                    socket.name = "DetonatorSocket";
+
+                    Transform det = MakeGroup("DetonatorProp", socket).transform;
+                    det.localPosition = new Vector3(0f, -0.014f, 0.006f);
+                    det.localRotation = Quaternion.Euler(0f, 0f, 90f);
+                    MakeBox("DetonatorBody", det, Vector3.zero, new Vector3(0.048f, 0.115f, 0.036f), matMetal);
+                    MakeCyl("DetonatorAntenna", det, new Vector3(0.015f, 0.102f, 0f), new Vector3(0.010f, 0.062f, 0.010f), matMetal);
+                    MakeCyl("DetonatorButton", det, new Vector3(0f, 0.066f, 0f), new Vector3(0.036f, 0.022f, 0.036f), matLedGlow);
                 }
                 return;
             }
@@ -3907,16 +4674,10 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (TrySpawnRosterCharacter(parent, "Ending_Arsonist", worldPos, rot,
                 new[] { "man_hazard", "woman_hazard", "man_punk" },
-                out GameObject rootObj, out anim, out Animator animator))
+                out GameObject rootObj, out anim, out _))
             {
                 actorRoot = rootObj.transform;
-                ShowPreferredAnimation(anim, NpcAnimationState.Warn, NpcAnimationState.Idle);
-                Transform rightHand = animator != null ? animator.GetBoneTransform(HumanBodyBones.RightHand) : null;
-                if (rightHand != null)
-                {
-                    MakeBox("Lighter", rightHand, new Vector3(0f, 0.05f, 0.03f), new Vector3(0.04f, 0.07f, 0.028f), matMetal);
-                    MakeSphere("LighterFlame", rightHand, new Vector3(0f, 0.105f, 0.03f), new Vector3(0.045f, 0.075f, 0.045f), matFlameGlow);
-                }
+                ShowPreferredAnimation(anim, NpcAnimationState.Run, NpcAnimationState.Walk);
                 return;
             }
 
@@ -3952,8 +4713,9 @@ namespace OpenSourceTeam6.UI.Unity
             dir.y = 0f;
             Quaternion rot = dir.sqrMagnitude > 0.01f ? Quaternion.LookRotation(dir.normalized, Vector3.up) : Quaternion.Euler(0f, 180f, 0f);
 
-            if (TrySpawnRosterCharacter(parent, "Ending_Player_KneelingCrying", worldPos, rot,
-                new[] { "man_casual", "man_astronaut", "man_business" },
+            if (TrySpawnCustomizedRoleCharacter(parent, "Ending_Player_KneelingCrying", worldPos, rot,
+                isEmployee: false,
+                fallbackPreferredNames: new[] { "man_casual", "man_astronaut", "man_business" },
                 out GameObject rootObj, out NpcCharacterAnimation anim, out Animator animator))
             {
                 if (anim != null) anim.Show(NpcAnimationState.Idle);
@@ -3990,6 +4752,146 @@ namespace OpenSourceTeam6.UI.Unity
             }
             KneelingCryingPoseDriver fallbackDriver = ch.gameObject.AddComponent<KneelingCryingPoseDriver>();
             fallbackDriver.ConfigureFallback(upper);
+        }
+
+        private static CharacterAppearance ResolveCustomizedRoleAppearance(bool isEmployee)
+        {
+            if (isEmployee)
+            {
+                GameObject empObj = GameObject.Find("Demo_Employee_NPC");
+                if (empObj != null && empObj.TryGetComponent(out CharacterAppearance onEmp))
+                {
+                    return onEmp;
+                }
+            }
+            else
+            {
+                GameObject rigObj = GameObject.Find("PlayerRig");
+                if (rigObj != null && rigObj.TryGetComponent(out CharacterAppearance onRig))
+                {
+                    return onRig;
+                }
+            }
+
+            CharacterAppearance[] all = FindObjectsByType<CharacterAppearance>(FindObjectsInactive.Include);
+            for (int i = 0; i < all.Length; i++)
+            {
+                CharacterAppearance candidate = all[i];
+                if (candidate == null) continue;
+                if (candidate.IsEmployeeRole == isEmployee)
+                {
+                    return candidate;
+                }
+            }
+
+            return null;
+        }
+
+        private bool TrySpawnCustomizedRoleCharacter(
+            Transform parent,
+            string objName,
+            Vector3 worldPos,
+            Quaternion worldRot,
+            bool isEmployee,
+            string[] fallbackPreferredNames,
+            out GameObject rootObj,
+            out NpcCharacterAnimation anim,
+            out Animator animator)
+        {
+            rootObj = null;
+            anim = null;
+            animator = null;
+
+            CharacterAppearance appearance = ResolveCustomizedRoleAppearance(isEmployee);
+            GameObject activeVisual = appearance != null ? appearance.ActiveVisual : null;
+            if (appearance != null && activeVisual != null)
+            {
+                NpcPopulationController pop = FindAnyObjectByType<NpcPopulationController>(FindObjectsInactive.Include);
+                NpcCharacterRoster roster = pop != null ? PopRosterField?.GetValue(pop) as NpcCharacterRoster : null;
+                RuntimeAnimatorController controller = roster != null ? RosterAnimatorField?.GetValue(roster) as RuntimeAnimatorController : null;
+
+                rootObj = new GameObject(objName);
+                rootObj.transform.SetParent(parent, false);
+                rootObj.transform.SetPositionAndRotation(worldPos, worldRot);
+
+                GameObject staging = new GameObject("Staging");
+                staging.transform.SetParent(rootObj.transform, false);
+                staging.SetActive(false);
+
+                GameObject visual = Instantiate(activeVisual, staging.transform, false);
+                visual.name = activeVisual.name;
+                visual.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+                visual.transform.localScale = Vector3.one;
+
+                MonoBehaviour[] mbs = visual.GetComponentsInChildren<MonoBehaviour>(true);
+                for (int i = 0; i < mbs.Length; i++)
+                {
+                    if (mbs[i] != null && !(mbs[i] is NpcCharacterAnimation))
+                    {
+                        DestroyImmediate(mbs[i]);
+                    }
+                }
+                NavMeshAgent[] agents = visual.GetComponentsInChildren<NavMeshAgent>(true);
+                for (int i = 0; i < agents.Length; i++)
+                {
+                    if (agents[i] != null) DestroyImmediate(agents[i]);
+                }
+                Collider[] cols = visual.GetComponentsInChildren<Collider>(true);
+                for (int i = 0; i < cols.Length; i++)
+                {
+                    if (cols[i] != null) DestroyImmediate(cols[i]);
+                }
+
+                // 1인칭 ShadowsOnly로 숨겨져 있던 플레이어 모델·헤어까지 모두 정상 렌더링되도록 복원하고 현재 외형 옵션 재적용
+                Renderer[] renderers = visual.GetComponentsInChildren<Renderer>(true);
+                for (int i = 0; i < renderers.Length; i++)
+                {
+                    if (renderers[i] != null)
+                    {
+                        renderers[i].enabled = true;
+                        renderers[i].shadowCastingMode = ShadowCastingMode.On;
+                    }
+                }
+
+                appearance.ApplyCurrentSelectionTo(visual, forceVisibleShadows: true);
+
+                // 재적용된 헤어 부착물 포함 모든 렌더러 가시성 보장
+                Renderer[] updatedRenderers = visual.GetComponentsInChildren<Renderer>(true);
+                for (int i = 0; i < updatedRenderers.Length; i++)
+                {
+                    if (updatedRenderers[i] != null)
+                    {
+                        updatedRenderers[i].enabled = true;
+                        updatedRenderers[i].shadowCastingMode = ShadowCastingMode.On;
+                    }
+                }
+
+                visual.SetActive(true);
+                visual.transform.SetParent(rootObj.transform, false);
+                Destroy(staging);
+
+                animator = visual.GetComponentInChildren<Animator>(true);
+                if (animator != null)
+                {
+                    if (controller != null)
+                    {
+                        animator.runtimeAnimatorController = controller;
+                    }
+                    animator.applyRootMotion = false;
+                    animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                    animator.updateMode = AnimatorUpdateMode.UnscaledTime;
+                    animator.enabled = true;
+
+                    anim = animator.GetComponent<NpcCharacterAnimation>();
+                    if (anim == null) anim = animator.gameObject.AddComponent<NpcCharacterAnimation>();
+                    return true;
+                }
+
+                Destroy(rootObj);
+                rootObj = null;
+            }
+
+            return TrySpawnRosterCharacter(parent, objName, worldPos, worldRot, fallbackPreferredNames, out rootObj, out anim, out animator);
         }
 
         private bool TrySpawnRosterCharacter(
@@ -4095,26 +4997,62 @@ namespace OpenSourceTeam6.UI.Unity
             out GameObject bombObj,
             out Light ledLight)
         {
-            bombObj = MakeGroup("01_TimeBomb", parent);
-            bombObj.transform.position = worldPos;
+            bombObj = new GameObject("01_TimeBomb");
+            bombObj.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            bombObj.transform.localScale = Vector3.one;
 
-            Vector3[] sticks =
+            float ledHeight = 0.26f;
+            float lightHeight = 0.35f;
+
+            GameObject bombPrefab = Resources.Load<GameObject>("Endings/Props/TimeBomb");
+            if (bombPrefab != null)
             {
-                new Vector3(-0.09f, 0.08f, 0f), new Vector3(0f, 0.08f, 0f), new Vector3(0.09f, 0.08f, 0f),
-                new Vector3(-0.045f, 0.15f, 0f), new Vector3(0.045f, 0.15f, 0f)
-            };
-            for (int i = 0; i < sticks.Length; i++)
+                GameObject model = Instantiate(bombPrefab, bombObj.transform, false);
+                model.name = "TimeBombAsset";
+                // 아날로그 타이머 시계면이 외부 엔딩 카메라(+Z)를 정면으로 향하도록 정렬
+                model.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.Euler(0f, -127f, 0f));
+                model.transform.localScale = Vector3.one;
+
+                StripRuntimePropPhysics(model);
+
+                if (TryComputePropBounds(model, out Bounds rawBounds) && rawBounds.size.y > 0.001f)
+                {
+                    const float targetHeight = 0.48f;
+                    float scaleFactor = targetHeight / rawBounds.size.y;
+                    model.transform.localScale = Vector3.one * scaleFactor;
+
+                    if (TryComputePropBounds(model, out Bounds scaledBounds))
+                    {
+                        model.transform.localPosition -= new Vector3(scaledBounds.center.x, scaledBounds.min.y, scaledBounds.center.z);
+                        ledHeight = scaledBounds.size.y + 0.015f;
+                        lightHeight = scaledBounds.size.y + 0.10f;
+                    }
+                }
+
+                MakeSphere("TimerLED", bombObj.transform, new Vector3(0f, ledHeight, 0.04f), new Vector3(0.038f, 0.038f, 0.038f), matLedGlow);
+            }
+            else
             {
-                GameObject st = MakeCyl("Dynamite_" + i, bombObj.transform, sticks[i], new Vector3(0.075f, 0.22f, 0.075f), matRed);
-                st.transform.localEulerAngles = new Vector3(90f, 0f, 0f);
+                Vector3[] sticks =
+                {
+                    new Vector3(-0.09f, 0.08f, 0f), new Vector3(0f, 0.08f, 0f), new Vector3(0.09f, 0.08f, 0f),
+                    new Vector3(-0.045f, 0.15f, 0f), new Vector3(0.045f, 0.15f, 0f)
+                };
+                for (int i = 0; i < sticks.Length; i++)
+                {
+                    GameObject st = MakeCyl("Dynamite_" + i, bombObj.transform, sticks[i], new Vector3(0.075f, 0.22f, 0.075f), matRed);
+                    st.transform.localEulerAngles = new Vector3(90f, 0f, 0f);
+                }
+
+                MakeBox("Band_1", bombObj.transform, new Vector3(0f, 0.11f, -0.10f), new Vector3(0.28f, 0.16f, 0.05f), matBlack);
+                MakeBox("Band_2", bombObj.transform, new Vector3(0f, 0.11f,  0.10f), new Vector3(0.28f, 0.16f, 0.05f), matBlack);
+                MakeBox("TimerBox", bombObj.transform, new Vector3(0f, 0.21f, 0f), new Vector3(0.18f, 0.07f, 0.14f), matMetal);
+                MakeSphere("TimerLED", bombObj.transform, new Vector3(0f, 0.26f, 0.03f), new Vector3(0.05f, 0.05f, 0.05f), matLedGlow);
             }
 
-            MakeBox("Band_1", bombObj.transform, new Vector3(0f, 0.11f, -0.10f), new Vector3(0.28f, 0.16f, 0.05f), matBlack);
-            MakeBox("Band_2", bombObj.transform, new Vector3(0f, 0.11f,  0.10f), new Vector3(0.28f, 0.16f, 0.05f), matBlack);
-            MakeBox("TimerBox", bombObj.transform, new Vector3(0f, 0.21f, 0f), new Vector3(0.18f, 0.07f, 0.14f), matMetal);
-            MakeSphere("TimerLED", bombObj.transform, new Vector3(0f, 0.26f, 0.03f), new Vector3(0.05f, 0.05f, 0.05f), matLedGlow);
-
-            ledLight = CreateWorldPointLight(bombObj.transform, "BombBlinkLight", worldPos + new Vector3(0f, 0.35f, 0.15f), Color.red, 5.5f, 5f);
+            bombObj.transform.SetParent(parent, false);
+            bombObj.transform.position = worldPos;
+            ledLight = CreateWorldPointLight(bombObj.transform, "BombBlinkLight", worldPos + new Vector3(0f, lightHeight, 0.15f), Color.red, 5.5f, 5f);
         }
 
         private void BuildBombDebrisCluster(Transform parent, float cx, float storeWidth, float frontZ, float groundY, Material matGlass, Material matCharred, Shader urpLit)
@@ -4193,17 +5131,96 @@ namespace OpenSourceTeam6.UI.Unity
 
         private static void BuildRedGasolineCanister(Transform parent, Vector3 worldPos, float rotY, Material matRed, Material matMetal, Material matYellow)
         {
-            Transform can = MakeGroup("GasolineCanister", parent).transform;
+            GameObject canObj = new GameObject("GasolineCanister");
+            Transform can = canObj.transform;
+            can.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            can.localScale = Vector3.one;
+
+            GameObject gasPrefab = Resources.Load<GameObject>("Tools/GasCan/GasCan");
+            if (gasPrefab != null)
+            {
+                GameObject model = Instantiate(gasPrefab, can, false);
+                model.name = "GasCanAsset";
+                StripRuntimePropPhysics(model);
+
+                if (TryComputePropBounds(model, out Bounds rawBounds) && rawBounds.size.y > 0.001f)
+                {
+                    const float targetHeight = 0.46f;
+                    float scaleFactor = targetHeight / rawBounds.size.y;
+                    model.transform.localScale *= scaleFactor;
+
+                    if (TryComputePropBounds(model, out Bounds scaledBounds))
+                    {
+                        model.transform.localPosition -= new Vector3(scaledBounds.center.x, scaledBounds.min.y, scaledBounds.center.z);
+                    }
+                }
+            }
+            else
+            {
+                MakeBox("Body", can, new Vector3(0f, 0.20f, 0f), new Vector3(0.28f, 0.36f, 0.16f), matRed);
+                MakeBox("HazardStripe", can, new Vector3(0f, 0.20f, 0f), new Vector3(0.286f, 0.06f, 0.166f), matYellow);
+                MakeBox("HandleTop", can, new Vector3(-0.04f, 0.42f, 0f), new Vector3(0.18f, 0.04f, 0.05f), matRed);
+                MakeBox("HandlePost_L", can, new Vector3(-0.11f, 0.39f, 0f), new Vector3(0.04f, 0.05f, 0.05f), matRed);
+                MakeBox("HandlePost_R", can, new Vector3(0.03f, 0.39f, 0f), new Vector3(0.04f, 0.05f, 0.05f), matRed);
+                GameObject spout = MakeCyl("Spout", can, new Vector3(0.11f, 0.42f, 0f), new Vector3(0.04f, 0.08f, 0.04f), matMetal);
+                spout.transform.localEulerAngles = new Vector3(0f, 0f, -24f);
+            }
+
+            can.SetParent(parent, false);
             can.position = worldPos;
             can.eulerAngles = new Vector3(0f, rotY, 0f);
+        }
 
-            MakeBox("Body", can, new Vector3(0f, 0.20f, 0f), new Vector3(0.28f, 0.36f, 0.16f), matRed);
-            MakeBox("HazardStripe", can, new Vector3(0f, 0.20f, 0f), new Vector3(0.286f, 0.06f, 0.166f), matYellow);
-            MakeBox("HandleTop", can, new Vector3(-0.04f, 0.42f, 0f), new Vector3(0.18f, 0.04f, 0.05f), matRed);
-            MakeBox("HandlePost_L", can, new Vector3(-0.11f, 0.39f, 0f), new Vector3(0.04f, 0.05f, 0.05f), matRed);
-            MakeBox("HandlePost_R", can, new Vector3(0.03f, 0.39f, 0f), new Vector3(0.04f, 0.05f, 0.05f), matRed);
-            GameObject spout = MakeCyl("Spout", can, new Vector3(0.11f, 0.42f, 0f), new Vector3(0.04f, 0.08f, 0.04f), matMetal);
-            spout.transform.localEulerAngles = new Vector3(0f, 0f, -24f);
+        private static Transform FindChildRecursiveByName(Transform root, string targetName)
+        {
+            if (root == null || string.IsNullOrEmpty(targetName)) return null;
+            for (int i = 0; i < root.childCount; i++)
+            {
+                Transform child = root.GetChild(i);
+                if (child == null) continue;
+                if (string.Equals(child.name, targetName, StringComparison.OrdinalIgnoreCase)) return child;
+                Transform found = FindChildRecursiveByName(child, targetName);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        private static void StripRuntimePropPhysics(GameObject obj)
+        {
+            if (obj == null) return;
+            Collider[] cols = obj.GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < cols.Length; i++)
+            {
+                if (cols[i] != null) Destroy(cols[i]);
+            }
+            Rigidbody[] rbs = obj.GetComponentsInChildren<Rigidbody>(true);
+            for (int i = 0; i < rbs.Length; i++)
+            {
+                if (rbs[i] != null) Destroy(rbs[i]);
+            }
+        }
+
+        private static bool TryComputePropBounds(GameObject root, out Bounds combined)
+        {
+            combined = default;
+            if (root == null) return false;
+            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
+            bool hasBounds = false;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer r = renderers[i];
+                if (r == null) continue;
+                if (!hasBounds)
+                {
+                    combined = r.bounds;
+                    hasBounds = true;
+                }
+                else
+                {
+                    combined.Encapsulate(r.bounds);
+                }
+            }
+            return hasBounds;
         }
 
         // =========================================================================
@@ -4238,15 +5255,19 @@ namespace OpenSourceTeam6.UI.Unity
 
             Color accentColor = activeEndingType == StoreEndingType.NormalEnding1_SuccessLowStress
                 ? new Color(1.00f, 0.86f, 0.36f, 1f)
-                : new Color(1.00f, 0.44f, 0.28f, 1f);
+                : (activeEndingType == StoreEndingType.NormalEnding2_SuccessHighStress
+                    ? new Color(0.92f, 0.32f, 0.28f, 1f)
+                    : new Color(1.00f, 0.44f, 0.28f, 1f));
 
             string shortTitle = activeEndingType == StoreEndingType.NormalEnding1_SuccessLowStress
                 ? "★  진엔딩  ·  억만장자 편의점 신화 달성!"
-                : (activeEndingType == StoreEndingType.BadEnding1_TargetShortfall
-                    ? "매출 실패 엔딩  ·  목표 금액 미달 — 본사 추심원 강제 사출"
-                    : (activeEndingType == StoreEndingType.BadEnding2_StressOverflow
-                        ? "폭발 엔딩  ·  알바생 스트레스 100 폭주 — 편의점 폭탄 테러"
-                        : "화재 엔딩  ·  방화범 신고 실패 — 편의점 전소"));
+                : (activeEndingType == StoreEndingType.NormalEnding2_SuccessHighStress
+                    ? "노말엔딩 2  ·  고독한 성공 — 홀로 남은 억만장자"
+                    : (activeEndingType == StoreEndingType.BadEnding1_TargetShortfall
+                        ? "매출 실패 엔딩  ·  목표 금액 미달 — 본사 추심원 강제 사출"
+                        : (activeEndingType == StoreEndingType.BadEnding2_StressOverflow
+                            ? "폭발 엔딩  ·  알바생 스트레스 100 폭주 — 편의점 폭탄 테러"
+                            : "화재 엔딩  ·  방화범 신고 실패 — 편의점 전소")));
 
             hudTitleText = CreateUiLabel("TitleText", topBar.transform, uiFont, shortTitle, 30, accentColor, TextAnchor.MiddleCenter);
             StretchRect(hudTitleText.rectTransform, 48f, 8f, -48f, -14f);
@@ -4295,13 +5316,19 @@ namespace OpenSourceTeam6.UI.Unity
                 TextAnchor.MiddleLeft);
             SetAnchored(hudTraitsText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(68f, -52f), new Vector2(1240f, 32f));
 
+            string quotePrefix = activeEndingType == StoreEndingType.NormalEnding2_SuccessHighStress
+                ? "남겨진 핏자국 메시지"
+                : "AI 마지막 한마디";
+            Color quoteColor = activeEndingType == StoreEndingType.NormalEnding2_SuccessHighStress
+                ? new Color(0.96f, 0.38f, 0.36f, 1f)
+                : new Color(0.68f, 0.94f, 1.00f, 1f);
             hudAiQuoteText = CreateUiLabel(
                 "AiQuoteText",
                 botBar.transform,
                 uiFont,
-                $"AI 마지막 한마디 : \"{initialAiQuote}\"",
+                $"{quotePrefix} : \"{initialAiQuote}\"",
                 20,
-                new Color(0.68f, 0.94f, 1.00f, 1f),
+                quoteColor,
                 TextAnchor.MiddleLeft);
             hudAiQuoteText.horizontalOverflow = HorizontalWrapMode.Wrap;
             SetAnchored(hudAiQuoteText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(68f, -88f), new Vector2(1280f, 44f));
@@ -4407,6 +5434,9 @@ namespace OpenSourceTeam6.UI.Unity
                             return "사장님과 함께한 7일이 최고의 시간이었습니다! 이제 같이 억만장자 누려보시죠!";
                     }
 
+                case StoreEndingType.NormalEnding2_SuccessHighStress:
+                    return "너혼자 잘먹고 잘살아라";
+
                 case StoreEndingType.BadEnding1_TargetShortfall:
                     switch (persona.Profile.Archetype)
                     {
@@ -4461,10 +5491,12 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 Valid = true,
                 AmbientMode = RenderSettings.ambientMode,
+                AmbientLight = RenderSettings.ambientLight,
                 AmbientSkyColor = RenderSettings.ambientSkyColor,
                 AmbientEquatorColor = RenderSettings.ambientEquatorColor,
                 AmbientGroundColor = RenderSettings.ambientGroundColor,
                 AmbientIntensity = RenderSettings.ambientIntensity,
+                ReflectionIntensity = RenderSettings.reflectionIntensity,
                 Fog = RenderSettings.fog,
                 FogMode = RenderSettings.fogMode,
                 FogColor = RenderSettings.fogColor,
@@ -4642,10 +5674,12 @@ namespace OpenSourceTeam6.UI.Unity
             if (!savedEnv.Valid) return;
 
             RenderSettings.ambientMode = savedEnv.AmbientMode;
+            RenderSettings.ambientLight = savedEnv.AmbientLight;
             RenderSettings.ambientSkyColor = savedEnv.AmbientSkyColor;
             RenderSettings.ambientEquatorColor = savedEnv.AmbientEquatorColor;
             RenderSettings.ambientGroundColor = savedEnv.AmbientGroundColor;
             RenderSettings.ambientIntensity = savedEnv.AmbientIntensity;
+            RenderSettings.reflectionIntensity = savedEnv.ReflectionIntensity;
             RenderSettings.fog = savedEnv.Fog;
             RenderSettings.fogMode = savedEnv.FogMode;
             RenderSettings.fogColor = savedEnv.FogColor;
@@ -4831,6 +5865,51 @@ namespace OpenSourceTeam6.UI.Unity
                 }
             }
             spawnedTransientEffects.Clear();
+        }
+
+        private float ResolveOutdoorGroundSurfaceY(Vector3 worldPos, float fallbackY)
+        {
+            float bestY = float.MinValue;
+
+            // 1. 도로·인도 등 씬 메쉬 렌더러의 실제 상판 높이 검사 (Road_Asphalt는 콜라이더가 없으므로 렌더러 바운드 우선 확인)
+            Renderer[] allRenderers = FindObjectsByType<Renderer>(FindObjectsInactive.Exclude);
+            for (int i = 0; i < allRenderers.Length; i++)
+            {
+                Renderer r = allRenderers[i];
+                if (r == null || !r.enabled) continue;
+                if (stageRoot != null && r.transform.IsChildOf(stageRoot.transform)) continue;
+
+                string n = r.gameObject.name;
+                bool isRoadOrSidewalk =
+                    n.IndexOf("Road_Asphalt", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    n.IndexOf("Sidewalk", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    n.IndexOf("Ground", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (!isRoadOrSidewalk) continue;
+
+                Bounds b = r.bounds;
+                if (worldPos.x >= b.min.x && worldPos.x <= b.max.x &&
+                    worldPos.z >= b.min.z && worldPos.z <= b.max.z &&
+                    b.max.y >= -0.50f && b.max.y <= 0.35f)
+                {
+                    if (b.max.y > bestY) bestY = b.max.y;
+                }
+            }
+
+            // 2. 씬 콜라이더 레이캐스트 보강
+            RaycastHit[] hits = Physics.RaycastAll(new Vector3(worldPos.x, 3.0f, worldPos.z), Vector3.down, 6.0f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < hits.Length; i++)
+            {
+                Transform hitTr = hits[i].transform;
+                if (hitTr == null) continue;
+                if (stageRoot != null && hitTr.IsChildOf(stageRoot.transform)) continue;
+                float hy = hits[i].point.y;
+                if (hy >= -0.50f && hy <= 0.35f && hy > bestY)
+                {
+                    bestY = hy;
+                }
+            }
+
+            return bestY > float.MinValue * 0.5f ? bestY : fallbackY;
         }
 
         private static StoreLayoutInfo ResolveStoreLayout()
@@ -5250,6 +6329,7 @@ namespace OpenSourceTeam6.UI.Unity
         private Transform fallbackUpper;
         private Quaternion fallbackUpperBaseRot = Quaternion.identity;
 
+        private Transform hips;
         private Transform leftUpperLeg;
         private Transform leftLowerLeg;
         private Transform leftFoot;
@@ -5273,6 +6353,7 @@ namespace OpenSourceTeam6.UI.Unity
             groundY = targetGroundY;
             if (animator == null) return;
 
+            hips = animator.GetBoneTransform(HumanBodyBones.Hips);
             leftUpperLeg = animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
             leftLowerLeg = animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
             leftFoot = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
@@ -5319,19 +6400,37 @@ namespace OpenSourceTeam6.UI.Unity
             Vector3 right = transform.right;
             Vector3 up = transform.up;
 
-            // 1. 양 허벅지를 수직 하방으로 세우고 종아리를 뒤로 접어 무릎 꿇은 자세 구성
-            AimBone(leftUpperLeg, leftLowerLeg, (-up * 0.96f + fwd * 0.22f - right * 0.08f).normalized);
-            AimBone(rightUpperLeg, rightLowerLeg, (-up * 0.96f + fwd * 0.22f + right * 0.08f).normalized);
-            AimBone(leftLowerLeg, leftFoot, (-fwd * 0.94f - up * 0.28f - right * 0.05f).normalized);
-            AimBone(rightLowerLeg, rightFoot, (-fwd * 0.94f - up * 0.28f + right * 0.05f).normalized);
+            // 0. Idle 포즈의 좌우 골반 기울기를 수평으로 정렬해 양쪽 무릎 높이가 똑같이 맞춰지도록 보정
+            if (hips != null && leftUpperLeg != null && rightUpperLeg != null)
+            {
+                Vector3 hipLine = rightUpperLeg.position - leftUpperLeg.position;
+                if (hipLine.sqrMagnitude > 0.0001f)
+                {
+                    Vector3 flatHipLine = Vector3.ProjectOnPlane(hipLine, up);
+                    if (flatHipLine.sqrMagnitude > 0.0001f)
+                    {
+                        Quaternion levelDelta = Quaternion.FromToRotation(hipLine.normalized, flatHipLine.normalized);
+                        hips.rotation = levelDelta * hips.rotation;
+                    }
+                }
+            }
 
-            // 2. 양 무릎이 보도블록 바닥(groundY + 0.06m)에 정확히 닿도록 루트 높이 스냅
+            // 1. 양 허벅지를 수직 하방으로 대칭 정렬하고 종아리는 바닥과 나란히 뒤로 접어 양 무릎·정강이가 지면에 평평히 닿도록 구성
+            AimBone(leftUpperLeg, leftLowerLeg, (-up * 0.97f + fwd * 0.16f - right * 0.06f).normalized);
+            AimBone(rightUpperLeg, rightLowerLeg, (-up * 0.97f + fwd * 0.16f + right * 0.06f).normalized);
+            AimBone(leftLowerLeg, leftFoot, (-fwd * 0.99f + up * 0.04f - right * 0.04f).normalized);
+            AimBone(rightLowerLeg, rightFoot, (-fwd * 0.99f + up * 0.04f + right * 0.04f).normalized);
+
+            // 2. 양 무릎 및 발등이 실제 지면(groundY + 무릎 반경 0.055m)에 정확히 닿도록 루트 높이 스냅
             if (leftLowerLeg != null && rightLowerLeg != null)
             {
-                float minKneeY = Mathf.Min(leftLowerLeg.position.y, rightLowerLeg.position.y);
-                float targetKneeY = groundY + 0.06f;
-                float dy = targetKneeY - minKneeY;
-                if (Mathf.Abs(dy) < 1.8f)
+                float lowestContactY = Mathf.Min(leftLowerLeg.position.y, rightLowerLeg.position.y);
+                if (leftFoot != null) lowestContactY = Mathf.Min(lowestContactY, leftFoot.position.y);
+                if (rightFoot != null) lowestContactY = Mathf.Min(lowestContactY, rightFoot.position.y);
+
+                float targetContactY = groundY + 0.055f;
+                float dy = targetContactY - lowestContactY;
+                if (Mathf.Abs(dy) < 2.2f)
                 {
                     transform.position += Vector3.up * dy;
                 }

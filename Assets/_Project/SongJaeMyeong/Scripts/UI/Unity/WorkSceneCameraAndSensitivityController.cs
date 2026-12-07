@@ -1,5 +1,6 @@
 using System;
 using System.Reflection;
+using OpenSourceTeam6.Customers.Unity;
 using OpenSourceTeam6.Movement.Unity;
 using OpenSourceTeam6.Time.Unity;
 using OpenSourceTeam6.UI.Core;
@@ -51,6 +52,7 @@ namespace OpenSourceTeam6.UI.Unity
         [SerializeField] private GameObject lobbyHeroCharacterRoot;
         [SerializeField] private TimeEnvironmentController timeEnvironment;
         [SerializeField] private Light sunLight;
+        [SerializeField] private bool enableLobbyYawSway = false;
         [SerializeField] private float lobbyGentleYawSwayDegrees = 0.6f;
         [SerializeField] private float lobbySwaySpeed = 0.22f;
 
@@ -74,6 +76,12 @@ namespace OpenSourceTeam6.UI.Unity
             if (lobbyOverviewCamera != null)
             {
                 lobbyBaseRotation = lobbyOverviewCamera.transform.rotation;
+                EnableSmoothCameraAntiAliasing(lobbyOverviewCamera);
+            }
+
+            if (playerFirstPersonCamera != null)
+            {
+                EnableSmoothCameraAntiAliasing(playerFirstPersonCamera);
             }
 
             if (lobbyHeroCharacterRoot == null)
@@ -351,10 +359,53 @@ namespace OpenSourceTeam6.UI.Unity
                 ReleaseTransitionInputLock();
             }
 
-            if (!isUsingFirstPersonCamera && lobbyOverviewCamera != null && lobbyGentleYawSwayDegrees > 0.01f)
+            if (!isUsingFirstPersonCamera && lobbyOverviewCamera != null)
             {
-                float yawOffset = Mathf.Sin(UnityEngine.Time.unscaledTime * lobbySwaySpeed) * lobbyGentleYawSwayDegrees;
-                lobbyOverviewCamera.transform.rotation = lobbyBaseRotation * Quaternion.Euler(0f, yawOffset, 0f);
+                if (enableLobbyYawSway && lobbyGentleYawSwayDegrees > 0.01f)
+                {
+                    float yawOffset = Mathf.Sin(UnityEngine.Time.unscaledTime * lobbySwaySpeed) * lobbyGentleYawSwayDegrees;
+                    lobbyOverviewCamera.transform.rotation = lobbyBaseRotation * Quaternion.Euler(0f, yawOffset, 0f);
+                }
+                else
+                {
+                    lobbyOverviewCamera.transform.rotation = lobbyBaseRotation;
+                }
+            }
+        }
+
+        private static void EnableSmoothCameraAntiAliasing(Camera targetCamera)
+        {
+            if (targetCamera == null) return;
+
+            Type urpCamDataType = Type.GetType(
+                "UnityEngine.Rendering.Universal.UniversalAdditionalCameraData, Unity.RenderPipelines.Universal.Runtime");
+            if (urpCamDataType == null) return;
+
+            Component camData = targetCamera.GetComponent(urpCamDataType);
+            if (camData == null) return;
+
+            try
+            {
+                PropertyInfo aaProp = urpCamDataType.GetProperty("antialiasing", BindingFlags.Instance | BindingFlags.Public);
+                if (aaProp != null && aaProp.CanRead && aaProp.CanWrite && aaProp.PropertyType.IsEnum)
+                {
+                    object currentMode = aaProp.GetValue(camData);
+                    if (currentMode != null && string.Equals(currentMode.ToString(), "None", StringComparison.Ordinal))
+                    {
+                        object smaa = Enum.Parse(aaProp.PropertyType, "SubpixelMorphologicalAntiAliasing");
+                        aaProp.SetValue(camData, smaa);
+                    }
+                }
+
+                PropertyInfo qualityProp = urpCamDataType.GetProperty("antialiasingQuality", BindingFlags.Instance | BindingFlags.Public);
+                if (qualityProp != null && qualityProp.CanWrite && qualityProp.PropertyType.IsEnum)
+                {
+                    object highQuality = Enum.Parse(qualityProp.PropertyType, "High");
+                    qualityProp.SetValue(camData, highQuality);
+                }
+            }
+            catch (Exception)
+            {
             }
         }
 
@@ -496,25 +547,29 @@ namespace OpenSourceTeam6.UI.Unity
                 playerFirstPersonCamera.tag = useFirstPerson ? "MainCamera" : "Untagged";
             }
 
-            if (playerVisualRenderers != null && playerVisualRenderers.Length > 0)
+            bool hasCustomAppearance = playerRig != null && playerRig.GetComponent<CharacterAppearance>() != null;
+            if (!hasCustomAppearance)
             {
-                for (int i = 0; i < playerVisualRenderers.Length; i++)
+                if (playerVisualRenderers != null && playerVisualRenderers.Length > 0)
                 {
-                    if (playerVisualRenderers[i] != null)
+                    for (int i = 0; i < playerVisualRenderers.Length; i++)
                     {
-                        playerVisualRenderers[i].enabled = !useFirstPerson;
+                        if (playerVisualRenderers[i] != null)
+                        {
+                            playerVisualRenderers[i].enabled = !useFirstPerson;
+                        }
+                    }
+
+                    if (playerVisualRenderer != null && playerVisualRenderer.gameObject.name == "PlayerVisualCapsule")
+                    {
+                        playerVisualRenderer.enabled = false;
                     }
                 }
-
-                if (playerVisualRenderer != null && playerVisualRenderer.gameObject.name == "PlayerVisualCapsule")
+                else if (playerVisualRenderer != null)
                 {
-                    playerVisualRenderer.enabled = false;
+                    // 제3자 로비 카메라에서는 플레이어 모델을 보여주고, 1인칭 플레이 시에는 시야를 가리지 않도록 숨긴다.
+                    playerVisualRenderer.enabled = !useFirstPerson;
                 }
-            }
-            else if (playerVisualRenderer != null)
-            {
-                // 제3자 로비 카메라에서는 플레이어 모델을 보여주고, 1인칭 플레이 시에는 시야를 가리지 않도록 숨긴다.
-                playerVisualRenderer.enabled = !useFirstPerson;
             }
 
             if (lobbyHeroCharacterRoot != null && lobbyHeroCharacterRoot.activeSelf != !useFirstPerson)
@@ -542,6 +597,24 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     return;
                 }
+            }
+
+            if (playerRig.GetComponent<CharacterAppearance>() != null)
+            {
+                Transform capsuleTrExisting = playerRig.transform.Find("PlayerVisualCapsule");
+                if (capsuleTrExisting != null && capsuleTrExisting.gameObject.activeSelf)
+                {
+                    capsuleTrExisting.gameObject.SetActive(false);
+                }
+
+                Transform strayAstroTr = playerRig.transform.Find("PlayerVisualRoot");
+                if (strayAstroTr != null && strayAstroTr.gameObject.activeSelf)
+                {
+                    strayAstroTr.gameObject.SetActive(false);
+                }
+
+                playerVisualRenderers = Array.Empty<Renderer>();
+                return;
             }
 
             Transform capsuleTr = playerRig.transform.Find("PlayerVisualCapsule");

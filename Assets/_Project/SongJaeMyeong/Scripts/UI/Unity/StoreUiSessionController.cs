@@ -41,6 +41,8 @@ namespace OpenSourceTeam6.UI.Unity
         [SerializeField] private TimeEnvironmentController timeEnvironmentController;
         [Tooltip("추후 2일차 또는 3일차 날씨 이벤트(비) 자동 적용 여부. 1일차는 항상 맑은 낮과 밤으로 진행됩니다.")]
         [SerializeField] private bool enableDay2Or3RainEvent = false;
+        [Tooltip("메인 로비 화면에서 24시간(아침→낮→노을→밤→아침)이 한 바퀴 흐르는 실제 초 단위 길이입니다.")]
+        [SerializeField, Min(10f)] private float lobbyDayCycleSeconds = 120f;
 
         [Header("Inventory & POS Sales Ledger (물품 재고·판매·총매출)")]
         [SerializeField] private StoreInventoryManager inventoryManager;
@@ -99,6 +101,7 @@ namespace OpenSourceTeam6.UI.Unity
 
         private float remainingDaySeconds;
         private float totalDaySeconds;
+        private float lobbyAmbientElapsedSeconds;
         private bool ownsFallbackExternalClock;
         private int fallbackActiveTimeDayId;
         private EmployeeHudSnapshot lastEmployeeSnapshot;
@@ -149,6 +152,7 @@ namespace OpenSourceTeam6.UI.Unity
         public event Action VoiceRecordToggleRequested;
         public event Action DayStarted;
         public event Action<StringBuilder> AppendDaySettlementDetails;
+        public event Action<string, float> EventReputationPenaltyRecorded;
         public event Action<float> MouseSensitivityChanged;
         public event Action<StaffWorkRole> EmployeeTaskCompleted;
 
@@ -340,6 +344,7 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (businessTimeController != null)
             {
+                businessTimeController.ClearAmbientPreview();
                 businessTimeController.Clock.IsPaused = false;
                 if (ownsFallbackExternalClock)
                 {
@@ -362,6 +367,7 @@ namespace OpenSourceTeam6.UI.Unity
         {
             FlushPendingScreenLock();
             SyncRainAmbienceAudio();
+            TickLobbyAmbientTime();
             if (!IsPersonaSetupOpen && !IsCommandOverlayOpen)
             {
                 KoreanImeInputFieldHelper.SetImeCompositionMode(IMECompositionMode.Off);
@@ -623,12 +629,9 @@ namespace OpenSourceTeam6.UI.Unity
             CurrentMode = UiScreenMode.Lobby;
             StopEndingCinematic();
             isWaitingSettlementReceiptPrint = false;
+            remainingDaySeconds = totalDaySeconds > 0f ? totalDaySeconds : settlementSettings.DayDurationSeconds;
+            ResetTimeSystemForDayEnd(resetLobbyClockToMorning: true);
             SyncTimeSystemPauseState();
-            if (ownsFallbackExternalClock && businessTimeController != null && fallbackActiveTimeDayId > 0)
-            {
-                businessTimeController.Clock.CancelDay(fallbackActiveTimeDayId);
-                fallbackActiveTimeDayId = 0;
-            }
 
             if (lobbyPanel != null) lobbyPanel.SetVisible(true);
             if (personaSetupPanel != null) personaSetupPanel.SetVisible(false);
@@ -750,7 +753,7 @@ namespace OpenSourceTeam6.UI.Unity
                     CommandFeedbackKind.Info,
                     string.Empty,
                     string.Empty,
-                    "[R] 키(누른 채 말하기) 또는 [V] 키로 음성 지시하거나 [Tab] 키로 텍스트 명령창을 여세요."));
+                    "[R]/[V] 음성 지시  ·  [Tab] 텍스트 명령  ·  [H] 대화 기록"));
             }
 
             if (worldStatusPresenter != null)
@@ -761,14 +764,6 @@ namespace OpenSourceTeam6.UI.Unity
 
             PrepareTimeSystemForDayStart(dayNumber);
             DayStarted?.Invoke();
-            if (dayNumber == 1 && !string.IsNullOrWhiteSpace(CurrentPersona.EvaluationSummary) && inGameHud != null)
-            {
-                inGameHud.RenderFeedback(new VoiceCommandFeedback(
-                    CommandFeedbackKind.Info,
-                    string.Empty,
-                    string.Empty,
-                    $"[채용 심사 반영] {CurrentPersona.EvaluationSummary}"));
-            }
             RefreshTopBar();
             if (playDoorChime)
             {
@@ -840,6 +835,13 @@ namespace OpenSourceTeam6.UI.Unity
             }
         }
 
+        public void AppendCustomerChatLog(string speakerLabel, string message)
+        {
+            if (string.IsNullOrWhiteSpace(message)) return;
+            string speaker = string.IsNullOrWhiteSpace(speakerLabel) ? "손님" : speakerLabel;
+            inGameHud?.AppendChatLog(speaker, message, ChatLogSenderKind.Customer);
+        }
+
         public void PushCommandFeedback(VoiceCommandFeedback feedback)
         {
             PushCommandFeedback(feedback, playFeedbackSfx: true);
@@ -862,17 +864,69 @@ namespace OpenSourceTeam6.UI.Unity
                 lastEmployeeAiDialogue = feedback.EmployeeDialogue.Trim();
                 inGameHud?.AppendChatLog(CurrentPersona.EmployeeName, feedback.EmployeeDialogue, ChatLogSenderKind.Employee);
             }
-            else if (!string.IsNullOrWhiteSpace(feedback.DetailMessage) &&
-                     !feedback.DetailMessage.StartsWith("[점장 직접 계산", StringComparison.Ordinal) &&
-                     !feedback.DetailMessage.StartsWith("[알바 계산 완료", StringComparison.Ordinal))
+            else if (ShouldAppendFeedbackToChatLog(feedback, out string logSpeaker, out ChatLogSenderKind logKind))
             {
-                inGameHud?.AppendChatLog("시스템", feedback.DetailMessage, ChatLogSenderKind.System);
+                inGameHud?.AppendChatLog(logSpeaker, feedback.DetailMessage, logKind);
             }
 
             if (worldStatusPresenter != null && !string.IsNullOrWhiteSpace(feedback.EmployeeDialogue))
             {
                 worldStatusPresenter.ShowSpeechBubble(feedback.EmployeeDialogue, feedback.Kind);
             }
+        }
+
+        /// <summary>
+        /// 하단 대화 로그(H)를 깔끔하게 유지하기 위해 나·알바·손님 대사 외에는
+        /// 실제 오류 메시지와 게임 진행에 필수적인 긴급 경보만 선별 기록한다.
+        /// </summary>
+        private static bool ShouldAppendFeedbackToChatLog(
+            VoiceCommandFeedback feedback,
+            out string speakerLabel,
+            out ChatLogSenderKind senderKind)
+        {
+            speakerLabel = "오류";
+            senderKind = ChatLogSenderKind.Error;
+
+            if (string.IsNullOrWhiteSpace(feedback.DetailMessage))
+            {
+                return false;
+            }
+
+            string code = feedback.ActionSummary ?? string.Empty;
+
+            // 긴급 위기 경보(방화범·도둑·침수 출입 중단)는 필수 안내로 유지한다.
+            if (code == "ARSONIST_ALERT" || code == "SHOPLIFTER_ALERT" || code == "FLOOD_EVICT")
+            {
+                speakerLabel = "경고";
+                senderKind = ChatLogSenderKind.Error;
+                return true;
+            }
+
+            // 상단 배너나 손님 대사로 이미 표시되는 일반 이벤트 알림·감점·중복 알림은 대화 로그에서 제외한다.
+            if (code == "AUDITOR_ON" ||
+                code == "ARSONIST_ENTER" ||
+                code == "MESSY_SHELF" ||
+                code == "MESSY_SHELF_PENALTY" ||
+                code == "TRASH_PENALTY" ||
+                code == "CIGARETTE_TIMEOUT" ||
+                code == "DINING_CHECKOUT_TIMEOUT" ||
+                code == "SHOPLIFTER_ESCAPED" ||
+                code == "CUSTOMER_QUESTION_WRONG")
+            {
+                return false;
+            }
+
+            // 음성 인식 실패·미지원 명령·담배 오선택·시스템/이동 오류·감정 거부(대사 없음)는 오류 로그로 기록한다.
+            if (feedback.Kind == CommandFeedbackKind.RecognitionFailed ||
+                feedback.Kind == CommandFeedbackKind.SystemOrMoveError ||
+                feedback.Kind == CommandFeedbackKind.RefusedByEmotion)
+            {
+                speakerLabel = "오류";
+                senderKind = ChatLogSenderKind.Error;
+                return true;
+            }
+
+            return false;
         }
 
         public void RecordWorkSample(StaffWorkRole role, float stress, float deltaSeconds)
@@ -943,11 +997,8 @@ namespace OpenSourceTeam6.UI.Unity
 
             DaySettlementResult result = settlementSession.SettleOnce(endingStress, itemSalesWon);
             lastSettlementResult = result;
-            if (ownsFallbackExternalClock && businessTimeController != null && fallbackActiveTimeDayId > 0)
-            {
-                businessTimeController.ApplyExternalProgress(fallbackActiveTimeDayId, 1.0);
-                businessTimeController.Clock.ConfirmSettlement(fallbackActiveTimeDayId);
-            }
+            remainingDaySeconds = totalDaySeconds > 0f ? totalDaySeconds : settlementSettings.DayDurationSeconds;
+            ResetTimeSystemForDayEnd(resetLobbyClockToMorning: true);
 
             // 목표 매출 미달(사출 엔딩) 또는 스트레스 100 초과 시 정산 영수증 화면을 거치지 않고 일차 종료 즉시 엔딩 화면으로 직행
             bool isTargetShortfall = result.OutcomeGrade == DayOutcomeGrade.FailedTargetShortfall;
@@ -1062,6 +1113,8 @@ namespace OpenSourceTeam6.UI.Unity
             RestoreTimeScale();
 
             isWaitingSettlementReceiptPrint = false;
+            remainingDaySeconds = totalDaySeconds > 0f ? totalDaySeconds : settlementSettings.DayDurationSeconds;
+            ResetTimeSystemForDayEnd(resetLobbyClockToMorning: true);
 
             int actualWon = useActualItemSalesOnly
                 ? (inventoryManager != null ? inventoryManager.TodayRevenueWon : 0)
@@ -1071,10 +1124,13 @@ namespace OpenSourceTeam6.UI.Unity
                 : settlementSession.TargetBalanceWon;
             float effectiveStress = endingType == StoreEndingType.BadEnding2_StressOverflow
                 ? Mathf.Max(lastEmployeeSnapshot.Stress, StoreEndingRules.StressOverflowThreshold)
-                : (endingType == StoreEndingType.NormalEnding1_SuccessLowStress
-                    ? Mathf.Min(lastEmployeeSnapshot.Stress, 28f)
-                    : lastEmployeeSnapshot.Stress);
-            int effectiveActualWon = endingType == StoreEndingType.NormalEnding1_SuccessLowStress
+                : (endingType == StoreEndingType.NormalEnding2_SuccessHighStress
+                    ? Mathf.Clamp(Mathf.Max(lastEmployeeSnapshot.Stress, StoreEndingRules.BadStressEndingThreshold + 18f), StoreEndingRules.BadStressEndingThreshold, 95f)
+                    : (endingType == StoreEndingType.NormalEnding1_SuccessLowStress
+                        ? Mathf.Min(lastEmployeeSnapshot.Stress, 28f)
+                        : lastEmployeeSnapshot.Stress));
+            int effectiveActualWon = (endingType == StoreEndingType.NormalEnding1_SuccessLowStress ||
+                                      endingType == StoreEndingType.NormalEnding2_SuccessHighStress)
                 ? Mathf.Max(actualWon, targetWon)
                 : actualWon;
 
@@ -1484,6 +1540,14 @@ namespace OpenSourceTeam6.UI.Unity
             }
         }
 
+        public void NotifyEventReputationPenalty(string reasonCategory, float penaltyPoints)
+        {
+            if (penaltyPoints <= 0f) return;
+            EventReputationPenaltyRecorded?.Invoke(
+                string.IsNullOrWhiteSpace(reasonCategory) ? "돌발 이벤트 미처리" : reasonCategory,
+                penaltyPoints);
+        }
+
         public void ToggleEmployeeStatusCardFold()
         {
             if (inGameHud == null || CurrentMode != UiScreenMode.InGame) return;
@@ -1610,6 +1674,7 @@ namespace OpenSourceTeam6.UI.Unity
             ResolveTimeSystem();
             if (businessTimeController != null)
             {
+                businessTimeController.ClearAmbientPreview();
                 businessTimeController.Clock.IsPaused = false;
                 if (businessTimeController.Clock.Phase == BusinessPhase.Open)
                 {
@@ -1634,6 +1699,68 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 timeEnvironmentController.IsRain = StoreDayTimeRules.ShouldRainForDay(dayNumber, enableDay2Or3RainEvent);
             }
+        }
+
+        private void ResetTimeSystemForDayEnd(bool resetLobbyClockToMorning)
+        {
+            ResolveTimeSystem();
+            if (resetLobbyClockToMorning)
+            {
+                lobbyAmbientElapsedSeconds = 0f;
+            }
+
+            if (businessTimeController != null)
+            {
+                businessTimeController.Clock.IsPaused = false;
+                if (businessTimeController.Clock.Phase == BusinessPhase.Open)
+                {
+                    businessTimeController.Clock.CancelDay(businessTimeController.Clock.DayId);
+                }
+                else if (businessTimeController.Clock.Phase == BusinessPhase.Closing)
+                {
+                    businessTimeController.Clock.ConfirmSettlement(businessTimeController.Clock.DayId);
+                }
+
+                fallbackActiveTimeDayId = 0;
+
+                // 일차가 종료되거나 메인 로비로 복귀할 때마다 이전 영업 시각을 08:00 아침으로 초기화한다.
+                businessTimeController.SetAmbientPreview(0f, 0f);
+            }
+
+            if (timeEnvironmentController != null)
+            {
+                timeEnvironmentController.IsRain = false;
+            }
+        }
+
+        private void TickLobbyAmbientTime()
+        {
+            if (CurrentMode != UiScreenMode.Lobby ||
+                IsEndingCinematicPlaying ||
+                IsEndingVisible ||
+                isTransitionFading ||
+                StoreStartupLoadingWarmup.IsWarmingUp)
+            {
+                return;
+            }
+
+            if (businessTimeController == null)
+            {
+                ResolveTimeSystem();
+            }
+
+            if (businessTimeController == null)
+            {
+                return;
+            }
+
+            float cycleSeconds = Mathf.Max(10f, lobbyDayCycleSeconds);
+            float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
+            lobbyAmbientElapsedSeconds += dt;
+            float normalizedProgress = Mathf.Repeat(lobbyAmbientElapsedSeconds / cycleSeconds, 1f);
+            float elapsedGameHours = (lobbyAmbientElapsedSeconds / cycleSeconds) * 24f;
+            businessTimeController.Clock.IsPaused = false;
+            businessTimeController.SetAmbientPreview(normalizedProgress, elapsedGameHours);
         }
 
         private void SyncTimeSystemPauseState()
@@ -1692,23 +1819,10 @@ namespace OpenSourceTeam6.UI.Unity
                 return;
             }
 
-            if (IsEndingCinematicPlaying &&
-                endingCinematicDirector != null &&
-                (endingCinematicDirector.ActiveEndingType == StoreEndingType.BadEnding1_TargetShortfall ||
-                 endingCinematicDirector.ActiveEndingType == StoreEndingType.BadEnding2_StressOverflow ||
-                 endingCinematicDirector.ActiveEndingType == StoreEndingType.BadEnding3_Arsonist))
+            if ((IsEndingCinematicPlaying && endingCinematicDirector != null) ||
+                (IsEndingVisible && endingPanel != null))
             {
-                // 매출 실패(총격)·폭탄 폭파·방화 화재 시네마틱에서는 긴장감과 효과음이 돋보이도록 BGM을 끈다.
-                activeAudioPlayer.StopBgm();
-                return;
-            }
-
-            if (IsEndingVisible &&
-                endingPanel != null &&
-                (endingPanel.CurrentEndingType == StoreEndingType.BadEnding1_TargetShortfall ||
-                 endingPanel.CurrentEndingType == StoreEndingType.BadEnding2_StressOverflow ||
-                 endingPanel.CurrentEndingType == StoreEndingType.BadEnding3_Arsonist))
-            {
+                // 진엔딩을 포함한 모든 엔딩 시네마틱·리포트 화면에서는 연출 몰입을 위해 BGM을 끈다.
                 activeAudioPlayer.StopBgm();
                 return;
             }
@@ -2645,6 +2759,27 @@ namespace OpenSourceTeam6.UI.Unity
             ProcessedTexts.Clear();
         }
 
+        /// <summary>
+        /// 저해상도·HiDPI 배율 노트북 화면에서 Mipmap 없는 동적 폰트 아틀라스를 과도하게 축소하면
+        /// 얇은 한글 획이 깨지는 현상을 막기 위해, 현재 Canvas 배율에 맞춘 안전한 슈퍼샘플링 배수를 계산한다.
+        /// </summary>
+        public static float ComputeSafeSupersampleFactor(float canvasScaleX, int sourceFontSize)
+        {
+            float baseFactor = sourceFontSize >= 56 ? 1.5f : 2.0f;
+            if (canvasScaleX >= 0.85f)
+            {
+                return baseFactor;
+            }
+
+            if (canvasScaleX <= 0.68f)
+            {
+                return 1.0f;
+            }
+
+            float t = Mathf.InverseLerp(0.68f, 0.85f, canvasScaleX);
+            return Mathf.Lerp(1.0f, baseFactor, t);
+        }
+
         public static void ApplyToHierarchy(GameObject root)
         {
             if (root == null || !root.activeInHierarchy)
@@ -2655,9 +2790,19 @@ namespace OpenSourceTeam6.UI.Unity
             Canvas.ForceUpdateCanvases();
 
             Canvas rootCanvas = root.GetComponentInParent<Canvas>();
+            if (rootCanvas != null && rootCanvas.renderMode == RenderMode.WorldSpace)
+            {
+                CanvasScaler worldScaler = rootCanvas.GetComponent<CanvasScaler>();
+                if (worldScaler != null && worldScaler.dynamicPixelsPerUnit < 3f)
+                {
+                    worldScaler.dynamicPixelsPerUnit = 3f;
+                }
+            }
+
             float canvasScaleX = rootCanvas != null && Mathf.Abs(rootCanvas.transform.lossyScale.x) > 0.0001f
                 ? Mathf.Abs(rootCanvas.transform.lossyScale.x)
                 : 1f;
+            bool isWorldSpaceCanvas = rootCanvas != null && rootCanvas.renderMode == RenderMode.WorldSpace;
 
             Text[] texts = root.GetComponentsInChildren<Text>(includeInactive: false);
             for (int i = 0; i < texts.Length; i++)
@@ -2714,7 +2859,14 @@ namespace OpenSourceTeam6.UI.Unity
                     continue;
                 }
 
-                float factor = txt.fontSize >= 56 ? 1.5f : 2.0f;
+                float factor = isWorldSpaceCanvas
+                    ? (txt.fontSize >= 56 ? 1.5f : 2.0f)
+                    : ComputeSafeSupersampleFactor(canvasScaleX, txt.fontSize);
+                if (factor <= 1.01f)
+                {
+                    continue;
+                }
+
                 int targetFontSize = Mathf.Clamp(Mathf.RoundToInt(txt.fontSize * factor), 24, 140);
                 float actualFactor = txt.fontSize > 0 ? (float)targetFontSize / txt.fontSize : factor;
                 if (actualFactor <= 1.01f)

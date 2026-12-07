@@ -120,6 +120,11 @@ namespace EmployeeVoice
         private bool activeMoveIsClean;
         private int activeCleanSpillId = -1;
         private int pendingCleanFinishSpillId = -1;
+        private bool autoContinueCleaning;
+        private bool pendingContinueCleanAfterEvent;
+        private int lastCompletedCleanSpillId = -1;
+        private int consecutiveCleanSpotsDone;
+        private const int MaxConsecutiveCleanSpotsPerCommand = 24;
         private float cleanAnimationRemaining;
         private float cleanAnimationTotalDuration = EmployeeFloorCleanDurationSeconds;
         private GameObject employeePhoneProp;
@@ -906,6 +911,19 @@ namespace EmployeeVoice
                 }
             }
 
+            if (pendingContinueCleanAfterEvent && activeMove == 0 && cleanAnimationRemaining <= 0f)
+            {
+                pendingContinueCleanAfterEvent = false;
+                int prevCleanId = lastCompletedCleanSpillId;
+                lastCompletedCleanSpillId = -1;
+                if (autoContinueCleaning &&
+                    TryDispatchNextCleanTarget(GetComponent<IntegratedNpcSession>(), prevCleanId))
+                {
+                    return;
+                }
+                autoContinueCleaning = false;
+            }
+
             if (horizontalSpeedSquared > 0.01f)
             {
                 if (cleanAnimationRemaining > 0f || pendingCleanFinishSpillId >= 0)
@@ -942,10 +960,16 @@ namespace EmployeeVoice
                             isCleaning: cleanAnimationRemaining > 0f);
                     if (!stillExists && cleanAnimationRemaining > 0f)
                     {
-                        // 점장이 먼저 청소를 끝냈을 경우 즉시 청소 모션·사운드 종료
+                        // 점장이 먼저 청소를 끝냈을 경우 즉시 청소 모션·사운드 종료 후 남은 오염 확인
+                        int skippedSpillId = pendingCleanFinishSpillId;
                         StopEmployeeCleaningPhase();
                         activeWorkRole = StaffWorkRole.Idle;
                         UpdateHud();
+                        if (autoContinueCleaning && TryDispatchNextCleanTarget(integratedClean, skippedSpillId))
+                        {
+                            return;
+                        }
+                        autoContinueCleaning = false;
                         return;
                     }
                 }
@@ -977,7 +1001,16 @@ namespace EmployeeVoice
                         : "해당 오염은 이미 처리되었습니다.";
                     Feedback(CommandFeedbackKind.Accepted, cleanMsg);
                     UpdateHud();
-                    if (cleaned) ApplyTaskCompletionStressAndFatigue(StaffWorkRole.Other);
+                    if (cleaned && ApplyTaskCompletionStressAndFatigue(StaffWorkRole.Other))
+                    {
+                        autoContinueCleaning = false;
+                        return;
+                    }
+                    if (autoContinueCleaning && TryDispatchNextCleanTarget(integratedClean, completedSpillId))
+                    {
+                        return;
+                    }
+                    autoContinueCleaning = false;
                 }
                 else
                 {
@@ -1368,6 +1401,7 @@ namespace EmployeeVoice
                     activeMoveIsRest = false;
                     activeMoveIsClean = false;
                     activeCleanSpillId = -1;
+                    ResetContinuousCleaningState();
                     activeMove = move.RequestId;
                     lastArrivedMove = 0;
                     activeMoveIsRestock = false;
@@ -1519,6 +1553,7 @@ namespace EmployeeVoice
                         activeMoveIsRest = false;
                         activeMoveIsClean = false;
                         activeCleanSpillId = -1;
+                        ResetContinuousCleaningState();
                         activeMoveIsRestock = false;
                         diningBinWork = DiningBinWork.None;
 
@@ -1563,6 +1598,10 @@ namespace EmployeeVoice
                 activeMoveIsRest = false;
                 activeMoveIsClean = (workAction == EmployeeAction.CLEAN || workAction == EmployeeAction.HANDLE_EVENT) && targetCleanSpillId >= 0;
                 activeCleanSpillId = activeMoveIsClean ? targetCleanSpillId : -1;
+                autoContinueCleaning = workAction == EmployeeAction.CLEAN && !emptyDiningBin && targetCleanSpillId >= 0;
+                pendingContinueCleanAfterEvent = false;
+                lastCompletedCleanSpillId = -1;
+                consecutiveCleanSpotsDone = 0;
                 activeMove = receipt.RequestId;
                 lastArrivedMove = 0;
                 activeMoveIsRestock = workAction == EmployeeAction.RESTOCK;
@@ -2330,6 +2369,11 @@ namespace EmployeeVoice
                                 StopEmployeeCleaningPhase();
                                 activeWorkRole = StaffWorkRole.Idle;
                                 Feedback(CommandFeedbackKind.Info, "해당 오염은 이미 처리되었습니다.");
+                                if (autoContinueCleaning && TryDispatchNextCleanTarget(integratedStore, finishedCleanSpillId))
+                                {
+                                    return;
+                                }
+                                autoContinueCleaning = false;
                             }
                             else
                             {
@@ -2347,7 +2391,32 @@ namespace EmployeeVoice
                                 employeeAnimation?.ClearEvent();
                                 Feedback(CommandFeedbackKind.Info, $"{finishedWork} 이벤트가 이미 종료되었습니다.");
                             }
-                            if (cleaned && ApplyTaskCompletionStressAndFatigue(StaffWorkRole.Other)) return;
+                            if (cleaned && ApplyTaskCompletionStressAndFatigue(StaffWorkRole.Other))
+                            {
+                                ResetContinuousCleaningState();
+                                return;
+                            }
+
+                            if (autoContinueCleaning && finishedCleanSpillId < 30000)
+                            {
+                                if (cleaned && employeeAnimation != null && employeeAnimation.IsPlayingEvent)
+                                {
+                                    pendingContinueCleanAfterEvent = true;
+                                    lastCompletedCleanSpillId = finishedCleanSpillId;
+                                }
+                                else if (TryDispatchNextCleanTarget(integratedStore, finishedCleanSpillId))
+                                {
+                                    return;
+                                }
+                                else
+                                {
+                                    autoContinueCleaning = false;
+                                }
+                            }
+                            else
+                            {
+                                ResetContinuousCleaningState();
+                            }
                         }
                     }
                     else
@@ -2369,6 +2438,7 @@ namespace EmployeeVoice
             }
             else if (outcome.Status == MoveState.Cancelled)
             {
+                ResetContinuousCleaningState();
                 activeWorkRole = StaffWorkRole.Idle;
                 currentAction = "IDLE";
                 badge = StaffMoveBadge.Cancelled;
@@ -2376,6 +2446,7 @@ namespace EmployeeVoice
             }
             else
             {
+                ResetContinuousCleaningState();
                 activeWorkRole = StaffWorkRole.Idle;
                 currentAction = "IDLE";
                 badge = StaffMoveBadge.Failed;
@@ -2454,6 +2525,7 @@ namespace EmployeeVoice
                 activeMoveIsRestock = false;
                 activeMoveIsClean = false;
                 activeCleanSpillId = -1;
+                ResetContinuousCleaningState();
                 activeRestockTarget = null;
                 activeWork = null;
                 isEmployeeResting = false;
@@ -2575,44 +2647,82 @@ namespace EmployeeVoice
                 root.transform.localRotation = Quaternion.Euler(12f, -20f, 18f);
             }
 
-            if (employeePhoneBodyMat == null)
+            GameObject phonePrefab = Resources.Load<GameObject>("Tools/Phone/EmployeePhone");
+            if (phonePrefab != null)
             {
-                Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-                employeePhoneBodyMat = new Material(shader) { color = new Color(0.10f, 0.12f, 0.16f, 1f) };
-                if (employeePhoneBodyMat.HasProperty("_BaseColor"))
+                GameObject model = Instantiate(phonePrefab, root.transform, false);
+                model.name = "EmployeePhoneAsset";
+                model.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+                model.transform.localScale = Vector3.one;
+
+                Collider[] cols = model.GetComponentsInChildren<Collider>(true);
+                for (int i = 0; i < cols.Length; i++)
                 {
-                    employeePhoneBodyMat.SetColor("_BaseColor", new Color(0.10f, 0.12f, 0.16f, 1f));
+                    if (cols[i] != null) Destroy(cols[i]);
+                }
+
+                Rigidbody[] rbs = model.GetComponentsInChildren<Rigidbody>(true);
+                for (int i = 0; i < rbs.Length; i++)
+                {
+                    if (rbs[i] != null) Destroy(rbs[i]);
+                }
+
+                MeshFilter mf = model.GetComponentInChildren<MeshFilter>(true);
+                if (mf != null && mf.sharedMesh != null)
+                {
+                    Bounds meshBounds = mf.sharedMesh.bounds;
+                    if (meshBounds.size.z > meshBounds.size.y)
+                    {
+                        model.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                    }
+
+                    float maxExtent = Mathf.Max(meshBounds.size.x, Mathf.Max(meshBounds.size.y, meshBounds.size.z));
+                    float uniformScale = maxExtent > 0.0001f ? (0.142f / maxExtent) : 1f;
+                    model.transform.localScale = Vector3.one * uniformScale;
+                    model.transform.localPosition = -(model.transform.localRotation * (meshBounds.center * uniformScale));
                 }
             }
-            if (employeePhoneScreenMat == null)
+            else
             {
-                Shader unlit = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
-                employeePhoneScreenMat = new Material(unlit) { color = new Color(0.24f, 0.76f, 1.00f, 1f) };
-                if (employeePhoneScreenMat.HasProperty("_BaseColor"))
+                if (employeePhoneBodyMat == null)
                 {
-                    employeePhoneScreenMat.SetColor("_BaseColor", new Color(0.24f, 0.76f, 1.00f, 1f));
+                    Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                    employeePhoneBodyMat = new Material(shader) { color = new Color(0.10f, 0.12f, 0.16f, 1f) };
+                    if (employeePhoneBodyMat.HasProperty("_BaseColor"))
+                    {
+                        employeePhoneBodyMat.SetColor("_BaseColor", new Color(0.10f, 0.12f, 0.16f, 1f));
+                    }
                 }
+                if (employeePhoneScreenMat == null)
+                {
+                    Shader unlit = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
+                    employeePhoneScreenMat = new Material(unlit) { color = new Color(0.24f, 0.76f, 1.00f, 1f) };
+                    if (employeePhoneScreenMat.HasProperty("_BaseColor"))
+                    {
+                        employeePhoneScreenMat.SetColor("_BaseColor", new Color(0.24f, 0.76f, 1.00f, 1f));
+                    }
+                }
+
+                GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                body.name = "PhoneBody";
+                body.transform.SetParent(root.transform, false);
+                body.transform.localPosition = Vector3.zero;
+                body.transform.localScale = new Vector3(0.068f, 0.132f, 0.012f);
+                Collider bodyCol = body.GetComponent<Collider>();
+                if (bodyCol != null) Destroy(bodyCol);
+                Renderer bodyRend = body.GetComponent<Renderer>();
+                if (bodyRend != null) bodyRend.sharedMaterial = employeePhoneBodyMat;
+
+                GameObject screen = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                screen.name = "PhoneScreen";
+                screen.transform.SetParent(root.transform, false);
+                screen.transform.localPosition = new Vector3(0f, 0.002f, 0.005f);
+                screen.transform.localScale = new Vector3(0.056f, 0.112f, 0.004f);
+                Collider screenCol = screen.GetComponent<Collider>();
+                if (screenCol != null) Destroy(screenCol);
+                Renderer screenRend = screen.GetComponent<Renderer>();
+                if (screenRend != null) screenRend.sharedMaterial = employeePhoneScreenMat;
             }
-
-            GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            body.name = "PhoneBody";
-            body.transform.SetParent(root.transform, false);
-            body.transform.localPosition = Vector3.zero;
-            body.transform.localScale = new Vector3(0.068f, 0.132f, 0.012f);
-            Collider bodyCol = body.GetComponent<Collider>();
-            if (bodyCol != null) Destroy(bodyCol);
-            Renderer bodyRend = body.GetComponent<Renderer>();
-            if (bodyRend != null) bodyRend.sharedMaterial = employeePhoneBodyMat;
-
-            GameObject screen = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            screen.name = "PhoneScreen";
-            screen.transform.SetParent(root.transform, false);
-            screen.transform.localPosition = new Vector3(0f, 0.002f, 0.005f);
-            screen.transform.localScale = new Vector3(0.056f, 0.112f, 0.004f);
-            Collider screenCol = screen.GetComponent<Collider>();
-            if (screenCol != null) Destroy(screenCol);
-            Renderer screenRend = screen.GetComponent<Renderer>();
-            if (screenRend != null) screenRend.sharedMaterial = employeePhoneScreenMat;
 
             employeePhoneProp = root;
             employeePhonePropRemaining = Mathf.Max(0.6f, durationSeconds);
@@ -2663,6 +2773,72 @@ namespace EmployeeVoice
                 employeeAnimation.Play(NpcAnimationState.Clean);
             }
             integratedStore?.SetEmployeeSweepAudioActive(true);
+        }
+
+        private void ResetContinuousCleaningState()
+        {
+            autoContinueCleaning = false;
+            pendingContinueCleanAfterEvent = false;
+            lastCompletedCleanSpillId = -1;
+            consecutiveCleanSpotsDone = 0;
+        }
+
+        private bool TryDispatchNextCleanTarget(IntegratedNpcSession integratedStore, int previousSpillId)
+        {
+            if (!autoContinueCleaning ||
+                integratedStore == null ||
+                employee == null ||
+                movement == null ||
+                ui == null ||
+                ui.CurrentMode != UiScreenMode.InGame)
+            {
+                ResetContinuousCleaningState();
+                return false;
+            }
+
+            if (activeMove != 0 ||
+                angerTimeRemaining > 0f ||
+                walkingFallSuspended ||
+                stressFloat >= StoreEndingRules.StressOverflowThreshold ||
+                consecutiveCleanSpotsDone >= MaxConsecutiveCleanSpotsPerCommand)
+            {
+                ResetContinuousCleaningState();
+                return false;
+            }
+
+            if (!integratedStore.TryGetNearestCleanTarget(employee.transform.position, out Vector3 nextPos, out int nextSpillId) ||
+                nextSpillId < 0 ||
+                nextSpillId == previousSpillId)
+            {
+                ResetContinuousCleaningState();
+                return false;
+            }
+
+            MoveReceipt nextMove = movement.RequestMove(new WorldPoint(nextPos.x, nextPos.y, nextPos.z));
+            if (!nextMove.Accepted)
+            {
+                ResetContinuousCleaningState();
+                return false;
+            }
+
+            isEmployeeResting = false;
+            activeMoveIsRest = false;
+            activeMoveIsClean = true;
+            activeCleanSpillId = nextSpillId;
+            activeMove = nextMove.RequestId;
+            lastArrivedMove = 0;
+            activeMoveIsRestock = false;
+            diningBinWork = DiningBinWork.None;
+            activeRestockTarget = null;
+            activeRestockPlacement = null;
+            activeWorkRole = StaffWorkRole.Other;
+            activeMoveAction = EmployeeAction.ACCEPT_NORMAL;
+            activeWork = WorkDescription(EmployeeAction.CLEAN, "DEFAULT");
+            badge = StaffMoveBadge.Moving;
+            consecutiveCleanSpotsDone++;
+            UpdateHud();
+            Feedback(CommandFeedbackKind.Accepted, "남은 오염 구역이 있어 다음 청소 위치로 이동합니다.");
+            return true;
         }
 
         private void StopEmployeeCleaningPhase()
@@ -2719,6 +2895,7 @@ namespace EmployeeVoice
             activeMoveIsRest = false;
             activeMoveIsClean = false;
             activeCleanSpillId = -1;
+            ResetContinuousCleaningState();
             StopEmployeeCleaningPhase();
             generation++;
             CancelEmployeeMistakes();
@@ -2803,6 +2980,7 @@ namespace EmployeeVoice
             activeMoveIsRest = false;
             activeMoveIsClean = false;
             activeCleanSpillId = -1;
+            ResetContinuousCleaningState();
             StopEmployeeCleaningPhase();
             ClearEmployeePhoneProp(destroyMaterials: true);
             if (!isQuitting && employeeAnimation != null && employeeAnimation.isActiveAndEnabled)

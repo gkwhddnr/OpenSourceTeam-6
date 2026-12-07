@@ -65,6 +65,8 @@ namespace OpenSourceTeam6.Customers.Unity
         private Pose? stockSlipRelease;
         private NpcStockPlacement? stockPlacement;
         private Renderer placementProp;
+        private bool ownsRuntimeBroomPreview;
+        private bool triedRuntimeBroomLoad;
         private (AngerGesture Gesture, float Progress, Vector3 Target) lastAnger;
         private const float CheckoutSeconds = 0.75f;
         private const float TrashSeconds = 1.25f;
@@ -256,6 +258,11 @@ namespace OpenSourceTeam6.Customers.Unity
         private void UpdateBroom(Transform hand)
         {
             bool cleaning = hand != null;
+            if (cleaning && broomPreview == null && !triedRuntimeBroomLoad)
+            {
+                EnsureRuntimeBroomPreview();
+            }
+
             if (broomPreview != null)
             {
                 if (broomPreview.activeSelf != cleaning)
@@ -263,13 +270,40 @@ namespace OpenSourceTeam6.Customers.Unity
                 if (cleaning)
                 {
                     Vector3 floor = hand.position + transform.forward * 0.32f;
-                    floor.y = transform.position.y + 0.08f;
+                    floor.y = transform.position.y + (ownsRuntimeBroomPreview ? 0.01f : 0.08f);
                     Vector3 shaft = hand.position - floor;
                     if (shaft.sqrMagnitude > 0.001f)
                         broomPreview.transform.SetPositionAndRotation(floor,
                             Quaternion.FromToRotation(Vector3.up, shaft.normalized));
                 }
             }
+        }
+
+        private void EnsureRuntimeBroomPreview()
+        {
+            triedRuntimeBroomLoad = true;
+            GameObject prefab = Resources.Load<GameObject>("Tools/Broom/Broom_001")
+                                ?? Resources.Load<GameObject>("Tools/Broom/Broom_002");
+            if (prefab == null) return;
+
+            GameObject wrapper = new GameObject("RuntimeEmployeeBroom");
+            wrapper.transform.SetParent(transform, false);
+
+            GameObject visual = Instantiate(prefab, wrapper.transform, false);
+            visual.name = prefab.name;
+            visual.transform.localPosition = Vector3.zero;
+            visual.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
+            visual.transform.localScale = Vector3.one * 0.78f;
+
+            Collider[] cols = visual.GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < cols.Length; i++)
+            {
+                if (cols[i] != null) Destroy(cols[i]);
+            }
+
+            wrapper.SetActive(false);
+            broomPreview = wrapper;
+            ownsRuntimeBroomPreview = true;
         }
 
         private void UpdateTrashPreview(Transform hand)
