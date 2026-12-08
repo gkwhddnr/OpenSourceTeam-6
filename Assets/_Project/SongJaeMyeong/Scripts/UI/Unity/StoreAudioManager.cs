@@ -77,6 +77,9 @@ namespace OpenSourceTeam6.UI.Unity
         private float _rainFadeOutSeconds = 2.8f;
         private float _rainAmbienceMaxVolumeScale = 0.72f;
 
+        private AudioClip _missionClearOverrideClip;
+        private bool _hasTriedLoadMissionClearOverride;
+
         private readonly Dictionary<StoreBgmTrack, AudioClip> _fallbackBgmClips = new Dictionary<StoreBgmTrack, AudioClip>();
         private readonly Dictionary<StoreSfxId, AudioClip> _fallbackSfxClips = new Dictionary<StoreSfxId, AudioClip>();
         private readonly List<AudioClip> _createdProceduralClips = new List<AudioClip>();
@@ -627,7 +630,12 @@ namespace OpenSourceTeam6.UI.Unity
                     assigned = _barcodeCheckoutClip;
                     break;
                 case StoreSfxId.WorkTaskComplete:
-                    assigned = _workTaskCompleteClip;
+                    if (!_hasTriedLoadMissionClearOverride)
+                    {
+                        _hasTriedLoadMissionClearOverride = true;
+                        _missionClearOverrideClip = Resources.Load<AudioClip>("Audio/SFX_MissionClear");
+                    }
+                    assigned = _missionClearOverrideClip != null ? _missionClearOverrideClip : _workTaskCompleteClip;
                     break;
                 case StoreSfxId.PaperFlip:
                     assigned = _paperFlipClip;

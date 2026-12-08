@@ -43,6 +43,7 @@ namespace OpenSourceTeam6.UI.Unity
             "Assets/ThirdParty/polyperfect/Low Poly Animated People/- Prefabs/man_astronaut.prefab";
         private const string StoreCharacterControllerPath =
             "Assets/_Project/HaJongUk/Assets/CharacterAnimation/HJU_StoreCharacter.controller";
+        private const string PlayerFootstepsTileResourcePath = "Audio/SFX_FootstepsOnTile";
 
         [SerializeField] private StoreUiSessionController uiController;
         [SerializeField] private PlayerRigController playerRig;
@@ -70,6 +71,14 @@ namespace OpenSourceTeam6.UI.Unity
         private Quaternion initialEmployeeRotation = Quaternion.identity;
         private bool hasCapturedEmployeeSpawn;
         private Renderer[] playerVisualRenderers = Array.Empty<Renderer>();
+        private CharacterController playerCharacterController;
+        private AudioSource playerFootstepSource;
+        private AudioClip playerFootstepClip;
+        private bool hasTriedLoadPlayerFootstepClip;
+        private bool hasPlayedPlayerFootstepOnce;
+        private Vector3 lastPlayerFootstepPos;
+        private bool hasLastPlayerFootstepPos;
+        private float footstepHoldTimer;
 
         private void Awake()
         {
@@ -134,6 +143,7 @@ namespace OpenSourceTeam6.UI.Unity
         {
             UnbindUiEvents();
             ReleaseTransitionInputLock();
+            StopPlayerFootstepsImmediate();
         }
 
         private void BindUiEvents()
@@ -236,6 +246,8 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 eyePivot.localRotation = Quaternion.Euler(pitchDegrees, 0f, 0f);
             }
+
+            StopPlayerFootstepsImmediate();
         }
 
         private void CaptureInitialEmployeeSpawn()
@@ -303,6 +315,7 @@ namespace OpenSourceTeam6.UI.Unity
 
         private void OnDestroy()
         {
+            StopPlayerFootstepsImmediate();
             ReleaseTransitionInputLock();
             if (runtimeProfile != null)
             {
@@ -336,6 +349,7 @@ namespace OpenSourceTeam6.UI.Unity
                             playerFirstPersonCamera.enabled = false;
                             playerFirstPersonCamera.tag = "Untagged";
                         }
+                        StopPlayerFootstepsImmediate();
                     }
                     return;
                 }
@@ -369,6 +383,155 @@ namespace OpenSourceTeam6.UI.Unity
                 else
                 {
                     lobbyOverviewCamera.transform.rotation = lobbyBaseRotation;
+                }
+            }
+
+            UpdatePlayerFootstepAudio();
+        }
+
+        private void EnsurePlayerFootstepAudioReady()
+        {
+            if (!hasTriedLoadPlayerFootstepClip)
+            {
+                hasTriedLoadPlayerFootstepClip = true;
+                playerFootstepClip = Resources.Load<AudioClip>(PlayerFootstepsTileResourcePath);
+            }
+
+            if (playerFootstepClip == null) return;
+
+            if (playerFootstepSource == null)
+            {
+                GameObject srcObj = new GameObject("PlayerFootsteps_AudioSource");
+                srcObj.transform.SetParent(transform, false);
+                playerFootstepSource = srcObj.AddComponent<AudioSource>();
+                playerFootstepSource.playOnAwake = false;
+                playerFootstepSource.loop = true;
+                playerFootstepSource.spatialBlend = 0f;
+                playerFootstepSource.volume = 0f;
+                playerFootstepSource.clip = playerFootstepClip;
+            }
+        }
+
+        private void StopPlayerFootstepsImmediate()
+        {
+            hasLastPlayerFootstepPos = false;
+            footstepHoldTimer = 0f;
+            if (playerFootstepSource != null)
+            {
+                playerFootstepSource.volume = 0f;
+                if (playerFootstepSource.isPlaying)
+                {
+                    playerFootstepSource.Stop();
+                }
+            }
+        }
+
+        private void UpdatePlayerFootstepAudio()
+        {
+            if (playerRig == null)
+            {
+                playerRig = FindAnyObjectByType<PlayerRigController>();
+            }
+
+            if (playerRig != null && playerCharacterController == null)
+            {
+                playerCharacterController = playerRig.GetComponent<CharacterController>();
+            }
+
+            bool isPlayableFirstPerson =
+                isUsingFirstPersonCamera &&
+                !isYieldedToEndingCinematic &&
+                playerRig != null &&
+                !StoreStartupLoadingWarmup.IsWarmingUp &&
+                UnityEngine.Time.timeScale > 0.01f &&
+                (uiController == null ||
+                 (uiController.CurrentMode == UiScreenMode.InGame &&
+                  !uiController.IsPauseMenuOpen &&
+                  !uiController.IsSettingsOpen &&
+                  !uiController.IsTransitionFading &&
+                  !uiController.IsOnboardingBlocking &&
+                  !uiController.IsCommandOverlayOpen &&
+                  !uiController.IsExternalModalOpen));
+
+            if (!isPlayableFirstPerson)
+            {
+                if (playerFootstepSource != null && playerFootstepSource.isPlaying)
+                {
+                    playerFootstepSource.volume = 0f;
+                    playerFootstepSource.Pause();
+                }
+                hasLastPlayerFootstepPos = false;
+                footstepHoldTimer = 0f;
+                return;
+            }
+
+            float dt = UnityEngine.Time.deltaTime;
+            Vector3 currentPos = playerRig.transform.position;
+            if (!hasLastPlayerFootstepPos || dt <= 0.0001f)
+            {
+                lastPlayerFootstepPos = currentPos;
+                hasLastPlayerFootstepPos = true;
+                return;
+            }
+
+            Vector3 delta = currentPos - lastPlayerFootstepPos;
+            lastPlayerFootstepPos = currentPos;
+            delta.y = 0f;
+            float horizontalSpeed = delta.magnitude / dt;
+
+            // 순간이동(일차 초기화 등)이나 미세 떨림은 발소리에서 제외
+            bool isGrounded = playerCharacterController == null || playerCharacterController.isGrounded;
+            bool isWalkingNow = isGrounded && horizontalSpeed >= 0.45f && horizontalSpeed <= 14.0f;
+
+            if (isWalkingNow)
+            {
+                footstepHoldTimer = 0.09f;
+            }
+            else if (footstepHoldTimer > 0f)
+            {
+                footstepHoldTimer = Mathf.Max(0f, footstepHoldTimer - dt);
+            }
+
+            bool shouldSound = footstepHoldTimer > 0f;
+            if (shouldSound)
+            {
+                EnsurePlayerFootstepAudioReady();
+            }
+
+            if (playerFootstepSource == null || playerFootstepClip == null) return;
+
+            float effectiveSfx = uiController != null && uiController.AudioPlayer != null
+                ? Mathf.Clamp01(uiController.AudioPlayer.VolumeState.EffectiveSfxVolume)
+                : 0.85f;
+            float targetVolume = shouldSound ? 0.56f * effectiveSfx : 0f;
+
+            if (shouldSound)
+            {
+                if (!playerFootstepSource.isPlaying)
+                {
+                    if (hasPlayedPlayerFootstepOnce && playerFootstepClip.length > 2.0f)
+                    {
+                        playerFootstepSource.time = UnityEngine.Random.Range(0f, playerFootstepClip.length - 1.5f);
+                    }
+                    else
+                    {
+                        playerFootstepSource.time = 0f;
+                        hasPlayedPlayerFootstepOnce = true;
+                    }
+                    playerFootstepSource.Play();
+                }
+
+                float speedNorm = Mathf.InverseLerp(1.6f, 5.2f, horizontalSpeed);
+                playerFootstepSource.pitch = Mathf.Lerp(0.95f, 1.18f, speedNorm);
+                playerFootstepSource.volume = Mathf.MoveTowards(playerFootstepSource.volume, targetVolume, dt * 8.0f);
+            }
+            else if (playerFootstepSource.isPlaying)
+            {
+                playerFootstepSource.volume = Mathf.MoveTowards(playerFootstepSource.volume, 0f, dt * 12.0f);
+                if (playerFootstepSource.volume <= 0.005f)
+                {
+                    playerFootstepSource.volume = 0f;
+                    playerFootstepSource.Pause();
                 }
             }
         }

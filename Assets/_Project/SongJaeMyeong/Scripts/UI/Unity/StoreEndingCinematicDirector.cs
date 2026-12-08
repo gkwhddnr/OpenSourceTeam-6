@@ -42,6 +42,13 @@ namespace OpenSourceTeam6.UI.Unity
         private const string FireExplosionResourcePath = "Endings/PyroParticles/FireExplosion";
         private const string FlamestrikeResourcePath = "Endings/PyroParticles/Flamestrike";
 
+        private const string PistolShotAudioResourcePath = "Audio/SFX_PistolShot";
+        private const string TimeBombBeepAudioResourcePath = "Audio/SFX_TimeBombBeep";
+        private const string Normal1BillionaireBgmResourcePath = "Audio/BGM_Ending_Normal1_Billionaire";
+        private const string Normal2LonelyBgmResourcePath = "Audio/BGM_Ending_Normal2_Lonely";
+        private const string Bad1ShortfallBgmResourcePath = "Audio/BGM_Ending_Bad1_Shortfall";
+        private const string Bad2BombBgmResourcePath = "Audio/BGM_Ending_Bad2_Bomb";
+
         private static readonly Vector3 BillionaireRoomOrigin = new Vector3(0f, 80f, 0f);
 
         private static readonly FieldInfo RosterPrefabsField =
@@ -159,6 +166,13 @@ namespace OpenSourceTeam6.UI.Unity
         private int manualShotIndex;
         private float cinematicElapsed;
         private float cinematicRevealLeadRemaining;
+        private AudioSource endingBgmAudioSource;
+        private AudioClip endingBgmClip;
+        private float endingBgmTargetGain;
+        private float endingBgmCurrentGain;
+        private float endingBgmFadeSeconds = 0.8f;
+        private bool endingBgmStarted;
+        private bool endingBgmDeferredUntilBombDetonation;
 
         private sealed class BillionairePerformer
         {
@@ -257,6 +271,8 @@ namespace OpenSourceTeam6.UI.Unity
         private float bombPostBlastElapsed;
         private float bombShakeTime;
         private float bombShakeMagnitude;
+        private AudioSource bombBeepAudioSource;
+        private AudioClip bombBeepClip;
         private Coroutine bombSequenceCoroutine;
 
         // Target Shortfall (매장 내부 양복 조직원 처형 엔딩) state & shots
@@ -368,12 +384,14 @@ namespace OpenSourceTeam6.UI.Unity
             // 진행 중이던 일차 이벤트(비·침수·오염·도둑·방화범 등) 정리
             StoreDailyEventsController dailyEvents = FindAnyObjectByType<StoreDailyEventsController>();
             dailyEvents?.ClearAllActiveEvents(restoreRainAndCustomers: false);
+            FindAnyObjectByType<StoreAudioManager>()?.StopBgm();
 
             CaptureEnvironmentSnapshot();
             CachePyroPrefabs();
 
             stageRoot = new GameObject($"EndingCinematicStage_{activeEndingType}");
             CreateEndingCamera();
+            PrepareEndingBgmForActiveEnding();
 
             switch (activeEndingType)
             {
@@ -420,6 +438,9 @@ namespace OpenSourceTeam6.UI.Unity
                 StopCoroutine(shortfallSequenceCoroutine);
                 shortfallSequenceCoroutine = null;
             }
+            if (bombBeepAudioSource != null) bombBeepAudioSource.Stop();
+            if (shortfallAudioSource != null) shortfallAudioSource.Stop();
+            if (endingBgmAudioSource != null) endingBgmAudioSource.Stop();
 
             ClearSpawnedTransientEffects();
             RestoreCollapsedBombBuilding();
@@ -459,6 +480,12 @@ namespace OpenSourceTeam6.UI.Unity
 
             endingCamera = null;
             cinematicRevealLeadRemaining = 0f;
+            endingBgmAudioSource = null;
+            endingBgmClip = null;
+            endingBgmTargetGain = 0f;
+            endingBgmCurrentGain = 0f;
+            endingBgmStarted = false;
+            endingBgmDeferredUntilBombDetonation = false;
             billionairePerformers.Clear();
             billionaireMoneyBills.Clear();
             billionaireNextBillPoolIdx = 0;
@@ -485,6 +512,8 @@ namespace OpenSourceTeam6.UI.Unity
             bombPartTimerExited = false;
             bombPostBlastElapsed = 0f;
             bombShakeTime = 0f;
+            bombBeepAudioSource = null;
+            bombBeepClip = null;
 
             shortfallBossRoot = null;
             shortfallBossVisualRoot = null;
@@ -551,6 +580,8 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 cinematicRevealLeadRemaining = Mathf.Max(0f, cinematicRevealLeadRemaining - dt);
             }
+
+            UpdateEndingBgm(dt);
 
             switch (activeEndingType)
             {
@@ -1746,11 +1777,16 @@ namespace OpenSourceTeam6.UI.Unity
             // 6. 바닥에 서서히 번져나가는 선명한 검붉은 핏자국 데칼 (URP_DirtyWaterSpill SDF 셰이더 활용)
             BuildShortfallBloodPoolVisuals(stageRoot.transform, shortfallFallenBodyCenter);
 
-            // 7. 총성 프로시저럴 오디오 준비
+            // 7. 총성 오디오 준비 (실제 9mm 권총 SFX 우선, 누락 시 프로시저럴 폴백)
             shortfallAudioSource = stageRoot.AddComponent<AudioSource>();
             shortfallAudioSource.spatialBlend = 0f;
             shortfallAudioSource.playOnAwake = false;
-            shortfallGunshotClip = CreateProceduralGunshotClip();
+            shortfallAudioSource.ignoreListenerPause = true;
+            shortfallGunshotClip = Resources.Load<AudioClip>(PistolShotAudioResourcePath);
+            if (shortfallGunshotClip == null)
+            {
+                shortfallGunshotClip = CreateProceduralGunshotClip();
+            }
 
             // 8. 군더더기 무빙 없이 한눈에 또렷하게 잘 보이는 고정 카메라 프리셋 (검증된 계산대 앞 통로 x=-5.45, z=-1.80)
             sMainStaticLook = new Vector3(-1.75f, shortfallIndoorFloorY + 0.96f, -1.42f);
@@ -1780,6 +1816,11 @@ namespace OpenSourceTeam6.UI.Unity
                 StopCoroutine(shortfallSequenceCoroutine);
                 shortfallSequenceCoroutine = null;
             }
+            if (shortfallAudioSource != null)
+            {
+                shortfallAudioSource.Stop();
+            }
+            ResetEndingBgmForReplay(deferUntilBombDetonation: false);
 
             ClearSpawnedTransientEffects();
             cinematicElapsed = 0f;
@@ -2007,7 +2048,7 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (shortfallAudioSource != null && shortfallGunshotClip != null)
             {
-                shortfallAudioSource.PlayOneShot(shortfallGunshotClip, 0.98f);
+                shortfallAudioSource.PlayOneShot(shortfallGunshotClip, 0.96f * GetEffectiveEndingSfxVolume());
             }
 
             shortfallMuzzleFlashRemaining = 0.15f;
@@ -3137,8 +3178,14 @@ namespace OpenSourceTeam6.UI.Unity
             // 4. 폭발 파편 클러스터 (36개: 유리 파편 + 탄 벽/콘크리트 + 간판 조각)
             BuildBombDebrisCluster(stageRoot.transform, cx, bombStoreLayout.StoreWidth, frontZ, groundY, matGlass, matCharred, urpLit);
 
-            // 5. 폭발 섬광 라이트
+            // 5. 폭발 섬광 라이트 + 시한폭탄 고속 카운트다운 비프음 준비
             bombFlashLight = CreateWorldPointLight(stageRoot.transform, "Light_ExplosionFlash", new Vector3(cx + 1.5f, 2.6f, frontZ + 2.0f), new Color(1.0f, 0.62f, 0.22f), 28f, 0f);
+            bombBeepAudioSource = stageRoot.AddComponent<AudioSource>();
+            bombBeepAudioSource.spatialBlend = 0f;
+            bombBeepAudioSource.playOnAwake = false;
+            bombBeepAudioSource.loop = false;
+            bombBeepAudioSource.ignoreListenerPause = true;
+            bombBeepClip = Resources.Load<AudioClip>(TimeBombBeepAudioResourcePath);
 
             // 6. 카메라 샷 구성 (기폭 시 알바생이 화면 밖으로 걸어 나가고, 이후 박살난 편의점만 덩그러니 남는 구도)
             tHeroStartPos = new Vector3(cx + 1.6f, groundY + 1.55f, frontZ + 8.3f);
@@ -3169,6 +3216,11 @@ namespace OpenSourceTeam6.UI.Unity
                 StopCoroutine(shortfallSequenceCoroutine);
                 shortfallSequenceCoroutine = null;
             }
+            if (bombBeepAudioSource != null)
+            {
+                bombBeepAudioSource.Stop();
+            }
+            ResetEndingBgmForReplay(deferUntilBombDetonation: true);
 
             ClearSpawnedTransientEffects();
             RestoreCollapsedBombBuilding();
@@ -3229,10 +3281,27 @@ namespace OpenSourceTeam6.UI.Unity
                 yield return null;
             }
 
-            // Phase 1: 시한폭탄 빨간 LED 가속 점멸 + 직원 화재 연출(Suspicious → Warn → 기폭장치 들어올림)
+            // Phase 1: 시한폭탄 빨간 LED 가속 점멸 + 고속 비프음(폭발 직전까지만 재생) + 직원 연출
+            if (bombBeepAudioSource != null && bombBeepClip != null)
+            {
+                bombBeepAudioSource.Stop();
+                bombBeepAudioSource.clip = bombBeepClip;
+                float fitPitch = bombBeepClip.length > countdownSeconds
+                    ? Mathf.Clamp(bombBeepClip.length / countdownSeconds, 1.0f, 1.35f)
+                    : 1.0f;
+                bombBeepAudioSource.pitch = fitPitch;
+                bombBeepAudioSource.volume = 0.94f * GetEffectiveEndingSfxVolume();
+                bombBeepAudioSource.time = 0f;
+                bombBeepAudioSource.Play();
+            }
+
             while (t < countdownSeconds)
             {
                 t += Time.unscaledDeltaTime;
+                if (bombBeepAudioSource != null && bombBeepAudioSource.isPlaying)
+                {
+                    bombBeepAudioSource.volume = 0.94f * GetEffectiveEndingSfxVolume();
+                }
                 float progress = t / countdownSeconds;
                 if (bombBlinkLight != null)
                 {
@@ -3266,7 +3335,11 @@ namespace OpenSourceTeam6.UI.Unity
                 yield return null;
             }
 
-            // Phase 2: 기폭!! 연쇄 대폭발 + 편의점 건물 붕괴 + 직원 FireRecoil 반동 후 도주!
+            // Phase 2: 기폭!! 폭발 순간 시한폭탄 비프음 즉시 정지 + 연쇄 대폭발 + 건물 붕괴 + 직원 도주!
+            if (bombBeepAudioSource != null && bombBeepAudioSource.isPlaying)
+            {
+                bombBeepAudioSource.Stop();
+            }
             bombDetonated = true;
             bombWalkingAway = true;
             bombPostBlastElapsed = 0f;
@@ -3694,6 +3767,117 @@ namespace OpenSourceTeam6.UI.Unity
             endingCamera.fieldOfView = 48f;
             endingCamera.transform.position = aWideStart;
             endingCamera.transform.LookAt(aWideLook);
+        }
+
+        private void PrepareEndingBgmForActiveEnding()
+        {
+            endingBgmClip = null;
+            endingBgmTargetGain = 0f;
+            endingBgmCurrentGain = 0f;
+            endingBgmFadeSeconds = 0.8f;
+            endingBgmStarted = false;
+            endingBgmDeferredUntilBombDetonation = false;
+
+            string resourcePath = null;
+            switch (activeEndingType)
+            {
+                case StoreEndingType.NormalEnding1_SuccessLowStress:
+                    resourcePath = Normal1BillionaireBgmResourcePath;
+                    endingBgmTargetGain = 1.00f;
+                    endingBgmFadeSeconds = 0.55f;
+                    break;
+
+                case StoreEndingType.NormalEnding2_SuccessHighStress:
+                    resourcePath = Normal2LonelyBgmResourcePath;
+                    endingBgmTargetGain = 1.15f;
+                    endingBgmFadeSeconds = 0.95f;
+                    break;
+
+                case StoreEndingType.BadEnding1_TargetShortfall:
+                    resourcePath = Bad1ShortfallBgmResourcePath;
+                    endingBgmTargetGain = 1.10f;
+                    endingBgmFadeSeconds = 0.75f;
+                    break;
+
+                case StoreEndingType.BadEnding2_StressOverflow:
+                    resourcePath = Bad2BombBgmResourcePath;
+                    endingBgmTargetGain = 1.10f;
+                    endingBgmFadeSeconds = 1.15f;
+                    endingBgmDeferredUntilBombDetonation = true;
+                    break;
+
+                case StoreEndingType.BadEnding3_Arsonist:
+                default:
+                    return;
+            }
+
+            if (stageRoot == null || string.IsNullOrEmpty(resourcePath)) return;
+
+            endingBgmClip = Resources.Load<AudioClip>(resourcePath);
+            if (endingBgmClip == null) return;
+
+            GameObject bgmObj = new GameObject("EndingBgm_AudioSource");
+            bgmObj.transform.SetParent(stageRoot.transform, false);
+            endingBgmAudioSource = bgmObj.AddComponent<AudioSource>();
+            endingBgmAudioSource.spatialBlend = 0f;
+            endingBgmAudioSource.playOnAwake = false;
+            endingBgmAudioSource.loop = true;
+            endingBgmAudioSource.ignoreListenerPause = true;
+            endingBgmAudioSource.volume = 0f;
+            endingBgmAudioSource.clip = endingBgmClip;
+        }
+
+        private void ResetEndingBgmForReplay(bool deferUntilBombDetonation)
+        {
+            endingBgmStarted = false;
+            endingBgmCurrentGain = 0f;
+            endingBgmDeferredUntilBombDetonation = deferUntilBombDetonation;
+            if (endingBgmAudioSource != null)
+            {
+                endingBgmAudioSource.volume = 0f;
+                if (endingBgmAudioSource.isPlaying)
+                {
+                    endingBgmAudioSource.Stop();
+                }
+            }
+        }
+
+        private void UpdateEndingBgm(float dt)
+        {
+            if (endingBgmAudioSource == null || endingBgmClip == null) return;
+
+            if (!endingBgmStarted)
+            {
+                if (cinematicRevealLeadRemaining > 0f) return;
+                if (endingBgmDeferredUntilBombDetonation && !bombDetonated) return;
+
+                endingBgmAudioSource.clip = endingBgmClip;
+                endingBgmAudioSource.time = 0f;
+                endingBgmAudioSource.volume = 0f;
+                endingBgmAudioSource.Play();
+                endingBgmStarted = true;
+                endingBgmCurrentGain = 0f;
+            }
+
+            float fadeRate = endingBgmTargetGain / Mathf.Max(0.15f, endingBgmFadeSeconds);
+            endingBgmCurrentGain = Mathf.MoveTowards(endingBgmCurrentGain, endingBgmTargetGain, dt * fadeRate);
+            float effBgm = GetEffectiveEndingBgmVolume();
+            endingBgmAudioSource.volume = Mathf.Clamp01(effBgm * endingBgmCurrentGain);
+            endingBgmAudioSource.mute = effBgm <= 0.0001f;
+        }
+
+        private float GetEffectiveEndingBgmVolume()
+        {
+            StoreAudioManager audio = FindAnyObjectByType<StoreAudioManager>();
+            if (audio == null) return 0.35f;
+            if (audio.VolumeState.IsBgmMuted) return 0f;
+            return Mathf.Clamp01(audio.VolumeState.EffectiveBgmVolume);
+        }
+
+        private float GetEffectiveEndingSfxVolume()
+        {
+            StoreAudioManager audio = FindAnyObjectByType<StoreAudioManager>();
+            return audio != null ? Mathf.Clamp01(audio.VolumeState.EffectiveSfxVolume) : 0.85f;
         }
 
         private void UpdateArsonFire(float dt)

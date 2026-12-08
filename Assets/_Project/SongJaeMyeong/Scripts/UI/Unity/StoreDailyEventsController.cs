@@ -403,6 +403,7 @@ namespace OpenSourceTeam6.UI.Unity
         private Transform arsonistGasSpoutTip;
         private GameObject arsonistGasStreamObj;
         private GameObject arsonistGasPuddleObj;
+        private Vector3 arsonistGasPuddleOrigin;
         private bool arsonistGasPouringActive;
         private float arsonistPourElapsed;
         private Vector3[] arsonistPathCorners;
@@ -433,9 +434,26 @@ namespace OpenSourceTeam6.UI.Unity
         private float emergencyKeypadErrorClearAt = -1f;
         private IDisposable emergencyKeypadModalLock;
         private AudioSource emergencyAudioSource;
+        private AudioSource emergencySirenAudioSource;
+        private AudioSource drainWaterAudioSource;
+        private AudioSource drainWaterBoostAudioSource;
+        private AudioSource shoplifterFootstepAudioSource;
+        private AudioSource arsonistPourAudioSource;
+        private AudioSource arsonistLighterAudioSource;
         private AudioClip[] emergencyDtmfClips;
         private AudioClip emergencyErrorClip;
         private AudioClip emergencySirenClip;
+        private bool emergencySirenClipIsProcedural;
+        private float emergencySirenTargetGain;
+        private AudioClip shelfCrashClip;
+        private AudioClip drainWaterClip;
+        private AudioClip gasolinePourClip;
+        private AudioClip lighterIgniteClip;
+        private AudioClip shoplifterFootstepClip;
+        private bool hasLoadedCustomDailySfx;
+        private bool arsonistNextStepIsLighter;
+        private float arsonistActionAudioTimer;
+        private float arsonistActionAudioDuration;
         private Coroutine employeeDialToneCoroutine;
 
         // Day 7: HQ Auditor
@@ -594,6 +612,7 @@ namespace OpenSourceTeam6.UI.Unity
             employeeDrainHoldRemaining = 0f;
             drainOpenAnim01 = 0f;
             wasDrainVisuallyOpen = false;
+            StopDrainWaterLoopImmediate();
             if (floorDrainGratePivot != null) floorDrainGratePivot.localRotation = Quaternion.identity;
             UpdateFloodPlaneVisual(isRainingNow: false);
 
@@ -612,6 +631,11 @@ namespace OpenSourceTeam6.UI.Unity
         private void OnDestroy()
         {
             CloseEmergencyPhoneKeypad(playCloseSfx: false);
+            StopDrainWaterLoopImmediate();
+            StopEmergencySirenLoopImmediate();
+            StopShoplifterFootstepsImmediate();
+            StopArsonistPourAudioImmediate();
+            StopArsonistLighterAudioImmediate();
             ReleaseArsonistHandcuffs();
             if (employeeDialToneCoroutine != null)
             {
@@ -668,6 +692,14 @@ namespace OpenSourceTeam6.UI.Unity
             if (!isPlayableInGame)
             {
                 isPlayerHoldingDrain = false;
+                StopDrainWaterLoopImmediate();
+                if (uiController.CurrentMode != UiScreenMode.InGame)
+                {
+                    StopEmergencySirenLoopImmediate();
+                    StopShoplifterFootstepsImmediate();
+                    StopArsonistPourAudioImmediate();
+                    StopArsonistLighterAudioImmediate();
+                }
                 if (isEmergencyKeypadOpen)
                 {
                     CloseEmergencyPhoneKeypad(playCloseSfx: false);
@@ -728,6 +760,37 @@ namespace OpenSourceTeam6.UI.Unity
             arsonistAnim?.SetPaused(paused);
             policeOfficerAnim?.SetPaused(paused);
             auditorAnim?.SetPaused(paused);
+
+            if (drainWaterAudioSource != null)
+            {
+                if (paused) drainWaterAudioSource.Pause();
+                else drainWaterAudioSource.UnPause();
+            }
+            if (drainWaterBoostAudioSource != null)
+            {
+                if (paused) drainWaterBoostAudioSource.Pause();
+                else drainWaterBoostAudioSource.UnPause();
+            }
+            if (emergencySirenAudioSource != null)
+            {
+                if (paused) emergencySirenAudioSource.Pause();
+                else emergencySirenAudioSource.UnPause();
+            }
+            if (shoplifterFootstepAudioSource != null)
+            {
+                if (paused) shoplifterFootstepAudioSource.Pause();
+                else shoplifterFootstepAudioSource.UnPause();
+            }
+            if (arsonistPourAudioSource != null)
+            {
+                if (paused) arsonistPourAudioSource.Pause();
+                else arsonistPourAudioSource.UnPause();
+            }
+            if (arsonistLighterAudioSource != null)
+            {
+                if (paused) arsonistLighterAudioSource.Pause();
+                else arsonistLighterAudioSource.UnPause();
+            }
         }
 
         // =========================================================================
@@ -2702,8 +2765,8 @@ namespace OpenSourceTeam6.UI.Unity
                 ThrownItems = thrownItems
             });
 
-            uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionComplain);
-            uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ItemPickupOrPlace, 0.9f);
+            uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionComplain, 0.55f);
+            PlayShelfCrashSfx(0.88f);
             NotifyFeedback(
                 CommandFeedbackKind.SystemOrMoveError,
                 "MESSY_SHELF",
@@ -3182,16 +3245,19 @@ namespace OpenSourceTeam6.UI.Unity
             // 핵심 규칙:
             // - 배수구를 열고 있는 동안: 침수 수치 감소 -> 임계치(1%) 이하 도달 시 즉시 0으로 완전히 비우고 폭우 이벤트 종료
             // - 배수구가 닫혀 있고 폭우 침수 이벤트가 진행 중일 때만: 침수 수치 증가 (배수 완료 직후 재침수 방지)
+            bool isActivelyDrainingWater = false;
             if (isDrainOpen)
             {
                 bool drainedByPlayer = isPlayerHoldingDrain;
                 float prevFlood = floodLevel01;
+                isActivelyDrainingWater = prevFlood > 0.0001f || isRainStormActive;
                 float drainSpeed = Mathf.Max(0.15f, floodDrainHoldPerSecond);
                 floodLevel01 = Mathf.Max(0f, floodLevel01 - drainSpeed * dt);
                 if (floodLevel01 <= FloodEmptyThreshold)
                 {
                     bool hadWaterOrStorm = prevFlood > 0.0001f || isRainStormActive;
                     floodLevel01 = 0f;
+                    isActivelyDrainingWater = false;
                     if (hadWaterOrStorm)
                     {
                         isRainStormActive = false;
@@ -3222,6 +3288,7 @@ namespace OpenSourceTeam6.UI.Unity
                 floodLevel01 = 0f;
             }
 
+            UpdateDrainWaterLoopAudio(isActivelyDrainingWater, dt);
             UpdateFloodPlaneVisual(isRainStormActive && isWeatherRaining);
             EvaluateFloodCustomerBlock();
 
@@ -3420,6 +3487,7 @@ namespace OpenSourceTeam6.UI.Unity
             ShowPreferredAnimation(shoplifterAnim, NpcAnimationState.Sneak, NpcAnimationState.Walk);
 
             uiController?.AudioPlayer?.PlaySfx(StoreSfxId.StoreDoorChime);
+            StopShoplifterFootstepsImmediate();
             NotifyFeedback(
                 CommandFeedbackKind.Info,
                 "SHOPLIFTER_ENTER",
@@ -3434,6 +3502,7 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 hasShoplifter = false;
                 shoplifterPhase = ShoplifterPhase.None;
+                StopShoplifterFootstepsImmediate();
                 return;
             }
 
@@ -3449,6 +3518,7 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     ShowPreferredAnimation(shoplifterAnim, NpcAnimationState.Sneak, NpcAnimationState.Walk);
                     bool arrived = AdvanceAlongCorners(shoplifterObj.transform, shoplifterPathCorners, ref shoplifterPathCornerIndex, 2.05f, dt);
+                    StopShoplifterFootstepsImmediate();
                     if (arrived || shoplifterPhaseTimer >= 16f)
                     {
                         shoplifterPhase = ShoplifterPhase.Scouting;
@@ -3462,6 +3532,7 @@ namespace OpenSourceTeam6.UI.Unity
                 case ShoplifterPhase.Scouting:
                 {
                     const float ScoutSeconds = 1.05f;
+                    UpdateShoplifterFootstepAudio(isMoving: false, isFleeing: false, dt: dt);
                     RotateYawToward(shoplifterObj.transform, shoplifterShelfLookPos, 360f * dt);
                     ShowPreferredAnimation(
                         shoplifterAnim,
@@ -3494,6 +3565,7 @@ namespace OpenSourceTeam6.UI.Unity
                 case ShoplifterPhase.Stealing:
                 {
                     shoplifterRemainingSeconds -= dt;
+                    UpdateShoplifterFootstepAudio(isMoving: false, isFleeing: false, dt: dt);
                     RotateYawToward(shoplifterObj.transform, shoplifterShelfLookPos, 360f * dt);
                     shoplifterAnim?.Show(NpcAnimationState.Pickup, shoplifterShelfLookPos, Mathf.Clamp01(shoplifterPhaseTimer / 0.95f));
 
@@ -3517,6 +3589,7 @@ namespace OpenSourceTeam6.UI.Unity
                     float desiredSpeed = remainDist / Mathf.Max(0.85f, shoplifterRemainingSeconds);
                     float fleeSpeed = Mathf.Clamp(desiredSpeed, 0.95f, 2.45f);
                     bool escapedDoor = AdvanceAlongCorners(shoplifterObj.transform, shoplifterPathCorners, ref shoplifterPathCornerIndex, fleeSpeed, dt);
+                    UpdateShoplifterFootstepAudio(isMoving: !escapedDoor, isFleeing: true, dt: dt);
 
                     if (escapedDoor || shoplifterRemainingSeconds <= 0f)
                     {
@@ -3534,6 +3607,7 @@ namespace OpenSourceTeam6.UI.Unity
                 case ShoplifterPhase.Surrendered:
                 {
                     const float SurrenderSeconds = 1.45f;
+                    StopShoplifterFootstepsImmediate();
                     ShowPreferredAnimation(
                         shoplifterAnim,
                         NpcAnimationState.Surrender,
@@ -3553,6 +3627,7 @@ namespace OpenSourceTeam6.UI.Unity
             if (!hasShoplifter) return false;
             hasShoplifter = false;
             shoplifterRemainingSeconds = 0f;
+            StopShoplifterFootstepsImmediate();
             if (shoplifterObj != null && shoplifterAnim != null && shoplifterAnim.CanShow(NpcAnimationState.Surrender))
             {
                 DisableEventInteractCollider(shoplifterObj);
@@ -3593,6 +3668,8 @@ namespace OpenSourceTeam6.UI.Unity
 
         private void ClearShoplifter()
         {
+            StopShoplifterFootstepsImmediate();
+            shoplifterFootstepAudioSource = null;
             hasShoplifter = false;
             shoplifterPhase = ShoplifterPhase.None;
             shoplifterPhaseTimer = 0f;
@@ -3658,6 +3735,11 @@ namespace OpenSourceTeam6.UI.Unity
             arsonistPhase = ArsonistPhase.EnteringStore;
             arsonistPhaseTimer = 0f;
             arsonistPourElapsed = 0f;
+            arsonistNextStepIsLighter = false;
+            arsonistActionAudioTimer = 0f;
+            arsonistActionAudioDuration = 0f;
+            StopArsonistPourAudioImmediate();
+            StopArsonistLighterAudioImmediate();
             arsonistRemainingSeconds = DailyEventRules.ComputeEffectiveTimeLimitSeconds(arsonistLimitSeconds, isAuditorActive);
             arsonistPathCorners = ComputeEntrancePath(spawnOutside, threatPos);
             arsonistPathCornerIndex = 0;
@@ -3665,6 +3747,7 @@ namespace OpenSourceTeam6.UI.Unity
             AttachArsonistGasCanProp();
 
             uiController?.AudioPlayer?.PlaySfx(StoreSfxId.StoreDoorChime);
+            StartEmergencySirenLoop(targetGain: 0.34f, restart: true);
             NotifyFeedback(
                 CommandFeedbackKind.SystemOrMoveError,
                 "ARSONIST_ENTER",
@@ -3701,8 +3784,11 @@ namespace OpenSourceTeam6.UI.Unity
                 }
                 hasArsonist = false;
                 arsonistPhase = ArsonistPhase.None;
+                StopEmergencySirenLoopImmediate();
                 return;
             }
+
+            UpdateEmergencySirenLoop(dt);
 
             arsonistPhaseTimer += dt;
             Transform badgeTr = arsonistObj.transform.Find("OverheadMarker");
@@ -3733,7 +3819,9 @@ namespace OpenSourceTeam6.UI.Unity
                         if (badgeTr != null) badgeTr.gameObject.SetActive(true);
                         EnsureArsonistGasPuddleSpawned();
 
-                        uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionRefuseOrCrisis);
+                        uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionRefuseOrCrisis, 0.70f);
+                        BeginArsonistPourAndLighterCycle();
+                        emergencySirenTargetGain = Mathf.Max(emergencySirenTargetGain, 0.42f);
                         NotifyFeedback(
                             CommandFeedbackKind.SystemOrMoveError,
                             "ARSONIST_ALERT",
@@ -3759,6 +3847,7 @@ namespace OpenSourceTeam6.UI.Unity
                     float pourProgress = 0.44f + 0.14f * (0.5f + 0.5f * Mathf.Sin(arsonistPourElapsed * 3.1f));
                     ShowPreferredAnimation(arsonistAnim, NpcAnimationState.CleanTable, NpcAnimationState.DiscardTrash, pourTarget, pourProgress);
                     UpdateArsonistGasPourVisual(pouring: true, dt: dt);
+                    TickArsonistPourAndLighterAudio(dt);
 
                     if (arsonistRemainingSeconds > 0f) return;
 
@@ -3811,6 +3900,7 @@ namespace OpenSourceTeam6.UI.Unity
                         float pourProgress = 0.44f + 0.14f * (0.5f + 0.5f * Mathf.Sin(arsonistPourElapsed * 3.1f));
                         ShowPreferredAnimation(arsonistAnim, NpcAnimationState.CleanTable, NpcAnimationState.DiscardTrash, pourTarget, pourProgress);
                         UpdateArsonistGasPourVisual(pouring: true, dt: dt);
+                        TickArsonistPourAndLighterAudio(dt);
                     }
                     else
                     {
@@ -3818,10 +3908,14 @@ namespace OpenSourceTeam6.UI.Unity
                         RotateYawToward(arsonistObj.transform, lookTarget, 340f * dt);
                         ShowPreferredAnimation(arsonistAnim, NpcAnimationState.Suspicious, NpcAnimationState.Warn, lookTarget, 0.5f);
                         UpdateArsonistGasPourVisual(pouring: false, dt: dt);
+                        StopArsonistPourAudioImmediate();
+                        StopArsonistLighterAudioImmediate();
                     }
 
                     if (policeArrived || distToArsonist <= 1.35f || arsonistPhaseTimer >= 10f)
                     {
+                        StopArsonistPourAudioImmediate();
+                        StopArsonistLighterAudioImmediate();
                         arsonistPhase = ArsonistPhase.PoliceArresting;
                         arsonistPhaseTimer = 0f;
                         policeHandcuffsSnapped = false;
@@ -3845,6 +3939,7 @@ namespace OpenSourceTeam6.UI.Unity
                         }
 
                         uiController?.AudioPlayer?.PlaySfx(StoreSfxId.WorkTaskComplete, 0.95f);
+                        emergencySirenTargetGain = 0.32f;
                         NotifyFeedback(
                             CommandFeedbackKind.Accepted,
                             "POLICE_ARREST",
@@ -3983,6 +4078,7 @@ namespace OpenSourceTeam6.UI.Unity
 
             arsonistPhase = ArsonistPhase.PoliceEscortingOut;
             arsonistPhaseTimer = 0f;
+            emergencySirenTargetGain = 0.20f;
             policePlayedDoorExitChime = false;
             arsonistPathCorners = ComputeExitPath(arsonistObj.transform.position);
             arsonistPathCornerIndex = 0;
@@ -4163,6 +4259,7 @@ namespace OpenSourceTeam6.UI.Unity
                 ren.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }
 
+            arsonistGasPuddleOrigin = puddlePos;
             arsonistGasPuddleObj = puddle;
         }
 
@@ -4172,9 +4269,29 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (pouring && arsonistGasPuddleObj != null)
             {
-                float spread = Mathf.Lerp(0.48f, 1.85f, Mathf.Clamp01(arsonistPourElapsed / 10f));
+                Bounds floorBounds = ResolveStoreFloorBounds();
+                float maxFloorX = Mathf.Max(2.2f, floorBounds.size.x - 0.50f);
+                float maxFloorZ = Mathf.Max(2.2f, floorBounds.size.z - 0.50f);
+
+                // 방화범이 기름을 붓는 동안 일정 영역에서 멈추지 않고 매장 바닥 전역으로 계속 확산
+                float spread = 0.50f + arsonistPourElapsed * 0.30f;
                 float wobble = 1f + Mathf.Sin(arsonistPourElapsed * 2.4f) * 0.04f;
-                arsonistGasPuddleObj.transform.localScale = new Vector3(spread * wobble, 0.004f, spread / wobble);
+                float scaleX = Mathf.Min(maxFloorX, spread * wobble);
+                float scaleZ = Mathf.Min(maxFloorZ, spread / wobble);
+                arsonistGasPuddleObj.transform.localScale = new Vector3(scaleX, 0.004f, scaleZ);
+
+                // 확산 반경이 벽면에 닿으면 외벽 밖으로 뚫지 않고 매장 안쪽으로 자연스럽게 번지도록 중심 보정
+                float halfX = scaleX * 0.5f;
+                float halfZ = scaleZ * 0.5f;
+                float minCx = floorBounds.min.x + 0.25f + halfX;
+                float maxCx = floorBounds.max.x - 0.25f - halfX;
+                float minCz = floorBounds.min.z + 0.25f + halfZ;
+                float maxCz = floorBounds.max.z - 0.25f - halfZ;
+                Vector3 pos = arsonistGasPuddleOrigin;
+                pos.x = minCx <= maxCx ? Mathf.Clamp(pos.x, minCx, maxCx) : floorBounds.center.x;
+                pos.z = minCz <= maxCz ? Mathf.Clamp(pos.z, minCz, maxCz) : floorBounds.center.z;
+                pos.y = 0.014f;
+                arsonistGasPuddleObj.transform.position = pos;
             }
         }
 
@@ -5017,9 +5134,404 @@ namespace OpenSourceTeam6.UI.Unity
                 emergencyErrorClip = CreateErrorBuzzClip();
             }
 
+            if (!hasLoadedCustomDailySfx)
+            {
+                hasLoadedCustomDailySfx = true;
+                shelfCrashClip = Resources.Load<AudioClip>("Audio/SFX_ShelfCrash");
+                drainWaterClip = Resources.Load<AudioClip>("Audio/SFX_DrainWaterSink");
+                gasolinePourClip = Resources.Load<AudioClip>("Audio/SFX_GasolinePour");
+                lighterIgniteClip = Resources.Load<AudioClip>("Audio/SFX_LighterIgnite");
+                shoplifterFootstepClip = Resources.Load<AudioClip>("Audio/SFX_ThiefRunningFootsteps");
+            }
+
             if (emergencySirenClip == null)
             {
-                emergencySirenClip = CreatePoliceSirenClip();
+                AudioClip loadedSiren = Resources.Load<AudioClip>("Audio/SFX_PoliceSirenDistant");
+                if (loadedSiren != null)
+                {
+                    emergencySirenClip = loadedSiren;
+                    emergencySirenClipIsProcedural = false;
+                }
+                else
+                {
+                    emergencySirenClip = CreatePoliceSirenClip();
+                    emergencySirenClipIsProcedural = true;
+                }
+            }
+
+            if (emergencySirenAudioSource == null)
+            {
+                EnsureStaticPropsCreated();
+                GameObject sirenObj = new GameObject("EmergencySiren_AudioSource");
+                sirenObj.transform.SetParent(propsRoot != null ? propsRoot : transform, false);
+                emergencySirenAudioSource = sirenObj.AddComponent<AudioSource>();
+                emergencySirenAudioSource.playOnAwake = false;
+                emergencySirenAudioSource.loop = true;
+                emergencySirenAudioSource.spatialBlend = 0f;
+                emergencySirenAudioSource.volume = 0f;
+            }
+
+            if (drainWaterAudioSource == null)
+            {
+                EnsureStaticPropsCreated();
+                GameObject drainObj = new GameObject("FloorDrainWater_AudioSource");
+                drainObj.transform.SetParent(propsRoot != null ? propsRoot : transform, false);
+                drainWaterAudioSource = drainObj.AddComponent<AudioSource>();
+                drainWaterAudioSource.playOnAwake = false;
+                drainWaterAudioSource.loop = true;
+                drainWaterAudioSource.spatialBlend = 0f;
+                drainWaterAudioSource.volume = 0f;
+            }
+
+            if (drainWaterBoostAudioSource == null)
+            {
+                EnsureStaticPropsCreated();
+                GameObject drainBoostObj = new GameObject("FloorDrainWaterBoost_AudioSource");
+                drainBoostObj.transform.SetParent(propsRoot != null ? propsRoot : transform, false);
+                drainWaterBoostAudioSource = drainBoostObj.AddComponent<AudioSource>();
+                drainWaterBoostAudioSource.playOnAwake = false;
+                drainWaterBoostAudioSource.loop = true;
+                drainWaterBoostAudioSource.spatialBlend = 0f;
+                drainWaterBoostAudioSource.volume = 0f;
+            }
+
+            if (arsonistPourAudioSource == null)
+            {
+                EnsureStaticPropsCreated();
+                GameObject pourObj = new GameObject("ArsonistGasPour_AudioSource");
+                pourObj.transform.SetParent(propsRoot != null ? propsRoot : transform, false);
+                arsonistPourAudioSource = pourObj.AddComponent<AudioSource>();
+                arsonistPourAudioSource.playOnAwake = false;
+                arsonistPourAudioSource.loop = true;
+                arsonistPourAudioSource.spatialBlend = 0f;
+                arsonistPourAudioSource.volume = 0f;
+            }
+
+            if (arsonistLighterAudioSource == null)
+            {
+                EnsureStaticPropsCreated();
+                GameObject lighterObj = new GameObject("ArsonistLighter_AudioSource");
+                lighterObj.transform.SetParent(propsRoot != null ? propsRoot : transform, false);
+                arsonistLighterAudioSource = lighterObj.AddComponent<AudioSource>();
+                arsonistLighterAudioSource.playOnAwake = false;
+                arsonistLighterAudioSource.loop = false;
+                arsonistLighterAudioSource.spatialBlend = 0f;
+                arsonistLighterAudioSource.volume = 0f;
+            }
+        }
+
+        private void PlayShelfCrashSfx(float volumeScale = 0.88f)
+        {
+            EnsureEmergencyAudioReady();
+            if (emergencyAudioSource != null && shelfCrashClip != null)
+            {
+                emergencyAudioSource.PlayOneShot(shelfCrashClip, Mathf.Clamp01(volumeScale) * GetEffectiveSfxVolume());
+            }
+            else
+            {
+                uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ItemPickupOrPlace, 0.9f);
+            }
+        }
+
+        private void PlayLighterIgniteSfx(float volumeScale = 0.76f)
+        {
+            EnsureEmergencyAudioReady();
+            if (arsonistLighterAudioSource != null && lighterIgniteClip != null)
+            {
+                arsonistLighterAudioSource.Stop();
+                arsonistLighterAudioSource.clip = lighterIgniteClip;
+                arsonistLighterAudioSource.time = 0f;
+                arsonistLighterAudioSource.volume = Mathf.Clamp01(volumeScale) * GetEffectiveSfxVolume();
+                arsonistLighterAudioSource.Play();
+            }
+        }
+
+        private void StopArsonistLighterAudioImmediate()
+        {
+            if (arsonistLighterAudioSource != null)
+            {
+                arsonistLighterAudioSource.volume = 0f;
+                if (arsonistLighterAudioSource.isPlaying)
+                {
+                    arsonistLighterAudioSource.Stop();
+                }
+            }
+        }
+
+        private void UpdateDrainWaterLoopAudio(bool shouldPlay, float dt)
+        {
+            if (shouldPlay)
+            {
+                EnsureEmergencyAudioReady();
+            }
+
+            if (drainWaterAudioSource == null || drainWaterClip == null) return;
+
+            float effSfx = GetEffectiveSfxVolume();
+            float primaryTarget = shouldPlay ? 0.92f * effSfx : 0f;
+
+            if (shouldPlay)
+            {
+                if (drainWaterAudioSource.clip != drainWaterClip)
+                {
+                    drainWaterAudioSource.clip = drainWaterClip;
+                }
+                if (!drainWaterAudioSource.isPlaying)
+                {
+                    drainWaterAudioSource.time = 0f;
+                    drainWaterAudioSource.volume = 0f;
+                    drainWaterAudioSource.Play();
+                }
+                drainWaterAudioSource.volume = Mathf.MoveTowards(drainWaterAudioSource.volume, primaryTarget, dt * 8.0f);
+            }
+            else
+            {
+                if (drainWaterAudioSource.isPlaying)
+                {
+                    drainWaterAudioSource.volume = Mathf.MoveTowards(drainWaterAudioSource.volume, 0f, dt * 10.0f);
+                    if (drainWaterAudioSource.volume <= 0.005f)
+                    {
+                        drainWaterAudioSource.volume = 0f;
+                        drainWaterAudioSource.Stop();
+                    }
+                }
+            }
+
+            if (drainWaterBoostAudioSource != null && drainWaterBoostAudioSource.isPlaying)
+            {
+                drainWaterBoostAudioSource.volume = 0f;
+                drainWaterBoostAudioSource.Stop();
+            }
+        }
+
+        private void StopDrainWaterLoopImmediate()
+        {
+            if (drainWaterAudioSource != null)
+            {
+                drainWaterAudioSource.volume = 0f;
+                if (drainWaterAudioSource.isPlaying)
+                {
+                    drainWaterAudioSource.Stop();
+                }
+            }
+            if (drainWaterBoostAudioSource != null)
+            {
+                drainWaterBoostAudioSource.volume = 0f;
+                if (drainWaterBoostAudioSource.isPlaying)
+                {
+                    drainWaterBoostAudioSource.Stop();
+                }
+            }
+        }
+
+        private const float ArsonistPourMaxGain = 0.34f;
+        private const float ArsonistPourPhaseSeconds = 2.85f;
+        private const float ArsonistPourFadeInSeconds = 0.45f;
+        private const float ArsonistPourFadeOutSeconds = 0.50f;
+        private const float ArsonistLighterPhaseSeconds = 2.55f;
+
+        private void BeginArsonistPourAndLighterCycle()
+        {
+            EnsureEmergencyAudioReady();
+            StopArsonistLighterAudioImmediate();
+            StartArsonistPourSound();
+            arsonistNextStepIsLighter = true;
+            arsonistActionAudioDuration = ArsonistPourPhaseSeconds;
+            arsonistActionAudioTimer = ArsonistPourPhaseSeconds;
+        }
+
+        private void TickArsonistPourAndLighterAudio(float dt)
+        {
+            if (arsonistActionAudioTimer <= 0f)
+            {
+                BeginArsonistPourAndLighterCycle();
+                return;
+            }
+
+            arsonistActionAudioTimer -= dt;
+
+            if (arsonistNextStepIsLighter)
+            {
+                // 기름 붓는 소리: 자연스러운 페이드 인 / 페이드 아웃 엔벨로프 적용
+                if (arsonistPourAudioSource != null && arsonistPourAudioSource.isPlaying)
+                {
+                    float elapsed = Mathf.Max(0f, arsonistActionAudioDuration - arsonistActionAudioTimer);
+                    float remaining = Mathf.Max(0f, arsonistActionAudioTimer);
+                    float fadeIn01 = Mathf.Clamp01(elapsed / ArsonistPourFadeInSeconds);
+                    float fadeOut01 = Mathf.Clamp01(remaining / ArsonistPourFadeOutSeconds);
+                    float envelope = Mathf.SmoothStep(0f, 1f, Mathf.Min(fadeIn01, fadeOut01));
+                    arsonistPourAudioSource.volume = ArsonistPourMaxGain * envelope * GetEffectiveSfxVolume();
+                }
+
+                if (arsonistActionAudioTimer > 0f) return;
+
+                // 기름 붓기 페이드 아웃 완료 → 라이터 시동 소리 재생
+                StopArsonistPourAudioImmediate();
+                PlayLighterIgniteSfx(0.76f);
+                arsonistNextStepIsLighter = false;
+                arsonistActionAudioDuration = ArsonistLighterPhaseSeconds;
+                arsonistActionAudioTimer = ArsonistLighterPhaseSeconds;
+            }
+            else
+            {
+                if (arsonistLighterAudioSource != null && arsonistLighterAudioSource.isPlaying)
+                {
+                    arsonistLighterAudioSource.volume = 0.76f * GetEffectiveSfxVolume();
+                }
+
+                if (arsonistActionAudioTimer > 0f) return;
+
+                // 라이터 시동 직후 다시 기름 붓는 소리 페이드 인 시작
+                StopArsonistLighterAudioImmediate();
+                StartArsonistPourSound();
+                arsonistNextStepIsLighter = true;
+                arsonistActionAudioDuration = ArsonistPourPhaseSeconds;
+                arsonistActionAudioTimer = ArsonistPourPhaseSeconds;
+            }
+        }
+
+        private void StartArsonistPourSound()
+        {
+            EnsureEmergencyAudioReady();
+            AudioClip pourClip = gasolinePourClip != null ? gasolinePourClip : drainWaterClip;
+            if (arsonistPourAudioSource == null || pourClip == null) return;
+
+            if (arsonistPourAudioSource.clip != pourClip)
+            {
+                arsonistPourAudioSource.clip = pourClip;
+            }
+            arsonistPourAudioSource.pitch = 1.0f;
+            arsonistPourAudioSource.volume = 0f;
+            arsonistPourAudioSource.time = 0f;
+            arsonistPourAudioSource.Play();
+        }
+
+        private void StopArsonistPourAudioImmediate()
+        {
+            if (arsonistPourAudioSource != null)
+            {
+                arsonistPourAudioSource.volume = 0f;
+                if (arsonistPourAudioSource.isPlaying)
+                {
+                    arsonistPourAudioSource.Stop();
+                }
+            }
+        }
+
+        private void StartEmergencySirenLoop(float targetGain, bool restart)
+        {
+            EnsureEmergencyAudioReady();
+            emergencySirenTargetGain = Mathf.Clamp01(targetGain);
+            if (emergencySirenAudioSource == null || emergencySirenClip == null) return;
+
+            if (emergencySirenAudioSource.clip != emergencySirenClip)
+            {
+                emergencySirenAudioSource.clip = emergencySirenClip;
+            }
+            emergencySirenAudioSource.loop = !emergencySirenClipIsProcedural;
+
+            if (restart || !emergencySirenAudioSource.isPlaying)
+            {
+                emergencySirenAudioSource.Stop();
+                emergencySirenAudioSource.time = 0f;
+                emergencySirenAudioSource.volume = Mathf.Min(emergencySirenAudioSource.volume, emergencySirenTargetGain * GetEffectiveSfxVolume());
+                emergencySirenAudioSource.Play();
+            }
+        }
+
+        private void UpdateEmergencySirenLoop(float dt)
+        {
+            if (emergencySirenAudioSource == null || !emergencySirenAudioSource.isPlaying) return;
+            float targetVol = emergencySirenTargetGain * GetEffectiveSfxVolume();
+            emergencySirenAudioSource.volume = Mathf.MoveTowards(emergencySirenAudioSource.volume, targetVol, dt * 1.8f);
+        }
+
+        private void StopEmergencySirenLoopImmediate()
+        {
+            emergencySirenTargetGain = 0f;
+            if (emergencySirenAudioSource != null)
+            {
+                emergencySirenAudioSource.volume = 0f;
+                if (emergencySirenAudioSource.isPlaying)
+                {
+                    emergencySirenAudioSource.Stop();
+                }
+            }
+        }
+
+        private void EnsureShoplifterFootstepAudioReady()
+        {
+            EnsureEmergencyAudioReady();
+            if (shoplifterFootstepClip == null || shoplifterObj == null) return;
+
+            if (shoplifterFootstepAudioSource == null)
+            {
+                GameObject srcObj = new GameObject("ShoplifterFootsteps_AudioSource");
+                srcObj.transform.SetParent(shoplifterObj.transform, false);
+                shoplifterFootstepAudioSource = srcObj.AddComponent<AudioSource>();
+                shoplifterFootstepAudioSource.playOnAwake = false;
+                shoplifterFootstepAudioSource.loop = true;
+                // 도둑이 훔치고 도주할 때 매장 어디서든 즉시 들리면서 방향감도 살짝 느껴지도록 설정
+                shoplifterFootstepAudioSource.spatialBlend = 0.25f;
+                shoplifterFootstepAudioSource.rolloffMode = AudioRolloffMode.Linear;
+                shoplifterFootstepAudioSource.minDistance = 5.5f;
+                shoplifterFootstepAudioSource.maxDistance = 26f;
+                shoplifterFootstepAudioSource.volume = 0f;
+                shoplifterFootstepAudioSource.clip = shoplifterFootstepClip;
+            }
+        }
+
+        private void UpdateShoplifterFootstepAudio(bool isMoving, bool isFleeing, float dt)
+        {
+            if (isMoving)
+            {
+                EnsureShoplifterFootstepAudioReady();
+            }
+
+            if (shoplifterFootstepAudioSource == null || shoplifterFootstepClip == null) return;
+
+            float targetGain = isMoving ? (isFleeing ? 0.96f : 0.78f) : 0f;
+            float targetVol = targetGain * GetEffectiveSfxVolume();
+
+            if (isMoving)
+            {
+                if (shoplifterFootstepAudioSource.clip != shoplifterFootstepClip)
+                {
+                    shoplifterFootstepAudioSource.clip = shoplifterFootstepClip;
+                }
+                shoplifterFootstepAudioSource.pitch = isFleeing ? 1.15f : 0.96f;
+                if (!shoplifterFootstepAudioSource.isPlaying)
+                {
+                    shoplifterFootstepAudioSource.time = 0f;
+                    shoplifterFootstepAudioSource.volume = dt <= 0.0001f ? targetVol : Mathf.Max(shoplifterFootstepAudioSource.volume, targetVol * 0.5f);
+                    shoplifterFootstepAudioSource.Play();
+                }
+                shoplifterFootstepAudioSource.volume = dt <= 0.0001f
+                    ? targetVol
+                    : Mathf.MoveTowards(shoplifterFootstepAudioSource.volume, targetVol, dt * 8.0f);
+            }
+            else if (shoplifterFootstepAudioSource.isPlaying)
+            {
+                shoplifterFootstepAudioSource.volume = dt <= 0.0001f
+                    ? 0f
+                    : Mathf.MoveTowards(shoplifterFootstepAudioSource.volume, 0f, dt * 11.0f);
+                if (shoplifterFootstepAudioSource.volume <= 0.005f)
+                {
+                    shoplifterFootstepAudioSource.volume = 0f;
+                    shoplifterFootstepAudioSource.Pause();
+                }
+            }
+        }
+
+        private void StopShoplifterFootstepsImmediate()
+        {
+            if (shoplifterFootstepAudioSource != null)
+            {
+                shoplifterFootstepAudioSource.volume = 0f;
+                if (shoplifterFootstepAudioSource.isPlaying)
+                {
+                    shoplifterFootstepAudioSource.Stop();
+                }
             }
         }
 
@@ -5054,7 +5566,11 @@ namespace OpenSourceTeam6.UI.Unity
         private void PlayEmergencySirenSfx()
         {
             EnsureEmergencyAudioReady();
-            if (emergencyAudioSource != null && emergencySirenClip != null)
+            if (emergencySirenClip != null && !emergencySirenClipIsProcedural)
+            {
+                StartEmergencySirenLoop(targetGain: 0.66f, restart: false);
+            }
+            else if (emergencyAudioSource != null && emergencySirenClip != null)
             {
                 emergencyAudioSource.PlayOneShot(emergencySirenClip, 0.56f * GetEffectiveSfxVolume());
             }
@@ -5136,9 +5652,19 @@ namespace OpenSourceTeam6.UI.Unity
             }
             if (emergencySirenClip != null)
             {
-                Destroy(emergencySirenClip);
+                if (emergencySirenClipIsProcedural)
+                {
+                    Destroy(emergencySirenClip);
+                }
                 emergencySirenClip = null;
+                emergencySirenClipIsProcedural = false;
             }
+            shelfCrashClip = null;
+            drainWaterClip = null;
+            gasolinePourClip = null;
+            lighterIgniteClip = null;
+            shoplifterFootstepClip = null;
+            hasLoadedCustomDailySfx = false;
         }
 
         private void ReleaseArsonistHandcuffs()
@@ -5154,6 +5680,16 @@ namespace OpenSourceTeam6.UI.Unity
         private void ClearArsonist()
         {
             CloseEmergencyPhoneKeypad(playCloseSfx: false);
+            StopEmergencySirenLoopImmediate();
+            StopArsonistPourAudioImmediate();
+            StopArsonistLighterAudioImmediate();
+            if (emergencyAudioSource != null && emergencyAudioSource.isPlaying)
+            {
+                emergencyAudioSource.Stop();
+            }
+            arsonistNextStepIsLighter = false;
+            arsonistActionAudioTimer = 0f;
+            arsonistActionAudioDuration = 0f;
             if (employeeDialToneCoroutine != null)
             {
                 StopCoroutine(employeeDialToneCoroutine);

@@ -2807,8 +2807,9 @@ namespace OpenSourceTeam6.UI.Unity
 
         [Header("Day 2+ Floor Spill / Cleaning Event")]
         [SerializeField, Min(1)] private int minEventDay = 2;
-        [SerializeField, Range(0f, 1f)] private float spillChancePerCustomerEntry = 0.40f;
-        [SerializeField, Min(1)] private int maxActiveSpills = 4;
+        [SerializeField, Range(0f, 1f)] private float spillChancePerCustomerEntry = 0.14f;
+        [SerializeField, Min(1)] private int maxActiveSpills = 2;
+        [SerializeField, Min(5f)] private float minSpillSpawnCooldownSeconds = 32f;
         [SerializeField, Min(3f)] private float graceSecondsBeforePenalty = 15f;
         [SerializeField, Min(3f)] private float penaltyIntervalSeconds = 10f;
         [SerializeField, Min(1f)] private float cleanlinessReputationPenaltyPerTick = 6f;
@@ -2859,6 +2860,7 @@ namespace OpenSourceTeam6.UI.Unity
         private readonly HashSet<Transform> evaluatedCustomers = new HashSet<Transform>();
         private int nextSpillId = 1;
         private float nextCustomerScanTime;
+        private float spillSpawnCooldownRemaining;
         private float pressureTimeScale = 1.0f;
         private float pressurePenaltyMultiplier = 1.0f;
 
@@ -3081,6 +3083,7 @@ namespace OpenSourceTeam6.UI.Unity
             pendingDrops.Clear();
             evaluatedCustomers.Clear();
             nextCustomerScanTime = 0f;
+            spillSpawnCooldownRemaining = 16f;
             hasCachedFloorTopY = false;
             SpillCountChanged?.Invoke(0);
         }
@@ -3133,6 +3136,11 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             float dt = Time.deltaTime;
+            if (spillSpawnCooldownRemaining > 0f)
+            {
+                spillSpawnCooldownRemaining = Mathf.Max(0f, spillSpawnCooldownRemaining - dt * Mathf.Max(0.5f, pressureTimeScale));
+            }
+
             int dayNumber = Mathf.Max(1, uiController.CurrentDayNumber);
             if (dayNumber >= minEventDay && Time.unscaledTime >= nextCustomerScanTime)
             {
@@ -3171,14 +3179,20 @@ namespace OpenSourceTeam6.UI.Unity
                 if (!enteredStore) continue;
 
                 evaluatedCustomers.Add(child);
-                if (activeSpills.Count + pendingDrops.Count >= maxActiveSpills) continue;
-                if (UnityEngine.Random.value <= spillChancePerCustomerEntry)
+                int effectiveMaxSpills = Mathf.Min(maxActiveSpills, 2);
+                if (activeSpills.Count + pendingDrops.Count >= effectiveMaxSpills) continue;
+                if (spillSpawnCooldownRemaining > 0f) continue;
+
+                float effectiveChance = Mathf.Min(spillChancePerCustomerEntry, 0.16f);
+                if (UnityEngine.Random.value <= effectiveChance)
                 {
+                    spillSpawnCooldownRemaining = Mathf.Max(14f, minSpillSpawnCooldownSeconds);
                     pendingDrops.Add(new PendingSpillDrop
                     {
                         Customer = child,
                         RemainingSeconds = UnityEngine.Random.Range(0.9f, 2.3f)
                     });
+                    break;
                 }
             }
         }
@@ -3192,7 +3206,7 @@ namespace OpenSourceTeam6.UI.Unity
                 if (drop.RemainingSeconds > 0f) continue;
 
                 pendingDrops.RemoveAt(i);
-                if (activeSpills.Count >= maxActiveSpills) continue;
+                if (activeSpills.Count >= Mathf.Min(maxActiveSpills, 2)) continue;
 
                 Vector3 candidatePos = ResolveSpillSpawnPosition(drop.Customer);
                 SpawnSpillAt(candidatePos);
