@@ -117,7 +117,7 @@ namespace EmployeeVoice
             reviews.Purchase(id, itemTag, seconds);
         }
 
-        private void OnCustomerEntered(int id) => reviews.Enter(id, ReadCurrentDirt());
+        private void OnCustomerEntered(int id) => reviews.Enter(id, ReadCurrentDirt(), population.GetCustomerGroupSize(id));
 
         private float? ReadCurrentDirt()
         {
@@ -160,7 +160,7 @@ namespace EmployeeVoice
                 reviews.ArrivalIntervalFactor > 1f ? "감소" : "보통";
             double shownAvg = reviews.EventPenaltyCount > 0 ? reviews.EffectiveAverage : reviews.Average;
             string average = reviews.ReviewCount > 0 ? $"{shownAvg:0.#}점" : "—";
-            report.AppendLine($"손님 평가 {reviews.ReviewCount}건 · 평균 {average} · 주요 감점 {reviews.MainIssue}");
+            report.AppendLine($"손님 평가 {reviews.ReviewCount}건 (일행 작성 {reviews.GroupReviewCount}건) · 가중 평균 {average} · 주요 감점 {reviews.MainIssue}");
             if (reviews.EventPenaltyCount > 0)
             {
                 report.AppendLine($"매장 평가 감점 {reviews.EventPenaltyCount}건 · -{reviews.EventPenaltyTotal:0.#}점 ({reviews.TopEventPenaltyReason})");

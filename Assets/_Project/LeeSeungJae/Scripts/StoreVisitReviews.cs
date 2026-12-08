@@ -9,24 +9,35 @@ namespace EmployeeVoice
     {
         private sealed class Visit
         {
+            public readonly int GroupSize;
+            public readonly float? ArrivalDirt;
             public string AcquiredTag;
             public float? CheckoutSeconds;
             public bool Purchased;
-            public float? ArrivalDirt;
+
+            public double ReviewWeight => 1d + 0.5d * (GroupSize - 1);
+
+            public Visit(int groupSize, float? arrivalDirt)
+            {
+                GroupSize = Math.Clamp(groupSize, 1, 4);
+                ArrivalDirt = arrivalDirt;
+            }
         }
 
         private readonly Dictionary<int, Visit> openVisits = new();
         private readonly HashSet<int> finishedVisits = new();
         private int day;
         private bool closed;
-        private double total;
+        private double weightedScoreTotal;
+        private double reviewWeightTotal;
         private double checkoutLoss, productLoss, replyLoss, cleanlinessLoss;
         private double eventPenaltyTotal;
         private int eventPenaltyCount;
         private readonly Dictionary<string, double> eventPenaltyByReason = new();
 
         public int ReviewCount { get; private set; }
-        public double Average => ReviewCount == 0 ? 0d : total / ReviewCount;
+        public int GroupReviewCount { get; private set; }
+        public double Average => reviewWeightTotal == 0d ? 0d : weightedScoreTotal / reviewWeightTotal;
         public double EffectiveAverage => ReviewCount == 0 ? 0d : Math.Clamp(Average - eventPenaltyTotal, 0d, 100d);
         public int EventPenaltyCount => eventPenaltyCount;
         public double EventPenaltyTotal => eventPenaltyTotal;
@@ -41,11 +52,12 @@ namespace EmployeeVoice
             closed = false;
             openVisits.Clear();
             finishedVisits.Clear();
-            total = checkoutLoss = productLoss = replyLoss = cleanlinessLoss = 0d;
+            weightedScoreTotal = reviewWeightTotal = 0d;
+            checkoutLoss = productLoss = replyLoss = cleanlinessLoss = 0d;
             eventPenaltyTotal = 0d;
             eventPenaltyCount = 0;
             eventPenaltyByReason.Clear();
-            ReviewCount = 0;
+            ReviewCount = GroupReviewCount = 0;
         }
 
         public void RecordEventPenalty(string reason, double penaltyPoints)
@@ -58,10 +70,10 @@ namespace EmployeeVoice
             eventPenaltyByReason[key] = prev + penaltyPoints;
         }
 
-        public void Enter(int id, float? arrivalDirt = null)
+        public void Enter(int id, float? arrivalDirt = null, int groupSize = 1)
         {
             if (day > 0 && !closed && !finishedVisits.Contains(id))
-                openVisits.TryAdd(id, new Visit { ArrivalDirt = arrivalDirt });
+                openVisits.TryAdd(id, new Visit(groupSize, arrivalDirt));
         }
 
         public void Acquired(int id, string itemTag)
@@ -88,30 +100,34 @@ namespace EmployeeVoice
             finishedVisits.Add(id);
             double points = 0d;
             int weights = 0;
+            // A party member still submits one review. Their influence increases with party size.
+            double visitWeight = visit.ReviewWeight;
             if (visit.CheckoutSeconds is float seconds)
-                Add(CheckoutScore(seconds), 35, ref points, ref weights, ref checkoutLoss);
+                Add(CheckoutScore(seconds), 35, visitWeight, ref points, ref weights, ref checkoutLoss);
 
             bool wantedItem = !string.IsNullOrEmpty(wantedTag);
             bool gotWantedItem = wantedItem && wantedTag == visit.AcquiredTag;
             if (gotWantedItem)
-                Add(100d, 30, ref points, ref weights, ref productLoss);
+                Add(100d, 30, visitWeight, ref points, ref weights, ref productLoss);
             else if (wantedItem && visit.Purchased)
-                Add(60d, 30, ref points, ref weights, ref productLoss);
+                Add(60d, 30, visitWeight, ref points, ref weights, ref productLoss);
             else if (confirmedStockout)
-                Add(20d, 30, ref points, ref weights, ref productLoss);
+                Add(20d, 30, visitWeight, ref points, ref weights, ref productLoss);
 
             if (reply == VisitReply.Directions && gotWantedItem)
-                Add(100d, 20, ref points, ref weights, ref replyLoss);
+                Add(100d, 20, visitWeight, ref points, ref weights, ref replyLoss);
             else if (reply == VisitReply.Unavailable)
-                Add(70d, 20, ref points, ref weights, ref replyLoss);
+                Add(70d, 20, visitWeight, ref points, ref weights, ref replyLoss);
             else if (reply == VisitReply.TimedOut)
-                Add(0d, 20, ref points, ref weights, ref replyLoss);
+                Add(0d, 20, visitWeight, ref points, ref weights, ref replyLoss);
 
             if (weights == 0) return false;
             if (visit.ArrivalDirt is float arrival && departureDirt is float departure)
-                Add(100d - (arrival + departure) / 2d, 15, ref points, ref weights, ref cleanlinessLoss);
-            total += points / weights;
+                Add(100d - (arrival + departure) / 2d, 15, visitWeight, ref points, ref weights, ref cleanlinessLoss);
+            weightedScoreTotal += points / weights * visitWeight;
+            reviewWeightTotal += visitWeight;
             ReviewCount++;
+            if (visit.GroupSize > 1) GroupReviewCount++;
             return true;
         }
 
@@ -189,11 +205,12 @@ namespace EmployeeVoice
             return roll < 0.03d + 0.09d * average / 100d;
         }
 
-        private static void Add(double score, int weight, ref double points, ref int weights, ref double loss)
+        private static void Add(double score, int weight, double visitWeight,
+            ref double points, ref int weights, ref double loss)
         {
             points += score * weight;
             weights += weight;
-            loss += (100d - score) * weight;
+            loss += (100d - score) * weight * visitWeight;
         }
     }
 }

@@ -84,6 +84,7 @@ namespace OpenSourceTeam6.Customers.Unity
             public readonly NpcNavigation Navigation = new NpcNavigation();
             public readonly NpcCharacterAnimation Animation;
             public readonly bool IsRunner;
+            public int GroupSize = 1;
             public int StepIndex;
             public float BrowseSeconds;
             public float SitSeconds;
@@ -206,6 +207,9 @@ namespace OpenSourceTeam6.Customers.Unity
         [SerializeField, Min(1f)] private float questionTimeout = 15f;
         [SerializeField] private string demoMissingProductName;
         [SerializeField] private bool showcasePurchaseAndQuestion;
+        [Header("일행 손님")]
+        [SerializeField, Range(0f, 1f), Tooltip("빈 자리가 두 명 이상일 때 2~4인 손님이 함께 방문할 확률입니다.")]
+        private float customerGroupArrivalChance = 0.35f;
         [Header("테스트 시간")]
         [SerializeField, Min(0.25f)] private float spawnInterval = 1f;
         [SerializeField, Min(0)] private float browseDuration = 0.6f;
@@ -216,6 +220,8 @@ namespace OpenSourceTeam6.Customers.Unity
         private readonly List<AgentRun> customers = new List<AgentRun>(8);
         private readonly List<AgentRun> pedestrians = new List<AgentRun>(8);
         private readonly NpcCheckoutQueue checkoutQueue = new NpcCheckoutQueue();
+        private readonly Vector3[] arrivalPositions = new Vector3[MaxCustomerGroupSize];
+        private readonly AgentRun[] arrivingCustomers = new AgentRun[MaxCustomerGroupSize];
         [Header("결제 연동")]
         [SerializeField] private bool waitForExternalCheckout;
         [Header("계산 대기 제한 시간")]
@@ -231,6 +237,7 @@ namespace OpenSourceTeam6.Customers.Unity
         private NpcSearchOrder shoppingStyles;
         private float nextPedestrianSpawn;
         private int nextId;
+        private int nextCustomerGroupId;
         private int showcaseCustomers;
         private float customerSpeed = 1.5f;
         private float pedestrianSpeed = 1.7f;
@@ -239,6 +246,11 @@ namespace OpenSourceTeam6.Customers.Unity
         public const float MaximumMoveSpeed = 3f;
         private const float MinimumCustomerRespawnDelay = 1f;
         private const float MaximumCustomerRespawnDelay = 5f;
+        private const int MaxCustomerGroupSize = 4;
+        private const float SpawnClearance = 1f;
+        private const float MaxArrivalAgentRadius = 0.26f;
+        private const float PartyMemberClearance = MaxArrivalAgentRadius * 2f + 0.13f;
+        private const float GroupSpawnRadius = 2.75f;
         private const float RunnerSpeedMultiplier = 1.65f;
         private const float PickupAnimationSeconds = 0.85f;
         private const float QuestionAnimationSeconds = 0.9f;
@@ -668,6 +680,9 @@ namespace OpenSourceTeam6.Customers.Unity
 
         public void SetCustomerTarget(int count) => CustomerTarget = Mathf.Clamp(count, 0, MaxCustomers);
 
+        public int GetCustomerGroupSize(int customerId) =>
+            customers.Find(customer => customer.Id == customerId)?.GroupSize ?? 1;
+
         public void SetCustomerArrivalIntervalFactor(float factor)
         {
             if (float.IsNaN(factor) || float.IsInfinity(factor)) return;
@@ -733,13 +748,13 @@ namespace OpenSourceTeam6.Customers.Unity
         private void FillPopulation(List<AgentRun> group, int target, Role role, GameObject prefab,
             ref float nextAttempt)
         {
-            if (group.Count >= target || Time.time < nextAttempt)
+            int available = target - group.Count;
+            if (available <= 0 || Time.time < nextAttempt)
                 return;
 
             float intervalFactor = role == Role.Customer ? customerArrivalIntervalFactor : 1f;
             nextAttempt = Time.time + Mathf.Max(0.25f, spawnInterval) * intervalFactor;
-            NavMeshAgent template = prefab.GetComponent<NavMeshAgent>();
-            var filter = NpcNavigation.FilterFor(template);
+            var filter = NpcNavigation.FilterFor(prefab.GetComponent<NavMeshAgent>());
             bool fromLeft = UnityEngine.Random.value < 0.5f;
             Transform spawnZone = fromLeft ? leftSidewalkZone : rightSidewalkZone;
             Transform destinationZone = fromLeft ? rightSidewalkZone : leftSidewalkZone;
@@ -758,22 +773,101 @@ namespace OpenSourceTeam6.Customers.Unity
                 return;
             }
 
-            var instance = Instantiate(prefab, spawn, spawnZone.rotation, transform);
+            if (role == Role.Pedestrian)
+            {
+                var pedestrian = CreateArrival(prefab, spawn, spawnZone.rotation, role, destination, false);
+                if (pedestrian != null) group.Add(pedestrian);
+                return;
+            }
+
+            int count = SampleCustomerParty(spawnZone.position, filter, spawn, ChooseCustomerArrivalSize(available));
+            if (TryAdmitCustomers(prefab, spawnZone.rotation, destination, count))
+                ScheduleNextCustomerSpawn();
+        }
+
+        private bool TryAdmitCustomers(GameObject prefab, Quaternion rotation, Vector3 destination, int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                arrivingCustomers[i] = CreateArrival(prefab, arrivalPositions[i], rotation, Role.Customer, destination,
+                    count > 1);
+                if (arrivingCustomers[i] != null) continue;
+
+                // Admit the whole party together. A failed member leaves no partial group.
+                for (int j = 0; j < i; j++)
+                {
+                    Dispose(arrivingCustomers[j].Agent);
+                    arrivingCustomers[j] = null;
+                }
+                return false;
+            }
+
+            int partyId = count > 1 ? ++nextCustomerGroupId : 0;
+            for (int i = 0; i < count; i++)
+            {
+                AgentRun customer = arrivingCustomers[i];
+                arrivingCustomers[i] = null;
+                customer.GroupSize = count;
+                AssignShoppingStyle(customer);
+                customer.Agent.gameObject.name += count > 1
+                    ? $" (일행 {partyId} · {i + 1}/{count}) ({customer.ShoppingStyle})"
+                    : $" ({customer.ShoppingStyle})";
+                customers.Add(customer);
+            }
+            return true;
+        }
+
+        private int ChooseCustomerArrivalSize(int available)
+        {
+            float chance = customerGroupArrivalChance;
+            if (available < 2 || chance <= 0f || (chance < 1f && UnityEngine.Random.value >= chance))
+                return 1;
+            return UnityEngine.Random.Range(2, Mathf.Min(available, MaxCustomerGroupSize) + 1);
+        }
+
+        private int SampleCustomerParty(Vector3 zoneCenter, NavMeshQueryFilter filter, Vector3 first, int requested)
+        {
+            arrivalPositions[0] = first;
+            int count = 1;
+            while (count < requested && NpcNavigation.TrySampleZone(zoneCenter, sidewalkZoneSize, filter,
+                       IsUnavailable, out Vector3 point, out _))
+            {
+                arrivalPositions[count++] = point;
+            }
+            return count;
+
+            bool IsUnavailable(Vector3 point)
+            {
+                if ((point - first).sqrMagnitude > GroupSpawnRadius * GroupSpawnRadius || SpawnOccupied(point))
+                    return true;
+                // Party members need room for neighboring agents on narrow sidewalk spawn zones.
+                for (int i = 0; i < count; i++)
+                    if ((arrivalPositions[i] - point).sqrMagnitude < PartyMemberClearance * PartyMemberClearance)
+                        return true;
+                return false;
+            }
+        }
+
+        private AgentRun CreateArrival(GameObject prefab, Vector3 spawn, Quaternion rotation, Role role,
+            Vector3 destination, bool walksWithParty)
+        {
+            var instance = Instantiate(prefab, spawn, rotation, transform);
             NavMeshAgent agent = instance.GetComponent<NavMeshAgent>();
             if (!agent.isOnNavMesh)
             {
                 Dispose(agent);
                 RouteFailures++;
-                return;
+                return null;
             }
 
             int id = ++nextId;
             instance.name = role == Role.Customer ? $"손님 {id}" : $"행인 {id}";
             agent.avoidancePriority = 35 + id % 26;
-            agent.radius = Mathf.Min(agent.radius, 0.26f);
+            agent.radius = Mathf.Min(agent.radius, MaxArrivalAgentRadius);
             agent.stoppingDistance = Mathf.Min(agent.stoppingDistance, 0.1f);
             float runChance = role == Role.Customer ? customerRunChance : pedestrianRunChance;
-            bool isRunner = runChance > 0f && (runChance >= 1f || UnityEngine.Random.value < runChance);
+            bool isRunner = !walksWithParty && runChance > 0f &&
+                            (runChance >= 1f || UnityEngine.Random.value < runChance);
             agent.speed = GetTravelSpeed(role == Role.Customer ? customerSpeed : pedestrianSpeed, isRunner);
             instance.name += isRunner ? " (뛰기)" : " (걷기)";
             if (characterRoster != null)
@@ -784,18 +878,10 @@ namespace OpenSourceTeam6.Customers.Unity
                 {
                     Dispose(agent);
                     RouteFailures++;
-                    return;
+                    return null;
                 }
             }
-            var run = new AgentRun(agent, role, id, destination, isRunner);
-            if (role == Role.Customer)
-            {
-                AssignShoppingStyle(run);
-                instance.name += $" ({run.ShoppingStyle})";
-            }
-            group.Add(run);
-            if (role == Role.Customer)
-                ScheduleNextCustomerSpawn();
+            return new AgentRun(agent, role, id, destination, isRunner);
         }
 
         private void AssignShoppingStyle(AgentRun customer)
@@ -852,7 +938,7 @@ namespace OpenSourceTeam6.Customers.Unity
         {
             foreach (AgentRun run in group)
             {
-                if (run.Agent != null && (run.Agent.transform.position - point).sqrMagnitude < 1f)
+                if (run.Agent != null && (run.Agent.transform.position - point).sqrMagnitude < SpawnClearance * SpawnClearance)
                     return true;
             }
 
@@ -1673,7 +1759,8 @@ namespace OpenSourceTeam6.Customers.Unity
             }
             customer.ProductIndex = index;
             customer.Product = option;
-            customer.WantedProductTag ??= GetProductTag(option.category);
+            if (!customer.DemoQuestion)
+                customer.WantedProductTag ??= GetProductTag(option.category);
             return true;
         }
 

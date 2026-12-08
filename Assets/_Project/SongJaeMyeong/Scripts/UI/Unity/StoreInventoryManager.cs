@@ -268,6 +268,8 @@ namespace OpenSourceTeam6.UI.Unity
             npcPopulation.CustomerLeftWithoutStock += HandleCustomerLeftWithoutStock;
             npcPopulation.CustomerCheckoutTimedOut -= HandleCustomerCheckoutTimedOut;
             npcPopulation.CustomerCheckoutTimedOut += HandleCustomerCheckoutTimedOut;
+            npcPopulation.CustomerRemoved -= HandleCustomerRemoved;
+            npcPopulation.CustomerRemoved += HandleCustomerRemoved;
             isNpcSubscribed = true;
         }
 
@@ -282,6 +284,7 @@ namespace OpenSourceTeam6.UI.Unity
             npcPopulation.ProductPickedUp -= HandleCustomerProductPickedUp;
             npcPopulation.CustomerLeftWithoutStock -= HandleCustomerLeftWithoutStock;
             npcPopulation.CustomerCheckoutTimedOut -= HandleCustomerCheckoutTimedOut;
+            npcPopulation.CustomerRemoved -= HandleCustomerRemoved;
             isNpcSubscribed = false;
         }
 
@@ -306,20 +309,7 @@ namespace OpenSourceTeam6.UI.Unity
         {
             EnsureInitialized();
 
-            if (pendingCustomerPickedItemIds.TryGetValue(customerId, out string reservedItemId))
-            {
-                ledger.ReturnPickedItemToShelf(reservedItemId);
-                pendingCustomerPickedItemIds.Remove(customerId);
-            }
-
-            if (customerHiddenShelfVisuals.TryGetValue(customerId, out GameObject hiddenVisual))
-            {
-                if (hiddenVisual != null)
-                {
-                    hiddenVisual.SetActive(true);
-                }
-                customerHiddenShelfVisuals.Remove(customerId);
-            }
+            ReturnCustomerReservation(customerId);
 
             if (waitingCheckoutCustomerId == customerId)
             {
@@ -409,20 +399,7 @@ namespace OpenSourceTeam6.UI.Unity
 
             saleRandomSeed = unchecked(saleRandomSeed * 1103515245 + 12345 + customerId * 31);
 
-            if (pendingCustomerPickedItemIds.TryGetValue(customerId, out string oldReservedId))
-            {
-                ledger.ReturnPickedItemToShelf(oldReservedId);
-                pendingCustomerPickedItemIds.Remove(customerId);
-            }
-
-            if (customerHiddenShelfVisuals.TryGetValue(customerId, out GameObject prevHiddenObj))
-            {
-                if (prevHiddenObj != null)
-                {
-                    prevHiddenObj.SetActive(true);
-                }
-                customerHiddenShelfVisuals.Remove(customerId);
-            }
+            bool returnedReservation = ReturnCustomerReservation(customerId);
 
             if (ledger.TryPickupFromShelfByTag(productTag, saleRandomSeed, out StoreItemRecord picked))
             {
@@ -436,6 +413,25 @@ namespace OpenSourceTeam6.UI.Unity
                 CustomerItemReserved?.Invoke(customerId, picked.ProductTag);
                 uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ItemPickupOrPlace);
             }
+            else if (returnedReservation)
+            {
+                SyncInspectorMirror();
+            }
+        }
+
+        private void HandleCustomerRemoved(int customerId)
+        {
+            if (ReturnCustomerReservation(customerId))
+                SyncInspectorMirror();
+        }
+
+        private bool ReturnCustomerReservation(int customerId)
+        {
+            bool returned = pendingCustomerPickedItemIds.Remove(customerId, out string itemId) &&
+                            ledger.ReturnPickedItemToShelf(itemId);
+            if (customerHiddenShelfVisuals.Remove(customerId, out GameObject hiddenVisual) && hiddenVisual != null)
+                hiddenVisual.SetActive(true);
+            return returned;
         }
 
         private void UpdateCheckoutLoop(float deltaTime)
