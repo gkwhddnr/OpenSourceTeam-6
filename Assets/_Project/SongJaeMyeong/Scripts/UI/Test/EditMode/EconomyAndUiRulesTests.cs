@@ -490,5 +490,43 @@ namespace OpenSourceTeam6.UI.EditorTests
             StringAssert.Contains("방화범 엔딩", arsonReport.HeaderTitle);
             StringAssert.Contains("전화기", arsonReport.NarrativeBodyText);
         }
+
+        [Test]
+        public void UnifiedCumulativePreset_ZeroCogsDailyWageAndNegativeCarryOver_MatchSpec()
+        {
+            // 기본 일급 15,000원 및 시급 인상(+10%)/삭감(-10%) 양방향 비례 반영 검증
+            Assert.AreEqual(15000, EmployeePersonaPresets.ComputeDailyOperatingCostWon(EmployeePersonaPresets.DefaultHourlyWageWon));
+            Assert.AreEqual(13500, EmployeePersonaPresets.ComputeDailyOperatingCostWon(9000));
+            Assert.AreEqual(16500, EmployeePersonaPresets.ComputeDailyOperatingCostWon(11000));
+
+            // 1~7일차 목표 재화 테이블 검증
+            int[] expectedTargets = { 15000, 30000, 55000, 85000, 110000, 135000, 160000 };
+            for (int day = 1; day <= expectedTargets.Length; day++)
+            {
+                Assert.AreEqual(expectedTargets[day - 1], DaySettlementSettings.ResolveCumulativeTargetBalanceForDay(day));
+            }
+
+            // 1일차: 0원 시작, 16,000원 판매 → 원가 0원, 일급 차감 전 16,000원 >= 15,000원 통과
+            DaySettlementSettings settings = DaySettlementSettings.CreateUnifiedCumulativePreset();
+            DaySettlementSession session = new DaySettlementSession(settings);
+            DaySettlementResult day1 = session.SettleOnce(endingStress: 30f, extraItemSalesRevenueWon: 16000);
+            Assert.IsFalse(day1.UsesSalesRevenueTarget);
+            Assert.AreEqual(0, day1.CostOfGoodsWon);
+            Assert.AreEqual(0, day1.FixedOperatingCostWon);
+            Assert.AreEqual(16000, day1.FinalBalanceWon);
+            Assert.AreEqual(DayOutcomeGrade.StableSuccess, day1.OutcomeGrade);
+
+            // 알바 정산: 일급 인상(16,500원) 차감 → -500원 적자 이월 허용
+            int carryToDay2 = day1.FinalBalanceWon - EmployeePersonaPresets.ComputeDailyOperatingCostWon(11000);
+            Assert.AreEqual(-500, carryToDay2);
+
+            // 2일차: -500원 적자 시작, 31,000원 판매 → 30,500원 >= 30,000원 통과
+            session.SetTargetBalanceWon(DaySettlementSettings.ResolveCumulativeTargetBalanceForDay(2));
+            session.Reset(2, carryToDay2);
+            DaySettlementResult day2 = session.SettleOnce(endingStress: 35f, extraItemSalesRevenueWon: 31000);
+            Assert.AreEqual(-500, day2.StartingBalanceWon);
+            Assert.AreEqual(30500, day2.FinalBalanceWon);
+            Assert.AreEqual(DayOutcomeGrade.StableSuccess, day2.OutcomeGrade);
+        }
     }
 }

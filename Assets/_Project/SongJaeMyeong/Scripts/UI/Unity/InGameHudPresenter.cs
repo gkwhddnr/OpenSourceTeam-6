@@ -469,7 +469,7 @@ namespace OpenSourceTeam6.UI.Unity
             int todaySalesWon = -1,
             int todayUnitsSold = 0,
             bool isSalesTargetMode = false,
-            int displayedAssetBalanceWon = -1)
+            int? displayedAssetBalanceWon = null)
         {
             EnsureCounterMonitorBound();
 
@@ -480,12 +480,13 @@ namespace OpenSourceTeam6.UI.Unity
                 explicitGameHour,
                 minuteStep: 10);
             int shownSales = todaySalesWon >= 0 ? todaySalesWon : displayedBalanceWon;
-            int shownAsset = displayedAssetBalanceWon >= 0 ? displayedAssetBalanceWon : displayedBalanceWon;
+            int shownAsset = displayedAssetBalanceWon ?? displayedBalanceWon;
+            string assetCashText = shownAsset < 0 ? $"{shownAsset:N0}원 (적자)" : $"{shownAsset:N0}원";
             string balanceLabel = targetBalanceWon > 0
                 ? (isSalesTargetMode
                     ? $"오늘 매출 {shownSales:N0}원  /  목표 {targetBalanceWon:N0}원"
-                    : $"현재 {displayedBalanceWon:N0}원  /  목표 {targetBalanceWon:N0}원")
-                : $"예상 잔액  {displayedBalanceWon:N0}원";
+                    : $"보유 재화 {assetCashText}  /  목표 {targetBalanceWon:N0}원")
+                : $"보유 재화  {assetCashText}";
 
             if (dayLabelText != null)
             {
@@ -523,27 +524,38 @@ namespace OpenSourceTeam6.UI.Unity
                     {
                         if (isSalesTargetMode && targetBalanceWon > 0)
                         {
-                            revCapText.text = $"목표 매출 {targetBalanceWon:N0}원  ·  보유 자산 {shownAsset:N0}원";
+                            revCapText.text = $"목표 매출 {targetBalanceWon:N0}원  ·  보유 자산 {assetCashText}";
                         }
                         else
                         {
                             revCapText.text = targetBalanceWon > 0
-                                ? $"보유 자산 {shownAsset:N0}원  /  목표 자산 {targetBalanceWon:N0}원"
-                                : $"예상 보유 자산 {shownAsset:N0}원";
+                                ? $"목표 재화 {targetBalanceWon:N0}원  ·  오늘 매출 +{todaySalesWon:N0}원 ({todayUnitsSold}개)"
+                                : $"오늘 매출 +{todaySalesWon:N0}원 ({todayUnitsSold}개 결제)";
                         }
                     }
 
-                    counterMonitorBalanceText.text = $"오늘 매출 : {todaySalesWon:N0}원  ({todayUnitsSold}개 결제)";
+                    counterMonitorBalanceText.text = isSalesTargetMode
+                        ? $"오늘 매출 : {todaySalesWon:N0}원  ({todayUnitsSold}개 결제)"
+                        : $"보유 재화 : {assetCashText}";
                 }
                 else
                 {
                     counterMonitorBalanceText.text = balanceLabel;
                 }
 
-                int compareActual = isSalesTargetMode ? shownSales : displayedBalanceWon;
-                counterMonitorBalanceText.color = (targetBalanceWon > 0 && compareActual >= targetBalanceWon)
-                    ? new Color(0.28f, 0.98f, 0.68f, 1f)
-                    : new Color(1f, 0.86f, 0.32f, 1f);
+                int compareActual = isSalesTargetMode ? shownSales : shownAsset;
+                if (compareActual < 0)
+                {
+                    counterMonitorBalanceText.color = new Color(1f, 0.42f, 0.38f, 1f);
+                }
+                else if (targetBalanceWon > 0 && compareActual >= targetBalanceWon)
+                {
+                    counterMonitorBalanceText.color = new Color(0.28f, 0.98f, 0.68f, 1f);
+                }
+                else
+                {
+                    counterMonitorBalanceText.color = new Color(1f, 0.86f, 0.32f, 1f);
+                }
             }
         }
 

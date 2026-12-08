@@ -367,6 +367,7 @@ namespace OpenSourceTeam6.UI.Core
         public const int MaxNameLength = 12;
         public const int MaxTraitLength = 50;
         public const int DefaultHourlyWageWon = 10030;
+        public const int DefaultDailyOperatingCostWon = 15000;
 
         public const string Preset1Name = "김민수";
         public const string Preset1Traits = "성실하고 예의 바르지만 반복 재촉에는 스트레스를 받는다.";
@@ -602,19 +603,21 @@ namespace OpenSourceTeam6.UI.Core
         }
 
         /// <summary>
-        /// 심사된 시급(10,030~30,000원)을 일일 정산 고정 운영/인건비(기본 20,000원 = 기본시급 약 2시간분)로 환산한다.
-        /// 기본 시급(10,030원)일 때는 기존 정산 규격(20,000원)을 그대로 유지하며,
-        /// 좋은 성격으로 시급이 인상된 경우 인상된 시급 × 2시간을 일일 운영·인건비로 적용한다.
+        /// 심사·조정된 시급을 일일 알바 일급(기본 15,000원 = 기본시급 10,030원 기준 약 1.5시간분)으로 환산한다.
+        /// 시급 인상(+10%)과 삭감(-10%) 모두 비례 반영되며 100원 단위로 반올림한다.
         /// </summary>
-        public static int ComputeDailyOperatingCostWon(int hourlyWageWon, int baseFixedOperatingCostWon = 20000)
+        public static int ComputeDailyOperatingCostWon(int hourlyWageWon, int baseFixedOperatingCostWon = DefaultDailyOperatingCostWon)
         {
             int safeBase = Math.Max(0, baseFixedOperatingCostWon);
-            if (hourlyWageWon <= DefaultHourlyWageWon)
+            if (hourlyWageWon <= 0)
             {
                 return safeBase;
             }
 
-            return Math.Max(safeBase, hourlyWageWon * 2);
+            double baseForScale = safeBase > 0 ? safeBase : DefaultDailyOperatingCostWon;
+            double scaled = hourlyWageWon * (baseForScale / DefaultHourlyWageWon);
+            int rounded = (int)Math.Round(scaled / 100.0d, MidpointRounding.AwayFromZero) * 100;
+            return Math.Max(5000, rounded);
         }
 
         /// <summary>
@@ -1487,7 +1490,7 @@ namespace OpenSourceTeam6.UI.Core
 
             string amountSummary = isSalesTarget
                 ? $"당일 매출: {finalBalanceWon:N0}원 (목표 매출: {targetBalanceWon:N0}원)"
-                : $"최종 잔액: {finalBalanceWon:N0}원 (목표: {targetBalanceWon:N0}원)";
+                : $"보유 재화: {finalBalanceWon:N0}원 (목표 재화: {targetBalanceWon:N0}원)";
             string personaSummaryLine =
                 $"알바: {name} ({archetypeLabel})  |  성격: \"{traits}\"\n" +
                 $"최종 스트레스 지수: {roundedStress} / 100  |  {amountSummary}";
@@ -1525,12 +1528,14 @@ namespace OpenSourceTeam6.UI.Core
 
                 case StoreEndingType.BadEnding1_TargetShortfall:
                     endingCode = "BAD_ENDING_01";
-                    headerTitle = "실패 엔딩 1  ·  사출 엔딩 (일차 목표 매출 미달)";
+                    headerTitle = isSalesTarget
+                        ? "실패 엔딩 1  ·  사출 엔딩 (일차 목표 매출 미달)"
+                        : "실패 엔딩 1  ·  사출 엔딩 (일차 목표 재화 미달)";
                     conditionSummary = isSalesTarget
                         ? "발생 조건 : 일차 마감 시 당일 매출이 목표 매출에 도달하지 못해 즉시 사출"
-                        : "발생 조건 : 일차 마감 시 최종 잔액이 목표 금액에 도달하지 못해 즉시 사출";
+                        : "발생 조건 : 일차 마감 시 보유 재화가 목표 재화에 도달하지 못해 즉시 사출";
                     cutscenePlaceholder =
-                        "[ 컷신 슬롯 : 사출 엔딩 (실패 엔딩 1 · 목표 매출 미달) ]\n" +
+                        "[ 컷신 슬롯 : 사출 엔딩 (실패 엔딩 1 · 목표 미달) ]\n" +
                         "경고음과 함께 매장에서 강제 사출되는 2D/3D 컷신이 재생될 영역입니다.";
                     break;
 

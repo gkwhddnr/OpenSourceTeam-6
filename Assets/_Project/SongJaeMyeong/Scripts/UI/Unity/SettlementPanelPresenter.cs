@@ -144,20 +144,23 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (screenTitleText != null)
             {
-                screenTitleText.text = $"[ {result.DayNumber}일차 결과 및 매출 정산 ]";
+                screenTitleText.text = $"[ {result.DayNumber}일차 결과 및 재화 정산 ]";
             }
 
             if (goalValueText != null)
             {
                 goalValueText.text = result.UsesSalesRevenueTarget
                     ? $"목표 매출 :  {result.TargetSalesRevenueWon:N0}원   (당일 매출 +{result.FinalSalesRevenueWon:N0}원)"
-                    : $"목표 자산 :  {result.TargetBalanceWon:N0}원   (당일 매출 +{result.FinalSalesRevenueWon:N0}원)";
+                    : $"목표 재화 :  {result.TargetBalanceWon:N0}원   (당일 매출 +{result.FinalSalesRevenueWon:N0}원)";
             }
 
             if (currentValueText != null)
             {
-                string sign = result.NetProfitWon >= 0 ? "+" : "";
-                currentValueText.text = $"보유 자산 :  {result.FinalBalanceWon:N0}원   (당일 순익 {sign}{result.NetProfitWon:N0}원)";
+                string carrySign = result.StartingBalanceWon > 0 ? "+" : "";
+                string carryTag = result.StartingBalanceWon < 0 ? " 적자" : "";
+                currentValueText.text = result.CostOfGoodsWon == 0 && result.FixedOperatingCostWon == 0
+                    ? $"보유 재화 :  {result.FinalBalanceWon:N0}원   (전일 이월 {carrySign}{result.StartingBalanceWon:N0}원{carryTag})"
+                    : $"보유 자산 :  {result.FinalBalanceWon:N0}원   (당일 순익 {(result.NetProfitWon >= 0 ? "+" : "")}{result.NetProfitWon:N0}원)";
             }
 
             if (extraInfoSummaryText != null)
@@ -176,13 +179,31 @@ namespace OpenSourceTeam6.UI.Unity
                 string invBlock = string.IsNullOrWhiteSpace(inventoryDetailReport)
                     ? "[ 판매 내역 ]\n  • 당일 판매 품목 없음"
                     : inventoryDetailReport;
-                string profitSign = result.NetProfitWon >= 0 ? "+" : "";
 
-                extraInfoDetailBodyText.text =
-                    $"• 매출 +{result.FinalSalesRevenueWon:N0}원  /  비용 -{totalCosts:N0}원 (원가 -{result.CostOfGoodsWon:N0}원 · 급여 -{result.FixedOperatingCostWon:N0}원)\n" +
-                    $"• 최종 자산 {result.FinalBalanceWon:N0}원  (순익 {profitSign}{result.NetProfitWon:N0}원)\n" +
-                    "─────────────────────────────────────────\n" +
-                    invBlock;
+                if (totalCosts == 0)
+                {
+                    string carryText = result.StartingBalanceWon < 0
+                        ? $"{result.StartingBalanceWon:N0}원 (적자)"
+                        : $"{result.StartingBalanceWon:N0}원";
+                    string wageNote = proceedsToEnding
+                        ? "• 최종 일차 마감 완료 (목표 재화 판정 완료)"
+                        : "• 상품 원가 0원 · 알바 일급은 다음 [알바 일급 정산] 화면에서 차감되어 이월됩니다.";
+
+                    extraInfoDetailBodyText.text =
+                        $"• 전일 이월 {carryText}  +  당일 매출 +{result.FinalSalesRevenueWon:N0}원  =  보유 재화 {result.FinalBalanceWon:N0}원\n" +
+                        $"{wageNote}\n" +
+                        "─────────────────────────────────────────\n" +
+                        invBlock;
+                }
+                else
+                {
+                    string profitSign = result.NetProfitWon >= 0 ? "+" : "";
+                    extraInfoDetailBodyText.text =
+                        $"• 매출 +{result.FinalSalesRevenueWon:N0}원  /  비용 -{totalCosts:N0}원 (원가 -{result.CostOfGoodsWon:N0}원 · 급여 -{result.FixedOperatingCostWon:N0}원)\n" +
+                        $"• 최종 자산 {result.FinalBalanceWon:N0}원  (순익 {profitSign}{result.NetProfitWon:N0}원)\n" +
+                        "─────────────────────────────────────────\n" +
+                        invBlock;
+                }
 
                 if (extraInfoScrollRect != null)
                 {

@@ -33,8 +33,8 @@ namespace OpenSourceTeam6.UI.Unity
 
         private IStoreAudioPlayer _audioPlayer;
         private EmployeePersonaSetupData _currentPersona = EmployeePersonaPresets.CreatePreset1();
-        private int _currentTargetBalanceWon = 10000;
-        private bool _currentUsesSalesTarget = true;
+        private int _currentTargetBalanceWon = 15000;
+        private bool _currentUsesSalesTarget = false;
         private bool _appliedReadabilityBoost;
         private bool _narrativeScrollInitialized;
         private ScrollRect _narrativeScrollRect;

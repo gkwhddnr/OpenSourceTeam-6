@@ -48,11 +48,19 @@ namespace OpenSourceTeam6.UI.Unity
         [SerializeField] private StoreInventoryManager inventoryManager;
         [SerializeField, Min(1)] private int maxPlayableDays = DailyEventRules.MaxCampaignDays;
 
-        [Header("Settlement & Day Settings (1차 데모 120초 규격 기본값)")]
-        [SerializeField] private DaySettlementSettings settlementSettings = DaySettlementSettings.CreateDemoPreset();
+        [Header("Settlement & Day Settings (통합 보유 재화 · 120초 규격)")]
+        [SerializeField] private DaySettlementSettings settlementSettings = DaySettlementSettings.CreateUnifiedCumulativePreset();
         [SerializeField] private bool useActualItemSalesOnly = true;
-        [SerializeField, Min(0)] private int day1SalesGoalWon = 10000;
-        [SerializeField, Min(0)] private int dailySalesGoalStepWon = 10000;
+        [SerializeField] private int[] dailyTargetBalancesWon =
+        {
+            15000,
+            30000,
+            55000,
+            85000,
+            110000,
+            135000,
+            160000
+        };
 
         [Header("Screen Transition Fade (화면 전환 · 일차 타이틀 페이드 연출)")]
         [SerializeField, Min(0f)] private float transitionFadeOutSeconds = 0.45f;
@@ -160,7 +168,9 @@ namespace OpenSourceTeam6.UI.Unity
         {
             settlementSession = new DaySettlementSession(settlementSettings);
             settlementSession.SetUseActualItemSalesOnly(useActualItemSalesOnly);
-            settlementSession.SetTargetSalesRevenueWon(ComputeTargetSalesForDay(1));
+            settlementSession.SetTargetBalanceWon(ComputeTargetBalanceForDay(1));
+            settlementSession.SetTargetSalesRevenueWon(0);
+            settlementSession.SetFixedOperatingCostWon(0);
             ResolveCursorLockGate();
             ResolveAudioPlayer();
             ResolveTimeSystem();
@@ -702,8 +712,9 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (dayNumber <= 1)
             {
-                settlementSession.SetTargetBalanceWon(settlementSettings.TargetBalanceWon);
-                settlementSession.SetTargetSalesRevenueWon(ComputeTargetSalesForDay(1));
+                settlementSession.SetTargetBalanceWon(ComputeTargetBalanceForDay(1));
+                settlementSession.SetTargetSalesRevenueWon(0);
+                settlementSession.SetFixedOperatingCostWon(0);
                 settlementSession.Reset(1, startingBalanceWon);
                 inventoryManager?.ResetForNewGame();
                 inGameHud?.ClearChatLog();
@@ -711,9 +722,9 @@ namespace OpenSourceTeam6.UI.Unity
             }
             else
             {
-                int dailyGoalDelta = Mathf.Max(20000, settlementSettings.TargetBalanceWon - settlementSettings.StartingBalanceWon);
-                settlementSession.SetTargetBalanceWon(startingBalanceWon + dailyGoalDelta);
-                settlementSession.SetTargetSalesRevenueWon(ComputeTargetSalesForDay(dayNumber));
+                settlementSession.SetTargetBalanceWon(ComputeTargetBalanceForDay(dayNumber));
+                settlementSession.SetTargetSalesRevenueWon(0);
+                settlementSession.SetFixedOperatingCostWon(0);
                 settlementSession.Reset(dayNumber, startingBalanceWon);
                 inventoryManager?.BeginNextDay(dayNumber);
             }
@@ -1116,10 +1127,12 @@ namespace OpenSourceTeam6.UI.Unity
             remainingDaySeconds = totalDaySeconds > 0f ? totalDaySeconds : settlementSettings.DayDurationSeconds;
             ResetTimeSystemForDayEnd(resetLobbyClockToMorning: true);
 
-            int actualWon = useActualItemSalesOnly
-                ? (inventoryManager != null ? inventoryManager.TodayRevenueWon : 0)
-                : settlementSession.StartingBalanceWon + (inventoryManager != null ? inventoryManager.TodayRevenueWon : 0);
-            int targetWon = useActualItemSalesOnly
+            bool usesSalesTarget = settlementSession.TargetSalesRevenueWon > 0;
+            int todayRevWon = inventoryManager != null ? inventoryManager.TodayRevenueWon : 0;
+            int actualWon = usesSalesTarget
+                ? todayRevWon
+                : settlementSession.StartingBalanceWon + todayRevWon;
+            int targetWon = usesSalesTarget
                 ? settlementSession.TargetSalesRevenueWon
                 : settlementSession.TargetBalanceWon;
             float effectiveStress = endingType == StoreEndingType.BadEnding2_StressOverflow
@@ -1140,7 +1153,7 @@ namespace OpenSourceTeam6.UI.Unity
                 effectiveStress,
                 effectiveActualWon,
                 targetWon,
-                useActualItemSalesOnly);
+                usesSalesTarget);
 
             float revealLead = endingFadeHoldSeconds + endingFadeInSeconds * 0.62f;
             StartFadeTransition(
@@ -1351,11 +1364,24 @@ namespace OpenSourceTeam6.UI.Unity
             SyncBgmForCurrentState();
         }
 
-        private int ComputeTargetSalesForDay(int dayNumber)
+        private int ComputeTargetBalanceForDay(int dayNumber)
         {
-            if (day1SalesGoalWon <= 0) return 0;
-            int safeDayOffset = Mathf.Max(0, dayNumber - 1);
-            return day1SalesGoalWon + safeDayOffset * Mathf.Max(0, dailySalesGoalStepWon);
+            int safeDay = Mathf.Max(1, dayNumber);
+            if (dailyTargetBalancesWon != null && dailyTargetBalancesWon.Length > 0)
+            {
+                if (safeDay <= dailyTargetBalancesWon.Length && dailyTargetBalancesWon[safeDay - 1] > 0)
+                {
+                    return dailyTargetBalancesWon[safeDay - 1];
+                }
+
+                int lastVal = dailyTargetBalancesWon[dailyTargetBalancesWon.Length - 1];
+                if (lastVal > 0)
+                {
+                    return lastVal + (safeDay - dailyTargetBalancesWon.Length) * 25000;
+                }
+            }
+
+            return DaySettlementSettings.ResolveCumulativeTargetBalanceForDay(safeDay);
         }
 
         public void ToggleCommandOverlay()
@@ -2010,10 +2036,8 @@ namespace OpenSourceTeam6.UI.Unity
                 }
                 settlementSession.SetUseActualItemSalesOnly(useActualItemSalesOnly);
 
-                settlementSession.SetFixedOperatingCostWon(
-                    EmployeePersonaPresets.ComputeDailyOperatingCostWon(
-                        persona.HourlyWageWon,
-                        settlementSettings.FixedOperatingCostWon));
+                // 일급은 영업 종료 목표 판정 이후 [알바 일급 정산] 화면에서 차감하므로 영업 중 고정비는 0으로 유지
+                settlementSession.SetFixedOperatingCostWon(0);
 
                 EmotionStatRates demoRates = EmotionStatRates.CreateDemoDefault();
                 lastEmployeeSnapshot = new EmployeeHudSnapshot(
@@ -2674,7 +2698,9 @@ namespace OpenSourceTeam6.UI.Unity
             if (isTransitionFading) return;
 
             int nextDay = Mathf.Max(2, lastSettlementResult.DayNumber + 1);
-            int carryBalance = Mathf.Max(10000, lastSettlementResult.FinalBalanceWon);
+            int paidDailyWageWon = EmployeePersonaPresets.ComputeDailyOperatingCostWon(updatedPersona.HourlyWageWon);
+            // 당일 종료 보유 재화에서 정산된 알바 일급을 차감해 다음 날로 이월 (마이너스 적자 이월 허용)
+            int carryBalance = lastSettlementResult.FinalBalanceWon - paidDailyWageWon;
 
             StartFadeTransition(() =>
             {
@@ -2689,11 +2715,7 @@ namespace OpenSourceTeam6.UI.Unity
                     settlementSession = new DaySettlementSession(settlementSettings);
                 }
                 settlementSession.SetUseActualItemSalesOnly(useActualItemSalesOnly);
-
-                settlementSession.SetFixedOperatingCostWon(
-                    EmployeePersonaPresets.ComputeDailyOperatingCostWon(
-                        updatedPersona.HourlyWageWon,
-                        settlementSettings.FixedOperatingCostWon));
+                settlementSession.SetFixedOperatingCostWon(0);
 
                 EmotionStatRates demoRates = EmotionStatRates.CreateDemoDefault();
                 lastEmployeeSnapshot = new EmployeeHudSnapshot(

@@ -123,10 +123,13 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (statusAndAssetBodyText != null)
             {
+                string carryText = dayResult.StartingBalanceWon < 0
+                    ? $"{dayResult.StartingBalanceWon:N0}원 (적자)"
+                    : $"{dayResult.StartingBalanceWon:N0}원";
                 statusAndAssetBodyText.text =
-                    $"[ 당일 정산 자산 및 알바 상태 수치 ]\n" +
-                    $"• 당일 매출 +{dayResult.FinalSalesRevenueWon:N0}원  -  영업원가 {dayResult.CostOfGoodsWon:N0}원  -  알바 일급 {dayResult.FixedOperatingCostWon:N0}원  =  순수익 {profitSign}{dayResult.NetProfitWon:N0}원\n" +
-                    $"• 플레이어 보유 자산 (누적 재화) :  {dayResult.FinalBalanceWon:N0}원   (현재 일급 {dailyWageCost:N0}원)\n" +
+                    $"[ 당일 정산 재화 및 알바 상태 수치 ]\n" +
+                    $"• 전일 이월 {carryText}  +  당일 매출 +{dayResult.FinalSalesRevenueWon:N0}원  =  정산 전 보유 재화 {dayResult.FinalBalanceWon:N0}원\n" +
+                    $"• 현재 기준 일급 :  {dailyWageCost:N0}원  (아래 선택 일급이 보유 재화에서 차감되어 {dayResult.DayNumber + 1}일차로 이월 · 적자 허용)\n" +
                     $"• 현재 감정 수치 :  스트레스 {stressInt}/100   |   피로도 {fatigueInt}/100   |   충성도 {loyaltyInt}/100\n" +
                     $"• 세부 능력 배율 :  성실도 {diligenceInt}  ·  게으름 {lazinessInt}  ·  스트레스×{persona.Profile.WorkStressMultiplier:F2}  ·  피로×{persona.Profile.WorkFatigueMultiplier:F2}  ·  급여민감도×{persona.Profile.WageSensitivityMultiplier:F2}";
             }
@@ -260,7 +263,7 @@ namespace OpenSourceTeam6.UI.Unity
             switch (option)
             {
                 case WageAdjustmentOption.Cut:
-                    nextHourlyWageWon = Mathf.Max(8000, Mathf.RoundToInt((curWage * 0.90f) / 100f) * 100);
+                    nextHourlyWageWon = Mathf.Max(6000, Mathf.RoundToInt((curWage * 0.90f) / 100f) * 100);
                     break;
                 case WageAdjustmentOption.Raise:
                     nextHourlyWageWon = Mathf.Min(30000, Mathf.RoundToInt((curWage * 1.10f) / 100f) * 100);
@@ -307,9 +310,13 @@ namespace OpenSourceTeam6.UI.Unity
                     : (selectedOption == WageAdjustmentOption.Raise ? "[일급 올리기 (+10%) 선택]" : "[일급 유지 (동결) 선택]");
                 string sSign = stressDelta >= 0 ? "+" : "";
                 string lSign = loyaltyDelta >= 0 ? "+" : "";
+                int projectedCarryWon = currentDayResult.FinalBalanceWon - nextDailyCost;
+                string carryLabel = projectedCarryWon < 0
+                    ? $"{projectedCarryWon:N0}원 (적자 이월!)"
+                    : $"{projectedCarryWon:N0}원";
 
                 wagePreviewText.text =
-                    $"▶ {optLabel}  내일 일급 {nextDailyCost:N0}원\n" +
+                    $"▶ {optLabel}  정산 일급 -{nextDailyCost:N0}원  →  {currentDayResult.DayNumber + 1}일차 이월 재화: {carryLabel}\n" +
                     $"   예상 내일 시작 스트레스: {Mathf.RoundToInt(nextStress)} ({sSign}{stressDelta})   |   예상 충성도: {Mathf.RoundToInt(nextLoyalty)} ({lSign}{loyaltyDelta})";
             }
         }

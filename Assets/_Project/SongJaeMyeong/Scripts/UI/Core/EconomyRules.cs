@@ -19,6 +19,57 @@ namespace OpenSourceTeam6.UI.Core
         public int MaxAllowedAngerRefusals;
         public bool UseActualItemSalesOnly;
 
+        /// <summary>
+        /// 1~7일차 통합 보유 재화 목표 테이블 (시작 재화 0원 · 원가 0% · 알바 정산 시 일급 차감 후 적자 이월 허용).
+        /// </summary>
+        public static readonly int[] DefaultCumulativeTargetBalancesWon =
+        {
+            15000,  // 1일차
+            30000,  // 2일차
+            55000,  // 3일차
+            85000,  // 4일차
+            110000, // 5일차
+            135000, // 6일차
+            160000  // 7일차
+        };
+
+        public static int ResolveCumulativeTargetBalanceForDay(int dayNumber)
+        {
+            int safeDay = Math.Max(1, dayNumber);
+            if (safeDay <= DefaultCumulativeTargetBalancesWon.Length)
+            {
+                return DefaultCumulativeTargetBalancesWon[safeDay - 1];
+            }
+
+            int extraDays = safeDay - DefaultCumulativeTargetBalancesWon.Length;
+            return DefaultCumulativeTargetBalancesWon[DefaultCumulativeTargetBalancesWon.Length - 1] + extraDays * 25000;
+        }
+
+        /// <summary>
+        /// 목표 매출과 보유 재화를 통합한 7일 캠페인용 프리셋.
+        /// 1일차 0원 시작, 원가 0%, 영업 종료 시 보유 재화(전일 이월 + 당일 매출)로 목표 달성 판정 후
+        /// 알바 일급 정산 화면에서 일급(기본 15,000원 ±10%)만 차감해 다음 날로 이월(적자 허용)한다.
+        /// </summary>
+        public static DaySettlementSettings CreateUnifiedCumulativePreset()
+        {
+            return new DaySettlementSettings
+            {
+                DayDurationSeconds = 120f,
+                StartingBalanceWon = 0,
+                TargetBalanceWon = DefaultCumulativeTargetBalancesWon[0],
+                TargetSalesRevenueWon = 0,
+                CheckoutWonPerEffectiveSecond = 1000f,
+                RestockWonPerEffectiveSecond = 650f,
+                MinEffectiveRestockSeconds = 15f,
+                RestockShortageMultiplier = 0.8f,
+                CostOfGoodsRatio = 0f,
+                FixedOperatingCostWon = 0,
+                AngerStressThreshold = 80f,
+                MaxAllowedAngerRefusals = 2,
+                UseActualItemSalesOnly = true
+            };
+        }
+
         public static DaySettlementSettings CreateDefault()
         {
             return new DaySettlementSettings
