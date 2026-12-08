@@ -240,9 +240,15 @@ namespace OpenSourceTeam6.Customers.Editor
                     ApplyBorrowedHair(source, mesh, variant, mesh.name == SweptHair ? 1 : 2);
                     EditorUtility.SetDirty(mesh);
                 }
-                bool hasHairless = Array.Exists(AssetDatabase.LoadAllAssetsAtPath(path), asset => asset.name == HairlessBody);
-                if (!hasHairless)
+                var hairless = Array.Find(AssetDatabase.LoadAllAssetsAtPath(path),
+                    asset => asset is Mesh && asset.name == HairlessBody) as Mesh;
+                if (hairless == null)
                     AssetDatabase.AddObjectToAsset(CreateHairlessBody(source), source);
+                else
+                {
+                    ApplyHairlessBody(source, hairless);
+                    EditorUtility.SetDirty(hairless);
+                }
                 AssetDatabase.SaveAssetIfDirty(new GUID(AssetDatabase.AssetPathToGUID(path)));
             }
         }
@@ -261,8 +267,9 @@ namespace OpenSourceTeam6.Customers.Editor
             if (donor == null)
                 throw new InvalidOperationException($"Missing hair donor: {donorName}");
 
-            var recipientHair = source.GetTriangles(1);
-            var donorHair = donor.GetTriangles(1);
+            bool fitEmployeePonytail = style == 1 && variant == "woman_paramedic";
+            HairParts recipientParts = SplitHair(source);
+            HairParts donorParts = SplitHair(donor, keepCrown: fitEmployeePonytail);
             var donorVertices = donor.vertices;
             var donorNormals = donor.normals;
             var donorTangents = donor.tangents;
@@ -271,9 +278,6 @@ namespace OpenSourceTeam6.Customers.Editor
             var normals = new List<Vector3>();
             var tangents = new List<Vector4>();
             var uvs = new List<Vector2>();
-            var sourceVertices = source.vertices;
-            var sourceNormals = source.normals;
-            var sourceTangents = source.tangents;
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>($"{PrefabFolder}/{variant}.prefab");
             var renderer = prefab.GetComponentInChildren<SkinnedMeshRenderer>(true);
             int headBone = Array.FindIndex(renderer.bones, bone => bone.name == "Head_M");
@@ -282,64 +286,57 @@ namespace OpenSourceTeam6.Customers.Editor
             Matrix4x4 headSpace = source.bindposes[headBone];
             Bounds recipientHead = HeadBounds(source);
             Bounds donorHead = HeadBounds(donor);
-            Vector3 recipientAnchor = HeadAnchor(recipientHead);
-            Vector3 donorAnchor = HeadAnchor(donorHead);
+            Vector3 scalpAnchor = HeadAnchor(recipientHead);
+            bool fitToFace = style == 2 && (variant == "man_casual" || variant == "man_paramedic");
+            Vector3 recipientAnchor = fitToFace ? FaceAnchor(source, recipientHead) : scalpAnchor;
+            Vector3 donorAnchor = fitToFace ? FaceAnchor(donor, donorHead) : HeadAnchor(donorHead);
             // The models use different import units. Compare their heads in mesh space,
             // where the head width also includes the unit conversion between meshes.
             float scale = recipientHead.size.x / donorHead.size.x;
-            var coveredScalp = new HashSet<int>(recipientHair);
-            var scalpUv = FindScalpUv(source, coveredScalp, recipientAnchor);
-            var crownUv = FindCrownUv(donor, donorHair);
+            // Tune the depth per fitted style using head width so the shift works across import scales.
+            float forwardFit = (variant, style) switch
+            {
+                ("woman_casual", _) => .13f,
+                ("woman_paramedic", 2) => 0f,
+                _ => fitToFace ? .05f : .07f
+            };
+            float forwardOffset = recipientHead.size.x * forwardFit;
+            var coveredScalp = new HashSet<int>(recipientParts.Hair);
+            var scalpUv = FindScalpUv(source, coveredScalp, scalpAnchor);
             var remap = new Dictionary<int, int>();
-            var hairTriangles = new List<int>(donorHair.Length);
-            foreach (int index in donorHair)
+            var hairTriangles = new List<int>(donorParts.Hair.Length + donorParts.Connectors.Length);
+            AddDonorTriangles(donorParts.Hair);
+            AddDonorTriangles(donorParts.Connectors);
+            foreach (Vector3[] scalpLoop in FindScalpOpenings(source, recipientParts))
             {
-                if (!remap.TryGetValue(index, out int mapped))
+                Vector3 center = Vector3.zero;
+                float lowX = float.PositiveInfinity, highX = float.NegativeInfinity;
+                foreach (Vector3 point in scalpLoop)
                 {
-                    mapped = positions.Count;
-                    remap.Add(index, mapped);
-                    Vector3 point = recipientAnchor + (donorVertices[index] - donorAnchor) * scale;
-                    float cheekHeight = Mathf.Lerp(recipientHead.min.y, recipientHead.max.y, .53f);
-                    if (point.y < cheekHeight && Mathf.Abs(point.x) < recipientHead.extents.x * .73f)
-                    {
-                        // Keep long strands from passing through the eyes and cheeks.
-                        point.z = Mathf.Min(point.z, recipientHead.center.z);
-                    }
-                    AddHeadVertex(point, donorNormals[index], donorTangents[index], donorUvs[index]);
+                    center += point;
+                    lowX = Mathf.Min(lowX, point.x);
+                    highX = Mathf.Max(highX, point.x);
                 }
-                hairTriangles.Add(mapped);
-            }
-
-            // Keep the original hairline closed with a skin-colored cap. Only
-            // hair-exclusive vertices are moved so the face seam stays fixed.
-            var shared = new HashSet<Vector3>();
-            foreach (int part in new[] { 0, 2, 3 })
-                foreach (int index in source.GetTriangles(part))
-                    shared.Add(sourceVertices[index]);
-            var cap = new Dictionary<(int, bool), int>();
-            float hairline = Mathf.Lerp(recipientHead.min.y, recipientHead.max.y, .66f);
-            for (int triangle = 0; triangle < recipientHair.Length; triangle += 3)
-            {
-                float centerY = (sourceVertices[recipientHair[triangle]].y + sourceVertices[recipientHair[triangle + 1]].y +
-                    sourceVertices[recipientHair[triangle + 2]].y) / 3;
-                bool crown = centerY >= hairline;
-                for (int corner = 0; corner < 3; corner++)
+                center /= scalpLoop.Length;
+                if (highX - lowX >= recipientHead.size.x * .5f) center.y = recipientHead.max.y;
+                for (int i = 0; i < scalpLoop.Length; i++)
                 {
-                    int index = recipientHair[triangle + corner];
-                    if (!cap.TryGetValue((index, crown), out int mapped))
-                    {
-                        mapped = positions.Count;
-                        cap.Add((index, crown), mapped);
-                        Vector3 point = sourceVertices[index];
-                        if (!shared.Contains(point))
-                        {
-                            point.x = Mathf.Clamp(point.x, recipientHead.min.x, recipientHead.max.x);
-                            point.y = Mathf.Clamp(point.y, recipientHead.min.y, recipientHead.max.y);
-                            point.z = Mathf.Clamp(point.z, recipientHead.min.z, recipientHead.max.z);
-                        }
-                        AddHeadVertex(point, sourceNormals[index], sourceTangents[index], crown ? crownUv : scalpUv);
-                    }
-                    hairTriangles.Add(mapped);
+                    Vector3 a = scalpLoop[(i + 1) % scalpLoop.Length];
+                    Vector3 b = scalpLoop[i];
+                    Vector3 edge = b - a;
+                    Vector3 normal = Vector3.Cross(edge, center - a);
+                    float area = normal.magnitude;
+                    if (area == 0f) continue;
+                    normal /= area;
+                    Vector3 tangent = edge.normalized;
+                    var tangent4 = new Vector4(tangent.x, tangent.y, tangent.z, 1f);
+                    int start = positions.Count;
+                    AddHeadVertex(a, normal, tangent4, scalpUv);
+                    AddHeadVertex(b, normal, tangent4, scalpUv);
+                    AddHeadVertex(center, normal, tangent4, scalpUv);
+                    hairTriangles.Add(start);
+                    hairTriangles.Add(start + 1);
+                    hairTriangles.Add(start + 2);
                 }
             }
 
@@ -348,6 +345,27 @@ namespace OpenSourceTeam6.Customers.Editor
             mesh.SetTangents(tangents);
             mesh.SetUVs(0, uvs);
             mesh.SetTriangles(hairTriangles, 0, true);
+
+            void AddDonorTriangles(int[] indices)
+            {
+                foreach (int index in indices)
+                {
+                    if (!remap.TryGetValue(index, out int mapped))
+                    {
+                        mapped = positions.Count;
+                        remap.Add(index, mapped);
+                        Vector3 point = recipientAnchor + (donorVertices[index] - donorAnchor) * scale;
+                        float cheekHeight = Mathf.Lerp(recipientHead.min.y, recipientHead.max.y, .53f);
+                        if (point.y < cheekHeight && Mathf.Abs(point.x) < recipientHead.extents.x * .73f)
+                            point.z = Mathf.Min(point.z, recipientHead.center.z);
+                        point.z += forwardOffset;
+                        if (fitEmployeePonytail)
+                            point = FitEmployeePonytail(point, recipientHead, donorParts.Crown.Contains(donorVertices[index]));
+                        AddHeadVertex(point, donorNormals[index], donorTangents[index], donorUvs[index]);
+                    }
+                    hairTriangles.Add(mapped);
+                }
+            }
 
             void AddHeadVertex(Vector3 point, Vector3 normal, Vector4 tangent, Vector2 uv)
             {
@@ -359,12 +377,47 @@ namespace OpenSourceTeam6.Customers.Editor
             }
         }
 
+        private static Vector3 FitEmployeePonytail(Vector3 point, Bounds head, bool isCrown)
+        {
+            float side = point.x - head.center.x;
+            float height = Mathf.InverseLerp(head.min.y, head.max.y, point.y);
+            float depth = Mathf.InverseLerp(head.min.z, head.max.z, point.z);
+
+            // Lift the side locks off the recipient's scalp and fade out towards the crown and tie.
+            float heightWeight = Fade(.10f, .26f, height) * (1f - Fade(.62f, .86f, height));
+            float depthWeight = Fade(.04f, .22f, depth) * (1f - Fade(.39f, .62f, depth));
+            float sideWeight = Fade(.18f, .54f, Mathf.Abs(side) / head.extents.x);
+            float offset = head.size.x * heightWeight * depthWeight * sideWeight;
+            point.x += Mathf.Sign(side) * .13f * offset;
+            point.z -= .055f * offset;
+
+            if (isCrown)
+            {
+                // Move the back of the hair off the scalp, fading out below the tie and towards the ears.
+                float rearDepth = Mathf.InverseLerp(head.min.z, head.max.z, point.z);
+                float rearWeight = (1f - Fade(.29f, .59f, rearDepth)) *
+                    Fade(.09f, .26f, height) * (1f - Fade(.68f, .87f, height));
+                point.z -= head.size.x * .18f * rearWeight;
+            }
+            return point;
+
+            static float Fade(float start, float end, float value) =>
+                Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start, end, value));
+        }
+
         private static Mesh CreateHairlessBody(Mesh source)
         {
             var body = UnityEngine.Object.Instantiate(source);
             body.name = HairlessBody;
-            body.SetTriangles(Array.Empty<int>(), 1, false);
+            ApplyHairlessBody(source, body);
             return body;
+        }
+
+        private static void ApplyHairlessBody(Mesh source, Mesh body)
+        {
+            HairParts parts = SplitHair(source);
+            body.SetTriangles(parts.BodySkin, 0, false);
+            body.SetTriangles(parts.NonHairDetails, 1, false);
         }
 
         private static Bounds HeadBounds(Mesh mesh)
@@ -387,21 +440,180 @@ namespace OpenSourceTeam6.Customers.Editor
         private static Vector3 HeadAnchor(Bounds head) =>
             new Vector3(head.center.x, Mathf.Lerp(head.min.y, head.max.y, 0.78f), head.center.z);
 
-        private static Vector2 FindCrownUv(Mesh donor, int[] triangles)
+        private static Vector3 FaceAnchor(Mesh mesh, Bounds head)
         {
-            var vertices = donor.vertices;
-            var uv = donor.uv;
-            float highest = float.NegativeInfinity;
-            Vector2 crown = default;
-            for (int i = 0; i < triangles.Length; i += 3)
+            // Use the front of the face. Rear strands can extend into the skin submesh and skew its depth center.
+            Vector3[] vertices = mesh.vertices;
+            float depthThreshold = head.max.z - head.size.x * .003f;
+            float minY = float.PositiveInfinity;
+            float maxY = float.NegativeInfinity;
+            foreach (int index in mesh.GetTriangles(0))
             {
-                int a = triangles[i], b = triangles[i + 1], c = triangles[i + 2];
-                float height = (vertices[a].y + vertices[b].y + vertices[c].y) / 3;
-                if (height <= highest) continue;
-                highest = height;
-                crown = (uv[a] + uv[b] + uv[c]) / 3;
+                Vector3 point = vertices[index];
+                if (point.y < head.min.y || point.z < depthThreshold) continue;
+                minY = Mathf.Min(minY, point.y);
+                maxY = Mathf.Max(maxY, point.y);
             }
-            return crown;
+            return minY <= maxY ? new Vector3(head.center.x, (minY + maxY) * .5f, head.max.z) : HeadAnchor(head);
+        }
+
+        private readonly struct HairParts
+        {
+            public readonly int[] Hair, NonHairDetails, Connectors, BodySkin;
+            public readonly HashSet<Vector3> Crown;
+
+            public HairParts(int[] hair, int[] nonHairDetails, int[] connectors, int[] bodySkin, HashSet<Vector3> crown)
+            {
+                Hair = hair;
+                NonHairDetails = nonHairDetails;
+                Connectors = connectors;
+                BodySkin = bodySkin;
+                Crown = crown;
+            }
+        }
+
+        private static HairParts SplitHair(Mesh source, bool keepCrown = false)
+        {
+            Vector3[] vertices = source.vertices;
+            int[] originalHair = source.GetTriangles(1);
+            var neighbors = new Dictionary<Vector3, List<Vector3>>();
+            for (int i = 0; i < originalHair.Length; i += 3)
+            {
+                Vector3 a = vertices[originalHair[i]], b = vertices[originalHair[i + 1]], c = vertices[originalHair[i + 2]];
+                Link(a, b);
+                Link(b, c);
+                Link(c, a);
+            }
+
+            // Imported UV islands can place neck or uniform pieces in the same submesh as the hair.
+            // Keep disconnected components only when they reach the head. This still keeps long tied hair.
+            float headBase = HeadBounds(source).min.y;
+            var accepted = new HashSet<Vector3>();
+            var crown = keepCrown ? new HashSet<Vector3>() : null;
+            float highestHair = headBase;
+            var visited = new HashSet<Vector3>();
+            var pending = new Stack<Vector3>();
+            var component = new List<Vector3>();
+            foreach (Vector3 start in neighbors.Keys)
+            {
+                if (!visited.Add(start)) continue;
+                float top = start.y;
+                component.Clear();
+                pending.Push(start);
+                while (pending.Count > 0)
+                {
+                    Vector3 point = pending.Pop();
+                    component.Add(point);
+                    top = Mathf.Max(top, point.y);
+                    foreach (Vector3 neighbor in neighbors[point])
+                        if (visited.Add(neighbor)) pending.Push(neighbor);
+                }
+                if (top < headBase) continue;
+                accepted.UnionWith(component);
+                if (crown == null || top <= highestHair) continue;
+                highestHair = top;
+                crown.Clear();
+                crown.UnionWith(component);
+            }
+
+            var hair = new List<int>();
+            var details = new List<int>();
+            Partition(originalHair, hair, details);
+            var connectors = new List<int>();
+            var skin = new List<int>();
+            // The ponytail tie is authored in the skin submesh with all its vertices on hair seams.
+            Partition(source.GetTriangles(0), connectors, skin);
+            return new HairParts(hair.ToArray(), details.ToArray(), connectors.ToArray(), skin.ToArray(), crown);
+
+            void Link(Vector3 a, Vector3 b)
+            {
+                if (!neighbors.TryGetValue(a, out List<Vector3> aList)) neighbors[a] = aList = new List<Vector3>();
+                if (!neighbors.TryGetValue(b, out List<Vector3> bList)) neighbors[b] = bList = new List<Vector3>();
+                aList.Add(b);
+                bList.Add(a);
+            }
+
+            void Partition(int[] indices, List<int> onHair, List<int> other)
+            {
+                for (int i = 0; i < indices.Length; i += 3)
+                {
+                    int a = indices[i], b = indices[i + 1], c = indices[i + 2];
+                    var destination = accepted.Contains(vertices[a]) && accepted.Contains(vertices[b]) &&
+                                      accepted.Contains(vertices[c]) ? onHair : other;
+                    destination.Add(a);
+                    destination.Add(b);
+                    destination.Add(c);
+                }
+            }
+        }
+
+        private static IEnumerable<Vector3[]> FindScalpOpenings(Mesh source, HairParts parts)
+        {
+            Vector3[] vertices = source.vertices;
+            var skinEdges = new HashSet<(Vector3, Vector3)>();
+            AddEdges(parts.BodySkin, skinEdges, boundaryOnly: true);
+            AddEdges(parts.NonHairDetails, skinEdges, boundaryOnly: true);
+            AddEdges(source.GetTriangles(2), skinEdges, boundaryOnly: true);
+            AddEdges(source.GetTriangles(3), skinEdges, boundaryOnly: true);
+            var removedEdges = new HashSet<(Vector3, Vector3)>();
+            AddEdges(parts.Hair, removedEdges, boundaryOnly: false);
+            AddEdges(parts.Connectors, removedEdges, boundaryOnly: false);
+            var boundary = new Dictionary<Vector3, List<Vector3>>();
+            foreach (var (start, end) in skinEdges)
+            {
+                if (!boundary.TryGetValue(start, out List<Vector3> outgoing))
+                    boundary[start] = outgoing = new List<Vector3>();
+                outgoing.Add(end);
+            }
+
+            var cappedEdges = new HashSet<(Vector3, Vector3)>();
+            foreach (var (start, end) in skinEdges)
+            {
+                if (!removedEdges.Contains((start, end)) && !removedEdges.Contains((end, start))) continue;
+                if (cappedEdges.Contains((start, end))) continue;
+
+                // One scalp vertex can also border another open seam. Find a closed
+                // boundary through the hair seam without consuming unrelated edges.
+                var previous = new Dictionary<Vector3, Vector3> { [end] = end };
+                var pending = new Queue<Vector3>();
+                pending.Enqueue(end);
+                while (pending.Count > 0 && !previous.ContainsKey(start))
+                {
+                    Vector3 point = pending.Dequeue();
+                    if (!boundary.TryGetValue(point, out List<Vector3> outgoing)) continue;
+                    foreach (Vector3 next in outgoing)
+                        if (previous.TryAdd(next, point)) pending.Enqueue(next);
+                }
+                if (!previous.ContainsKey(start)) continue;
+
+                var loop = new List<Vector3> { start };
+                for (Vector3 point = start; !point.Equals(end);)
+                {
+                    point = previous[point];
+                    loop.Add(point);
+                }
+                if (loop.Count < 3) continue;
+                loop.Reverse();
+                for (int i = 0; i < loop.Count; i++)
+                    cappedEdges.Add((loop[i], loop[(i + 1) % loop.Count]));
+                yield return loop.ToArray();
+            }
+
+            void AddEdges(int[] indices, HashSet<(Vector3, Vector3)> edges, bool boundaryOnly)
+            {
+                for (int i = 0; i < indices.Length; i += 3)
+                {
+                    Vector3 a = vertices[indices[i]], b = vertices[indices[i + 1]], c = vertices[indices[i + 2]];
+                    Add(a, b);
+                    Add(b, c);
+                    Add(c, a);
+                }
+
+                void Add(Vector3 a, Vector3 b)
+                {
+                    if (!a.Equals(b) && (!boundaryOnly || !edges.Remove((b, a)))) edges.Add((a, b));
+                }
+            }
         }
 
         private static Vector2 FindScalpUv(Mesh source, HashSet<int> hair, Vector3 scalpCenter)

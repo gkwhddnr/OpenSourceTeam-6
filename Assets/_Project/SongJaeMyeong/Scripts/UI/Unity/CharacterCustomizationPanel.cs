@@ -12,7 +12,9 @@ namespace OpenSourceTeam6.UI.Unity
     {
         private const int PreviewLayer = 31;
         private const float DefaultPreviewSize = 1.06f;
-        private static readonly Vector3 PreviewFocus = new(0f, 1.04f, 0f);
+        private const float PreviewDistance = 3.5f;
+        private const float PreviewFrameFill = 0.90f;
+        private const float ClosePreviewScale = 0.42f;
         private static readonly Color PanelColor = new(0.08f, 0.14f, 0.18f, 1f);
         private static readonly Color ButtonColor = new(0.17f, 0.29f, 0.34f, 1f);
         private static readonly Color AccentColor = new(0.17f, 0.46f, 0.41f, 1f);
@@ -35,6 +37,7 @@ namespace OpenSourceTeam6.UI.Unity
         private RectTransform overlay;
         private GameObject stage;
         private GameObject preview;
+        private Renderer[] previewRenderers = Array.Empty<Renderer>();
         private RawImage previewImage;
         private RenderTexture previewTexture;
         private Button playerTab;
@@ -46,7 +49,8 @@ namespace OpenSourceTeam6.UI.Unity
         private float previewYaw;
         private float previewPitch;
         private Camera previewCamera;
-        private float previewSize = DefaultPreviewSize;
+        private float previewZoom;
+        private Vector2 previewPan;
 
         public void Configure(CharacterAppearance playerAppearance, CharacterAppearance employeeAppearance,
             RectTransform container, Font labelFont = null)
@@ -72,7 +76,11 @@ namespace OpenSourceTeam6.UI.Unity
         private void LateUpdate()
         {
             if (overlay != null && overlay.gameObject.activeSelf && !launchContainer.gameObject.activeInHierarchy)
+            {
                 Close();
+                return;
+            }
+            UpdatePreviewCameraPose();
         }
 
         private void Open()
@@ -84,7 +92,8 @@ namespace OpenSourceTeam6.UI.Unity
             }
             previewYaw = 0f;
             previewPitch = 0f;
-            previewSize = DefaultPreviewSize;
+            previewZoom = 0f;
+            previewPan = Vector2.zero;
             if (overlay == null)
                 BuildOverlay();
             overlay.gameObject.SetActive(true);
@@ -110,6 +119,7 @@ namespace OpenSourceTeam6.UI.Unity
             stage = null;
             preview = null;
             previewCamera = null;
+            previewRenderers = Array.Empty<Renderer>();
         }
 
         private void BuildOverlay()
@@ -117,6 +127,7 @@ namespace OpenSourceTeam6.UI.Unity
             overlay = MakeRect("Character customization overlay", transform);
             var canvas = overlay.gameObject.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            UiCrispTypographyUtility.EnableScreenPixelAlignment(canvas);
             canvas.sortingOrder = 320;
             var scaler = overlay.gameObject.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
@@ -148,23 +159,19 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 if (data is not PointerEventData pointer || pointer.button != PointerEventData.InputButton.Left) return;
                 Vector2 delta = pointer.delta / canvas.scaleFactor * 0.65f;
-                previewYaw = Mathf.Repeat(previewYaw - delta.x, 360f);
+                previewYaw = Mathf.Repeat(previewYaw + delta.x, 360f);
                 previewPitch = Mathf.Clamp(previewPitch + delta.y, -55f, 55f);
-                if (preview != null)
-                    preview.transform.localRotation = Quaternion.Euler(0f, previewYaw, 0f);
                 UpdatePreviewCameraPose();
             });
             events.triggers.Add(drag);
             var scroll = new EventTrigger.Entry { eventID = EventTriggerType.Scroll };
             scroll.callback.AddListener(data =>
             {
-                if (data is not PointerEventData pointer || previewCamera == null) return;
-                float direction = Mathf.Clamp(pointer.scrollDelta.y, -1f, 1f);
-                previewSize = Mathf.Clamp(previewSize - direction * 0.10f, 0.42f, 1.35f);
-                previewCamera.orthographicSize = previewSize;
+                if (data is PointerEventData pointer)
+                    ZoomPreviewAtPointer(frame, pointer);
             });
             events.triggers.Add(scroll);
-            var hint = MakeText(card, "상하좌우 드래그 · 휠로 확대/축소", 13, TextAnchor.MiddleCenter);
+            var hint = MakeText(card, "좌클릭 드래그 · 휠로 확대/축소", 13, TextAnchor.MiddleCenter);
             Place(hint.rectTransform, new Vector2(0.5f, 0.5f), -165f, -162f, 220f, 24f);
 
             for (int i = 0; i < PartLabels.Length; i++)
@@ -225,7 +232,7 @@ namespace OpenSourceTeam6.UI.Unity
             staging.transform.SetParent(stage.transform, false);
             staging.SetActive(false);
             preview = Instantiate(active, staging.transform, false);
-            preview.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.Euler(0f, previewYaw, 0f));
+            preview.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
             foreach (var child in preview.GetComponentsInChildren<Transform>(true))
                 child.gameObject.layer = PreviewLayer;
             foreach (var behaviour in preview.GetComponentsInChildren<Behaviour>(true))
@@ -242,15 +249,104 @@ namespace OpenSourceTeam6.UI.Unity
             }
             preview.SetActive(true);
             preview.transform.SetParent(stage.transform, false);
+            previewRenderers = preview.GetComponentsInChildren<Renderer>();
+            UpdatePreviewCameraPose();
             Destroy(staging);
         }
 
-        private void UpdatePreviewCameraPose()
+        private void ZoomPreviewAtPointer(RectTransform frame, PointerEventData pointer)
         {
-            if (previewCamera == null) return;
-            Vector3 offset = Quaternion.Euler(-previewPitch, 0f, 0f) * (Vector3.forward * 3.5f);
-            previewCamera.transform.SetLocalPositionAndRotation(
-                PreviewFocus + offset, Quaternion.LookRotation(-offset, Vector3.up));
+            if (previewCamera == null ||
+                !RectTransformUtility.ScreenPointToLocalPointInRectangle(frame, pointer.position,
+                    pointer.enterEventCamera, out Vector2 localPosition))
+                return;
+
+            float steps = Mathf.Clamp(pointer.scrollDelta.y, -1f, 1f);
+            float nextZoom = Mathf.Clamp(previewZoom + steps * 0.17f, -0.25f, 1f);
+            if (Mathf.Approximately(nextZoom, previewZoom)) return;
+            previewZoom = nextZoom;
+
+            Rect rect = frame.rect;
+            Vector2 cursor = new(
+                2f * Mathf.InverseLerp(rect.xMin, rect.xMax, localPosition.x) - 1f,
+                2f * Mathf.InverseLerp(rect.yMin, rect.yMax, localPosition.y) - 1f);
+            UpdatePreviewCameraPose(cursor);
+        }
+
+        private void UpdatePreviewCameraPose(Vector2? zoomCursor = null)
+        {
+            if (previewCamera == null || previewRenderers.Length == 0) return;
+            Vector3 viewDirection = Quaternion.Euler(-previewPitch, previewYaw, 0f) * Vector3.forward;
+            Quaternion rotation = Quaternion.LookRotation(-viewDirection, Vector3.up);
+            Quaternion viewRotation = Quaternion.Inverse(rotation);
+            Vector3 right = rotation * Vector3.right;
+            Vector3 up = rotation * Vector3.up;
+            Vector3 forward = -viewDirection;
+            bool found = false;
+            Bounds viewBounds = default;
+            Vector3 origin = stage.transform.position;
+            foreach (Renderer renderer in previewRenderers)
+            {
+                if (renderer == null || !renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
+                Bounds bounds = renderer.bounds;
+                Vector3 center = viewRotation * (bounds.center - origin);
+                Vector3 extent = new Vector3(
+                    ProjectedExtent(right, bounds.extents),
+                    ProjectedExtent(up, bounds.extents),
+                    ProjectedExtent(forward, bounds.extents));
+                if (!found)
+                {
+                    viewBounds = new Bounds(center, extent * 2f);
+                    found = true;
+                }
+                else
+                {
+                    viewBounds.Encapsulate(center - extent);
+                    viewBounds.Encapsulate(center + extent);
+                }
+            }
+            if (!found) return;
+
+            Vector3 frameCenter = viewBounds.center;
+            float fullSize = Mathf.Max(DefaultPreviewSize,
+                Mathf.Max(viewBounds.extents.y, viewBounds.extents.x / previewCamera.aspect) / PreviewFrameFill);
+            float size = fullSize * (1f - Mathf.Min(0f, previewZoom));
+            if (previewZoom > 0f)
+            {
+                size = Mathf.Lerp(fullSize, fullSize * ClosePreviewScale, previewZoom);
+                if (zoomCursor.HasValue)
+                {
+                    // In orthographic view, keep the same point under the cursor as the frame changes size.
+                    Vector3 previousCenter = viewRotation * (previewCamera.transform.position - origin);
+                    float sizeChange = previewCamera.orthographicSize - size;
+                    Vector2 cursor = zoomCursor.Value;
+                    previewPan = new Vector2(previousCenter.x + cursor.x * sizeChange * previewCamera.aspect - frameCenter.x,
+                        previousCenter.y + cursor.y * sizeChange - frameCenter.y);
+                }
+
+                float clampedX = ClampZoomCenter(frameCenter.x + previewPan.x, size * previewCamera.aspect,
+                    viewBounds.min.x, viewBounds.max.x);
+                float clampedY = ClampZoomCenter(frameCenter.y + previewPan.y, size,
+                    viewBounds.min.y, viewBounds.max.y);
+                previewPan = new Vector2(clampedX - frameCenter.x, clampedY - frameCenter.y);
+                frameCenter.x = clampedX;
+                frameCenter.y = clampedY;
+            }
+            else
+                previewPan = Vector2.zero;
+            Vector3 focus = origin + rotation * frameCenter;
+            previewCamera.transform.SetPositionAndRotation(focus + viewDirection * PreviewDistance, rotation);
+            previewCamera.orthographicSize = size;
+        }
+
+        private static float ProjectedExtent(Vector3 axis, Vector3 extents) =>
+            Mathf.Abs(axis.x) * extents.x + Mathf.Abs(axis.y) * extents.y + Mathf.Abs(axis.z) * extents.z;
+
+        private static float ClampZoomCenter(float center, float halfFrame, float modelMin, float modelMax)
+        {
+            // Preserve some on-screen overlap while allowing the cursor to select any part of the model.
+            float minimumVisible = Mathf.Min(halfFrame, modelMax - modelMin) * 0.5f;
+            return Mathf.Clamp(center, modelMin + minimumVisible - halfFrame, modelMax - minimumVisible + halfFrame);
         }
 
         private void BuildPreviewStage()
@@ -269,14 +365,14 @@ namespace OpenSourceTeam6.UI.Unity
             lens.transform.SetParent(stage.transform, false);
             var camera = lens.GetComponent<Camera>();
             previewCamera = camera;
-            UpdatePreviewCameraPose();
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = new Color(0.12f, 0.21f, 0.26f, 1f);
             camera.cullingMask = 1 << PreviewLayer;
             camera.orthographic = true;
-            camera.orthographicSize = previewSize;
+            camera.orthographicSize = DefaultPreviewSize;
             camera.farClipPlane = 8f;
             camera.targetTexture = previewTexture;
+            camera.aspect = (float)previewTexture.width / previewTexture.height;
 
             var lamp = new GameObject("Preview key light", typeof(Light));
             lamp.transform.SetParent(stage.transform, false);
