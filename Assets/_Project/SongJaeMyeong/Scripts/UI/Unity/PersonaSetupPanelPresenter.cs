@@ -401,10 +401,7 @@ namespace OpenSourceTeam6.UI.Unity
             HidePresetRowAndCompactLayout();
             EnlargeInputFieldsForReadability();
 
-            Canvas rootCanvas = root.GetComponentInParent<Canvas>();
-            float canvasScaleX = rootCanvas != null && Mathf.Abs(rootCanvas.transform.lossyScale.x) > 0.0001f
-                ? Mathf.Abs(rootCanvas.transform.lossyScale.x)
-                : 1f;
+            UiCrispTypographyUtility.EnableScreenPixelAlignment(root.GetComponentInParent<Canvas>());
 
             Text[] allTexts = root.GetComponentsInChildren<Text>(true);
             for (int i = 0; i < allTexts.Length; i++)
@@ -445,25 +442,9 @@ namespace OpenSourceTeam6.UI.Unity
                     out float targetWidth,
                     out float targetHeight);
 
-                float safeFactor = UiCrispTypographyUtility.ComputeSafeSupersampleFactor(canvasScaleX, target1xFontSize);
-                if (safeFactor <= 1.01f)
-                {
-                    txt.fontSize = Mathf.Max(14, target1xFontSize);
-                    continue;
-                }
-
-                int targetScaledFontSize = Mathf.Clamp(Mathf.RoundToInt(target1xFontSize * safeFactor), 18, 140);
-                float actualFactor = target1xFontSize > 0 ? (float)targetScaledFontSize / target1xFontSize : safeFactor;
-
-                // 현재 화면상 위치를 그대로 유지하면서 화면 배율에 맞는 안전한 아틀라스 해상도로 렌더링
-                Vector3 worldCenter = rt.TransformPoint(currentRect.center);
-                rt.anchorMin = new Vector2(0.5f, 0.5f);
-                rt.anchorMax = new Vector2(0.5f, 0.5f);
-                rt.pivot = new Vector2(0.5f, 0.5f);
-                rt.sizeDelta = new Vector2(targetWidth * actualFactor, targetHeight * actualFactor);
-                rt.localScale = new Vector3(1f / actualFactor, 1f / actualFactor, 1f);
-                rt.position = worldCenter;
-                txt.fontSize = targetScaledFontSize;
+                txt.fontSize = Mathf.Max(14, target1xFontSize);
+                rt.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, targetWidth);
+                rt.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, targetHeight);
             }
 
             _appliedCrispTypography = true;

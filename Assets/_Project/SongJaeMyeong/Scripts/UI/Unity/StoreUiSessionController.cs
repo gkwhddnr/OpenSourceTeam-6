@@ -2745,8 +2745,7 @@ namespace OpenSourceTeam6.UI.Unity
     }
 
     /// <summary>
-    /// 단일 웨이트 한국어 TTF(BusanDandiMyeongjo, KyoboHandwriting)에 Unity 합성 Bold와 Drop Shadow가
-    /// 중복 적용되거나 1x 낮은 폰트 아틀라스 크기로 래스터화되어 획이 뭉개지는 현상을 전역으로 보정한다.
+    /// 화면 UI는 Canvas 배율에 맞춰 글자를 그리고, 월드 UI는 근거리에서도 읽을 수 있도록 아틀라스 해상도를 높인다.
     /// </summary>
     internal static class UiCrispTypographyUtility
     {
@@ -2759,25 +2758,12 @@ namespace OpenSourceTeam6.UI.Unity
             ProcessedTexts.Clear();
         }
 
-        /// <summary>
-        /// 저해상도·HiDPI 배율 노트북 화면에서 Mipmap 없는 동적 폰트 아틀라스를 과도하게 축소하면
-        /// 얇은 한글 획이 깨지는 현상을 막기 위해, 현재 Canvas 배율에 맞춘 안전한 슈퍼샘플링 배수를 계산한다.
-        /// </summary>
-        public static float ComputeSafeSupersampleFactor(float canvasScaleX, int sourceFontSize)
+        public static void EnableScreenPixelAlignment(Canvas canvas)
         {
-            float baseFactor = sourceFontSize >= 56 ? 1.5f : 2.0f;
-            if (canvasScaleX >= 0.85f)
-            {
-                return baseFactor;
-            }
-
-            if (canvasScaleX <= 0.68f)
-            {
-                return 1.0f;
-            }
-
-            float t = Mathf.InverseLerp(0.68f, 0.85f, canvasScaleX);
-            return Mathf.Lerp(1.0f, baseFactor, t);
+            if (canvas == null || canvas.rootCanvas.renderMode == RenderMode.WorldSpace) return;
+            canvas.rootCanvas.pixelPerfect = true;
+            if (canvas.overridePixelPerfect)
+                canvas.pixelPerfect = true;
         }
 
         public static void ApplyToHierarchy(GameObject root)
@@ -2787,11 +2773,12 @@ namespace OpenSourceTeam6.UI.Unity
                 return;
             }
 
-            Canvas.ForceUpdateCanvases();
-
-            Canvas rootCanvas = root.GetComponentInParent<Canvas>();
-            if (rootCanvas != null && rootCanvas.renderMode == RenderMode.WorldSpace)
+            Canvas canvas = root.GetComponentInParent<Canvas>();
+            Canvas rootCanvas = canvas != null ? canvas.rootCanvas : null;
+            bool isWorldSpaceCanvas = rootCanvas != null && rootCanvas.renderMode == RenderMode.WorldSpace;
+            if (isWorldSpaceCanvas)
             {
+                Canvas.ForceUpdateCanvases();
                 CanvasScaler worldScaler = rootCanvas.GetComponent<CanvasScaler>();
                 if (worldScaler != null && worldScaler.dynamicPixelsPerUnit < 3f)
                 {
@@ -2802,7 +2789,7 @@ namespace OpenSourceTeam6.UI.Unity
             float canvasScaleX = rootCanvas != null && Mathf.Abs(rootCanvas.transform.lossyScale.x) > 0.0001f
                 ? Mathf.Abs(rootCanvas.transform.lossyScale.x)
                 : 1f;
-            bool isWorldSpaceCanvas = rootCanvas != null && rootCanvas.renderMode == RenderMode.WorldSpace;
+            EnableScreenPixelAlignment(canvas);
 
             Text[] texts = root.GetComponentsInChildren<Text>(includeInactive: false);
             for (int i = 0; i < texts.Length; i++)
@@ -2832,6 +2819,14 @@ namespace OpenSourceTeam6.UI.Unity
                     }
                 }
 
+                // Screen-space Text already rasterizes dynamic fonts using Canvas.scaleFactor.
+                // Pixel alignment preserves stretch anchors and avoids filtering a scaled-down glyph bitmap.
+                if (!isWorldSpaceCanvas)
+                {
+                    EnableScreenPixelAlignment(txt.canvas);
+                    continue;
+                }
+
                 if (!ProcessedTexts.Add(txt))
                 {
                     continue;
@@ -2859,14 +2854,7 @@ namespace OpenSourceTeam6.UI.Unity
                     continue;
                 }
 
-                float factor = isWorldSpaceCanvas
-                    ? (txt.fontSize >= 56 ? 1.5f : 2.0f)
-                    : ComputeSafeSupersampleFactor(canvasScaleX, txt.fontSize);
-                if (factor <= 1.01f)
-                {
-                    continue;
-                }
-
+                float factor = txt.fontSize >= 56 ? 1.5f : 2.0f;
                 int targetFontSize = Mathf.Clamp(Mathf.RoundToInt(txt.fontSize * factor), 24, 140);
                 float actualFactor = txt.fontSize > 0 ? (float)targetFontSize / txt.fontSize : factor;
                 if (actualFactor <= 1.01f)
