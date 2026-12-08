@@ -293,6 +293,8 @@ namespace OpenSourceTeam6.UI.Unity
         [SerializeField, Min(3f)] private float autoEventMinIntervalSeconds = 18f;
         [SerializeField, Min(5f)] private float autoEventMaxIntervalSeconds = 28f;
         [SerializeField, Min(1.5f)] private float playerInteractDistance = 3.2f;
+        [SerializeField] private bool showTopEventBanner;
+        [SerializeField] private bool showCustomerOverheadMarkers;
 
         [Header("Base Timers & Reputation Penalties (Scaled by Day 7 Auditor)")]
         [SerializeField] private float cigaretteOrderLimitSeconds = 25f;
@@ -1154,7 +1156,7 @@ namespace OpenSourceTeam6.UI.Unity
                     string brand = requestedCigaretteIndex >= 0 && requestedCigaretteIndex < CigaretteBrandNames.Length
                         ? CigaretteBrandNames[requestedCigaretteIndex]
                         : "담배";
-                    float repPenalty = ApplyEventReputationPenalty("담배 응대 실패", cigaretteFailReputationPenalty);
+                    ApplyEventReputationPenalty("담배 응대 실패", cigaretteFailReputationPenalty);
                     hasCigaretteOrder = false;
                     playerHeldCigaretteIndex = -1;
                     DisableEventInteractCollider(cigaretteCustomerObj);
@@ -1168,7 +1170,7 @@ namespace OpenSourceTeam6.UI.Unity
                     NotifyFeedback(
                         CommandFeedbackKind.SystemOrMoveError,
                         "CIGARETTE_TIMEOUT",
-                        $"[담배 판매 실패] '{brand}' 응대 시간 초과! 손님이 화를 내며 나갑니다. (매장 평가 -{repPenalty:0.#}점)");
+                        $"[담배 판매 실패] '{brand}' 응대 시간 초과! 손님이 화를 내며 나갑니다. (매장 평가 하락)");
                     break;
                 }
 
@@ -1775,12 +1777,12 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             float waitedSeconds = diner.PhaseTimer;
-            float repPenalty = ApplyEventReputationPenalty("계산 대기 이탈", 10f);
+            ApplyEventReputationPenalty("계산 대기 이탈", 10f);
             uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionComplain);
             NotifyFeedback(
                 CommandFeedbackKind.SystemOrMoveError,
                 "DINING_CHECKOUT_TIMEOUT",
-                $"[계산 대기 이탈] 취식 손님이 {waitedSeconds:0.#}초간 계산을 기다리다 그냥 나갔습니다! (매장 평가 -{repPenalty:0.#}점)",
+                $"[계산 대기 이탈] 취식 손님이 {waitedSeconds:0.#}초간 계산을 기다리다 그냥 나갔습니다! (매장 평가 하락)",
                 playSfx: false);
 
             Vector3 currentPos = diner.NpcRoot.transform.position;
@@ -1920,6 +1922,9 @@ namespace OpenSourceTeam6.UI.Unity
         {
             if (diner == null || diner.CarriedItemRoot == null) return;
 
+            // 취식 테이블에 내려놓고 먹을 때는 투명 포장 박스(FoodClearPackage)를 벗겨내고 알맹이 음식만 올린다.
+            StripClearFoodPackageForDining(diner.CarriedItemRoot);
+
             Transform itemTr = diner.CarriedItemRoot.transform;
             Vector3 worldScale = itemTr.lossyScale;
             itemTr.SetParent(propsRoot, true);
@@ -1931,9 +1936,79 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (TryComputeRendererBounds(diner.CarriedItemRoot, out Bounds bounds))
             {
-                float bottomOffset = diner.Seat.TableFoodPos.y - bounds.min.y;
-                itemTr.position += Vector3.up * bottomOffset;
+                Vector3 alignOffset = new Vector3(
+                    diner.Seat.TableFoodPos.x - bounds.center.x,
+                    diner.Seat.TableFoodPos.y - bounds.min.y,
+                    diner.Seat.TableFoodPos.z - bounds.center.z);
+                itemTr.position += alignOffset;
             }
+        }
+
+        private static void StripClearFoodPackageForDining(GameObject propRoot)
+        {
+            if (propRoot == null) return;
+
+            Renderer[] renderers = propRoot.GetComponentsInChildren<Renderer>(true);
+            List<GameObject> packageObjects = null;
+            int nonPackageRendererCount = 0;
+
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer rend = renderers[i];
+                if (rend == null) continue;
+
+                if (IsClearFoodPackageRenderer(rend))
+                {
+                    if (rend.gameObject != propRoot)
+                    {
+                        packageObjects ??= new List<GameObject>(2);
+                        packageObjects.Add(rend.gameObject);
+                    }
+                }
+                else
+                {
+                    nonPackageRendererCount++;
+                }
+            }
+
+            // 알맹이 음식 렌더러가 1개 이상 남아 있을 때만 투명 포장 박스를 제거한다.
+            if (packageObjects == null || nonPackageRendererCount == 0) return;
+
+            for (int i = 0; i < packageObjects.Count; i++)
+            {
+                GameObject pkgObj = packageObjects[i];
+                if (pkgObj == null) continue;
+
+                Renderer[] pkgRenderers = pkgObj.GetComponentsInChildren<Renderer>(true);
+                for (int r = 0; r < pkgRenderers.Length; r++)
+                {
+                    if (pkgRenderers[r] != null) pkgRenderers[r].enabled = false;
+                }
+                pkgObj.SetActive(false);
+                Destroy(pkgObj);
+            }
+        }
+
+        private static bool IsClearFoodPackageRenderer(Renderer rend)
+        {
+            if (rend == null) return false;
+            if (rend.gameObject.name.IndexOf("FoodClearPackage", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return true;
+            }
+
+            Material[] mats = rend.sharedMaterials;
+            if (mats == null) return false;
+            for (int i = 0; i < mats.Length; i++)
+            {
+                Material mat = mats[i];
+                if (mat != null && mat.name.IndexOf("FoodClearPackage", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private void SnapDiningPropToRightHand(GameObject prop, Transform npcRoot, NpcCharacterAnimation anim)
@@ -2192,12 +2267,12 @@ namespace OpenSourceTeam6.UI.Unity
                 if (spot.AgeSeconds < spot.NextPenaltyAt) continue;
 
                 spot.NextPenaltyAt += interval;
-                float repPenalty = ApplyEventReputationPenalty("취식 쓰레기 방치", trashReputationPenalty);
+                ApplyEventReputationPenalty("취식 쓰레기 방치", trashReputationPenalty);
                 uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionComplain);
                 NotifyFeedback(
                     CommandFeedbackKind.SystemOrMoveError,
                     "TRASH_PENALTY",
-                    $"[취식 쓰레기 방치] 테이블 쓰레기 미처리로 매장 평가가 하락했습니다! (매장 평가 -{repPenalty:0.#}점)");
+                    "[취식 쓰레기 방치] 테이블 쓰레기 미처리로 매장 평가가 하락했습니다!");
             }
         }
 
@@ -3114,12 +3189,12 @@ namespace OpenSourceTeam6.UI.Unity
                 if (isHoldingThis || mess.AgeSeconds < mess.NextPenaltyAt) continue;
 
                 mess.NextPenaltyAt += interval;
-                float repPenalty = ApplyEventReputationPenalty("매대 난장판 방치", messyShelfReputationPenalty);
+                ApplyEventReputationPenalty("매대 난장판 방치", messyShelfReputationPenalty);
                 uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionComplain);
                 NotifyFeedback(
                     CommandFeedbackKind.SystemOrMoveError,
                     "MESSY_SHELF_PENALTY",
-                    $"[매대 난장판 방치] {mess.ShelfLabel} 미정리로 매장 평가가 하락했습니다! (매장 평가 -{repPenalty:0.#}점)");
+                    $"[매대 난장판 방치] {mess.ShelfLabel} 미정리로 매장 평가가 하락했습니다!");
             }
         }
 
@@ -3299,11 +3374,11 @@ namespace OpenSourceTeam6.UI.Unity
                 if (floodPenaltyTickTimer >= tickInterval)
                 {
                     floodPenaltyTickTimer = 0f;
-                    float repPenalty = ApplyEventReputationPenalty("침수 방치", floodReputationPenalty);
+                    ApplyEventReputationPenalty("침수 방치", floodReputationPenalty);
                     NotifyFeedback(
                         CommandFeedbackKind.SystemOrMoveError,
                         "FLOOD_PENALTY",
-                        $"[침수 영업 중단] 수위 {Mathf.RoundToInt(floodLevel01 * 100f)}%! 손님이 들어오지 못해 매장 평가가 하락했습니다! (매장 평가 -{repPenalty:0.#}점)");
+                        $"[침수 영업 중단] 수위 {Mathf.RoundToInt(floodLevel01 * 100f)}%! 손님이 들어오지 못해 매장 평가가 하락했습니다!");
                 }
             }
             else
@@ -3593,13 +3668,13 @@ namespace OpenSourceTeam6.UI.Unity
 
                     if (escapedDoor || shoplifterRemainingSeconds <= 0f)
                     {
-                        float repPenalty = ApplyEventReputationPenalty("도둑 도주", shoplifterEscapeReputationPenalty);
+                        ApplyEventReputationPenalty("도둑 도주", shoplifterEscapeReputationPenalty);
                         ClearShoplifter();
                         uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionRefuseOrCrisis);
                         NotifyFeedback(
                             CommandFeedbackKind.SystemOrMoveError,
                             "SHOPLIFTER_ESCAPED",
-                            $"[도둑 도주!] 도둑이 문 밖으로 달아났습니다! 매장 보안 미흡으로 평가가 하락했습니다! (매장 평가 -{repPenalty:0.#}점)");
+                            "[도둑 도주!] 도둑이 문 밖으로 달아났습니다! 매장 보안 미흡으로 평가가 하락했습니다!");
                     }
                     break;
                 }
@@ -6888,6 +6963,15 @@ namespace OpenSourceTeam6.UI.Unity
 
         private void UpdateAlertBanner()
         {
+            if (!showTopEventBanner)
+            {
+                if (alertBannerObj != null && alertBannerObj.activeSelf)
+                {
+                    alertBannerObj.SetActive(false);
+                }
+                return;
+            }
+
             statusBuilder.Clear();
             bool urgent = false;
 
@@ -7327,7 +7411,7 @@ namespace OpenSourceTeam6.UI.Unity
                 if (anim != null)
                 {
                     DisableImportedNpcBehaviours(root);
-                    if (overheadBadgeColor.HasValue)
+                    if (showCustomerOverheadMarkers && overheadBadgeColor.HasValue)
                     {
                         CreateOverheadBadge(root.transform, overheadBadgeColor.Value);
                     }
@@ -7346,7 +7430,7 @@ namespace OpenSourceTeam6.UI.Unity
                 position,
                 new Color(0.24f, 0.52f, 0.80f, 1f),
                 overheadBadgeColor ?? new Color(0.95f, 0.82f, 0.68f, 1f),
-                addWarningBeacon: overheadBadgeColor.HasValue,
+                addWarningBeacon: showCustomerOverheadMarkers && overheadBadgeColor.HasValue,
                 addClipboard: addClipboard);
         }
 

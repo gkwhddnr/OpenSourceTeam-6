@@ -2137,7 +2137,7 @@ namespace OpenSourceTeam6.UI.Editor
             GameObject stageBadge = CreatePanel("VoiceStageBadge", voiceDockContent.transform, new Color(0.24f, 0.29f, 0.36f, 1f), whiteSprite);
             stageBadge.GetComponent<Image>().pixelsPerUnitMultiplier = 1.1f;
             SetRect(stageBadge.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(36f, -28f), new Vector2(464f, 76f));
-            Text stageTxt = CreatePaperText("VoiceStageText", stageBadge.transform, uiFont, "[R/V] 마이크 대기 중", 36, FontStyle.Normal, Color.white, TextAnchor.MiddleCenter);
+            Text stageTxt = CreatePaperText("VoiceStageText", stageBadge.transform, uiFont, "[V] 마이크 대기 중", 36, FontStyle.Normal, Color.white, TextAnchor.MiddleCenter);
             StretchFull(stageTxt.rectTransform);
 
             Text transcriptTxt = CreatePaperText("TranscriptText", voiceDockContent.transform, uiFont, "인식 문장: -", 38, FontStyle.Normal, new Color(0.92f, 0.95f, 0.99f, 1f), TextAnchor.MiddleLeft);
@@ -2146,7 +2146,7 @@ namespace OpenSourceTeam6.UI.Editor
             GameObject bannerObj = CreatePanel("FeedbackBanner", voiceDockContent.transform, new Color(0.15f, 0.21f, 0.30f, 0.96f), whiteSprite);
             bannerObj.GetComponent<Image>().pixelsPerUnitMultiplier = 1.1f;
             SetRect(bannerObj.GetComponent<RectTransform>(), new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 28f), new Vector2(-72f, 124f));
-            Text bannerTxt = CreatePaperText("FeedbackBannerText", bannerObj.transform, uiFont, "[안내]  [R] 키(누른 채 말하기) 또는 [V] 키로 음성 지시하거나 [Tab] 키로 텍스트 명령창을 여세요.", 38, FontStyle.Normal, Color.white, TextAnchor.MiddleLeft);
+            Text bannerTxt = CreatePaperText("FeedbackBannerText", bannerObj.transform, uiFont, "[안내]  [V] 키로 음성 지시하거나 [Tab] 키로 텍스트 명령창을 여세요.", 38, FontStyle.Normal, Color.white, TextAnchor.MiddleLeft);
             SetRect(bannerTxt.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(-56f, -16f));
 
             SerializedObject so = new SerializedObject(presenter);
@@ -3155,7 +3155,7 @@ namespace OpenSourceTeam6.UI.Editor
                 paperFont,
                 "[조작 가이드 · 음성/LLM 연동]\n" +
                 "• WASD : 이동 · E : 포스기 결제 / 메뉴얼\n" +
-                "• R(홀드)/V : 실제 음성 지시 · Tab : 명령창\n" +
+                "• V : 실제 음성 지시 · Tab : 명령창\n" +
                 "• M : 매장 지도 · G : 상태창 · H : 대화기록\n" +
                 "• 좌클릭 : 이동 위치 지정 · P/Esc : 정지\n" +
                 "• F6 : 정산 · F7 : +4시간 · F8 : 비 날씨",
@@ -3269,7 +3269,7 @@ namespace OpenSourceTeam6.UI.Editor
                 "   • WASD : 편의점 내부 자유 이동 (계산대 왼쪽 통로로 출입 가능)\n" +
                 "   • 마우스 이동 : 1인칭 시점 회전  /  E 키 : 계산대 메뉴얼 열기·닫기\n\n" +
                 "2. 알바생 업무 지시 방법\n" +
-                "   • R 키(누른 채 말하기) 또는 V 키 : 마이크로 알바생에게 직접 음성 지시\n" +
+                "   • V 키 : 마이크로 알바생에게 직접 음성 지시\n" +
                 "   • Tab 키 : 보조 텍스트 명령창 열기 (계산·진열·휴식 지시 가능)\n\n" +
                 "3. 알바생 감정 · 스트레스 관리\n" +
                 "   • 스트레스 0~39 (안정) / 40~69 (불만) / 70~99 (분노·업무 거부 위험)\n" +

@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Text;
 using OpenSourceTeam6.Time.Core;
 using OpenSourceTeam6.Time.Unity;
@@ -116,6 +117,8 @@ namespace OpenSourceTeam6.UI.Unity
         private DaySettlementResult lastSettlementResult;
         private VoiceProcessStage lastVoiceStage = VoiceProcessStage.Idle;
         private bool isCrisisBgmLatched;
+        private readonly Dictionary<int, StoreReputationDaySnapshot> reputationSnapshotsByDay = new Dictionary<int, StoreReputationDaySnapshot>();
+        private StoreReputationDaySnapshot latestReputationSnapshot = StoreReputationDaySnapshot.CreateDefault();
 
         public UiScreenMode CurrentMode { get; private set; } = UiScreenMode.Lobby;
         public EmployeePersonaSetupData CurrentPersona { get; private set; } = EmployeePersonaPresets.CreatePreset1();
@@ -153,6 +156,26 @@ namespace OpenSourceTeam6.UI.Unity
         public StoreTimeOfDayPhase CurrentTimeOfDayPhase => StoreDayTimeRules.ClassifyPhase(CurrentGameHour);
         public bool IsNightTime => StoreDayTimeRules.IsNightTime(CurrentGameHour);
         public bool IsRainWeather => timeEnvironmentController != null && timeEnvironmentController.IsRain;
+        public StoreReputationDaySnapshot LatestStoreReputationSnapshot => latestReputationSnapshot;
+
+        public void ClearStoreReputationHistory()
+        {
+            reputationSnapshotsByDay.Clear();
+            latestReputationSnapshot = StoreReputationDaySnapshot.CreateDefault();
+        }
+
+        public void UpdateStoreReputationSnapshot(int forDayNumber, StoreReputationDaySnapshot snapshot)
+        {
+            int clampedDay = Mathf.Clamp(forDayNumber, 1, DailyEventRules.MaxCampaignDays + 1);
+            reputationSnapshotsByDay[clampedDay] = snapshot;
+            latestReputationSnapshot = snapshot;
+        }
+
+        public bool TryGetStoreReputationSnapshotForDay(int dayNumber, out StoreReputationDaySnapshot snapshot)
+        {
+            int clampedDay = DailyEventRules.ClampDay(dayNumber);
+            return reputationSnapshotsByDay.TryGetValue(clampedDay, out snapshot);
+        }
 
         public event Action<EmployeePersonaSetupData> PersonaConfirmed;
         public event Action<string> TextCommandSubmitted;
@@ -166,6 +189,7 @@ namespace OpenSourceTeam6.UI.Unity
 
         private void Awake()
         {
+            SanitizeLegacySerializedEconomySettings();
             settlementSession = new DaySettlementSession(settlementSettings);
             settlementSession.SetUseActualItemSalesOnly(useActualItemSalesOnly);
             settlementSession.SetTargetBalanceWon(ComputeTargetBalanceForDay(1));
@@ -185,6 +209,30 @@ namespace OpenSourceTeam6.UI.Unity
                 demoRates.InitialStress,
                 demoRates.InitialFatigue,
                 CurrentPersona.Profile.Loyalty);
+        }
+
+        private void SanitizeLegacySerializedEconomySettings()
+        {
+            // 구버전 데모 프리셋(초기 재화 50,000원·원가 30%·고정비 20,000원)이 직렬화 남아있는 프리팹/씬을
+            // 통합 보유 재화 방식(0원 시작·원가 0%·고정비 0원)으로 안전하게 보정한다.
+            bool isLegacyDemoPreset =
+                settlementSettings.StartingBalanceWon == 50000 &&
+                Mathf.Abs(settlementSettings.CostOfGoodsRatio - 0.3f) < 0.001f &&
+                settlementSettings.FixedOperatingCostWon == 20000;
+            if (isLegacyDemoPreset)
+            {
+                settlementSettings.StartingBalanceWon = 0;
+                settlementSettings.TargetBalanceWon = ComputeTargetBalanceForDay(1);
+                settlementSettings.TargetSalesRevenueWon = 0;
+                settlementSettings.CostOfGoodsRatio = 0f;
+                settlementSettings.FixedOperatingCostWon = 0;
+                settlementSettings.UseActualItemSalesOnly = useActualItemSalesOnly;
+            }
+
+            if (maxPlayableDays == 3)
+            {
+                maxPlayableDays = DailyEventRules.MaxCampaignDays;
+            }
         }
 
         private void OnEnable()
@@ -712,6 +760,7 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (dayNumber <= 1)
             {
+                ClearStoreReputationHistory();
                 settlementSession.SetTargetBalanceWon(ComputeTargetBalanceForDay(1));
                 settlementSession.SetTargetSalesRevenueWon(0);
                 settlementSession.SetFixedOperatingCostWon(0);
@@ -764,7 +813,7 @@ namespace OpenSourceTeam6.UI.Unity
                     CommandFeedbackKind.Info,
                     string.Empty,
                     string.Empty,
-                    "[R]/[V] 음성 지시  ·  [Tab] 텍스트 명령  ·  [H] 대화 기록"));
+                    "[V] 음성 지시  ·  [Tab] 텍스트 명령  ·  [H] 대화 기록"));
             }
 
             if (worldStatusPresenter != null)
@@ -865,6 +914,15 @@ namespace OpenSourceTeam6.UI.Unity
                 activeAudioPlayer?.PlaySfx(sfxId);
             }
 
+            // 게임 소리와 현장 관찰로 이벤트를 공략할 수 있도록 이벤트 발생·진행·감점 로그는
+            // 하단 안내 바와 대화 기록(H) 모두에 띄우지 않는다. (효과음·손님 대사·알바 대사·오류는 유지)
+            bool suppressEventUi = string.IsNullOrWhiteSpace(feedback.EmployeeDialogue) &&
+                                   IsSuppressedStoreEventFeedback(feedback);
+            if (suppressEventUi)
+            {
+                return;
+            }
+
             if (inGameHud != null)
             {
                 inGameHud.RenderFeedback(feedback);
@@ -886,9 +944,44 @@ namespace OpenSourceTeam6.UI.Unity
             }
         }
 
+        private static bool IsSuppressedStoreEventFeedback(VoiceCommandFeedback feedback)
+        {
+            string code = feedback.ActionSummary ?? string.Empty;
+            if (string.IsNullOrEmpty(code))
+            {
+                return false;
+            }
+
+            // 담배 오선택(CIG_WRONG)은 플레이어가 직접 틀린 담배를 집었을 때의 입력 오류이므로 유지
+            if (code == "CIG_WRONG")
+            {
+                return false;
+            }
+
+            return code.StartsWith("ARSONIST_", StringComparison.Ordinal) ||
+                   code.StartsWith("AUDITOR_", StringComparison.Ordinal) ||
+                   code.StartsWith("CIGARETTE_", StringComparison.Ordinal) ||
+                   code.StartsWith("CIG_", StringComparison.Ordinal) ||
+                   code.StartsWith("DINING_", StringComparison.Ordinal) ||
+                   code.StartsWith("DRAIN_", StringComparison.Ordinal) ||
+                   code.StartsWith("FLOOD_", StringComparison.Ordinal) ||
+                   code.StartsWith("MESSY_SHELF", StringComparison.Ordinal) ||
+                   code.StartsWith("POLICE_", StringComparison.Ordinal) ||
+                   code.StartsWith("RAIN_", StringComparison.Ordinal) ||
+                   code.StartsWith("SHOPLIFTER_", StringComparison.Ordinal) ||
+                   code.StartsWith("SPILL_", StringComparison.Ordinal) ||
+                   code.StartsWith("TRASH_", StringComparison.Ordinal) ||
+                   code.StartsWith("TROUBLEMAKER_", StringComparison.Ordinal) ||
+                   code.StartsWith("CLEAN_", StringComparison.Ordinal) ||
+                   code.StartsWith("POS_CHECKOUT", StringComparison.Ordinal) ||
+                   code == "PHONE_IDLE" ||
+                   code == "CHECKOUT_TIMEOUT_WALKOUT" ||
+                   code == "OUT_OF_STOCK_WALKOUT";
+        }
+
         /// <summary>
         /// 하단 대화 로그(H)를 깔끔하게 유지하기 위해 나·알바·손님 대사 외에는
-        /// 실제 오류 메시지와 게임 진행에 필수적인 긴급 경보만 선별 기록한다.
+        /// 실제 음성/명령/시스템 오류 메시지만 선별 기록한다.
         /// </summary>
         private static bool ShouldAppendFeedbackToChatLog(
             VoiceCommandFeedback feedback,
@@ -903,26 +996,13 @@ namespace OpenSourceTeam6.UI.Unity
                 return false;
             }
 
-            string code = feedback.ActionSummary ?? string.Empty;
-
-            // 긴급 위기 경보(방화범·도둑·침수 출입 중단)는 필수 안내로 유지한다.
-            if (code == "ARSONIST_ALERT" || code == "SHOPLIFTER_ALERT" || code == "FLOOD_EVICT")
+            if (IsSuppressedStoreEventFeedback(feedback))
             {
-                speakerLabel = "경고";
-                senderKind = ChatLogSenderKind.Error;
-                return true;
+                return false;
             }
 
-            // 상단 배너나 손님 대사로 이미 표시되는 일반 이벤트 알림·감점·중복 알림은 대화 로그에서 제외한다.
-            if (code == "AUDITOR_ON" ||
-                code == "ARSONIST_ENTER" ||
-                code == "MESSY_SHELF" ||
-                code == "MESSY_SHELF_PENALTY" ||
-                code == "TRASH_PENALTY" ||
-                code == "CIGARETTE_TIMEOUT" ||
-                code == "DINING_CHECKOUT_TIMEOUT" ||
-                code == "SHOPLIFTER_ESCAPED" ||
-                code == "CUSTOMER_QUESTION_WRONG")
+            string code = feedback.ActionSummary ?? string.Empty;
+            if (code == "CUSTOMER_QUESTION_WRONG")
             {
                 return false;
             }
@@ -2919,5 +2999,65 @@ namespace OpenSourceTeam6.UI.Unity
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// 일차별 매뉴얼 및 UI에서 전날 손님 평가·현재 매장 평판·오늘 손님 유입 변화를 표시하기 위한 스냅샷.
+    /// </summary>
+    public readonly struct StoreReputationDaySnapshot
+    {
+        public readonly bool HasPreviousDayEvaluation;
+        public readonly int EvaluatedPreviousDay;
+        public readonly float PreviousDayScore;
+        public readonly int PreviousReviewCount;
+        public readonly int PreviousGroupReviewCount;
+        public readonly int PreviousEventPenaltyCount;
+        public readonly float PreviousEventPenaltyTotal;
+        public readonly string PreviousMainIssue;
+        public readonly float CurrentReputation;
+        public readonly float ArrivalIntervalFactor;
+
+        public StoreReputationDaySnapshot(
+            bool hasPreviousDayEvaluation,
+            int evaluatedPreviousDay,
+            float previousDayScore,
+            int previousReviewCount,
+            int previousGroupReviewCount,
+            int previousEventPenaltyCount,
+            float previousEventPenaltyTotal,
+            string previousMainIssue,
+            float currentReputation,
+            float arrivalIntervalFactor)
+        {
+            HasPreviousDayEvaluation = hasPreviousDayEvaluation;
+            EvaluatedPreviousDay = evaluatedPreviousDay;
+            PreviousDayScore = previousDayScore;
+            PreviousReviewCount = Mathf.Max(0, previousReviewCount);
+            PreviousGroupReviewCount = Mathf.Max(0, previousGroupReviewCount);
+            PreviousEventPenaltyCount = Mathf.Max(0, previousEventPenaltyCount);
+            PreviousEventPenaltyTotal = Mathf.Max(0f, previousEventPenaltyTotal);
+            PreviousMainIssue = string.IsNullOrWhiteSpace(previousMainIssue) ? "없음" : previousMainIssue.Trim();
+            CurrentReputation = Mathf.Clamp(currentReputation, 0f, 100f);
+            ArrivalIntervalFactor = arrivalIntervalFactor > 0f ? arrivalIntervalFactor : 1f;
+        }
+
+        public static StoreReputationDaySnapshot CreateDefault()
+        {
+            return new StoreReputationDaySnapshot(
+                hasPreviousDayEvaluation: false,
+                evaluatedPreviousDay: 0,
+                previousDayScore: 0f,
+                previousReviewCount: 0,
+                previousGroupReviewCount: 0,
+                previousEventPenaltyCount: 0,
+                previousEventPenaltyTotal: 0f,
+                previousMainIssue: "없음",
+                currentReputation: 70f,
+                arrivalIntervalFactor: 1f);
+        }
+
+        public string TrafficLabel => ArrivalIntervalFactor < 1f
+            ? "증가"
+            : ArrivalIntervalFactor > 1f ? "감소" : "보통";
     }
 }

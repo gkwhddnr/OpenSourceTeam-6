@@ -108,6 +108,8 @@ namespace OpenSourceTeam6.UI.Unity
         private static readonly Color BannerEmotionRefusedColor = new Color(0.62f, 0.15f, 0.17f, 0.96f);
         private static readonly Color BannerSystemErrorColor = new Color(0.48f, 0.26f, 0.12f, 0.96f);
 
+        private bool hasSanitizedLegacyVoiceGuides;
+
         private void OnEnable()
         {
             if (openCommandOverlayButton != null)
@@ -161,6 +163,7 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (visible)
             {
+                SanitizeLegacyVoiceKeyGuidesOnce();
                 EnsureCollapsibleNoteWidgets();
                 EnsureCollapsibleStoreMapWidgets();
                 ApplyEmployeeCardFoldState();
@@ -169,6 +172,30 @@ namespace OpenSourceTeam6.UI.Unity
                 ApplyChatHistoryExpandedState();
                 RefreshChatHistoryView();
                 UiCrispTypographyUtility.ApplyToHierarchy(target);
+            }
+        }
+
+        private void SanitizeLegacyVoiceKeyGuidesOnce()
+        {
+            if (hasSanitizedLegacyVoiceGuides) return;
+            hasSanitizedLegacyVoiceGuides = true;
+
+            Text[] allTexts = FindObjectsByType<Text>(FindObjectsInactive.Include);
+            for (int i = 0; i < allTexts.Length; i++)
+            {
+                Text txt = allTexts[i];
+                if (txt == null || string.IsNullOrEmpty(txt.text)) continue;
+
+                string src = txt.text;
+                string updated = src
+                    .Replace("R(홀드)/V", "V")
+                    .Replace("[R/V]", "[V]")
+                    .Replace("[R] 키(누른 채 말하기) 또는 [V] 키", "[V] 키")
+                    .Replace("R 키(누른 채 말하기) 또는 V 키", "V 키");
+                if (!string.Equals(src, updated, StringComparison.Ordinal))
+                {
+                    txt.text = updated;
+                }
             }
         }
 
@@ -625,7 +652,7 @@ namespace OpenSourceTeam6.UI.Unity
                 {
                     case VoiceProcessStage.Listening:
                         voiceStageBadgeBg.color = StageListeningColor;
-                        voiceStageText.text = "● [R/V] 듣는 중...";
+                        voiceStageText.text = "● [V] 듣는 중...";
                         break;
                     case VoiceProcessStage.Processing:
                         voiceStageBadgeBg.color = StageProcessingColor;
@@ -637,7 +664,7 @@ namespace OpenSourceTeam6.UI.Unity
                         break;
                     default:
                         voiceStageBadgeBg.color = StageIdleColor;
-                        voiceStageText.text = "[R/V] 마이크 대기 중";
+                        voiceStageText.text = "[V] 마이크 대기 중";
                         break;
                 }
             }
@@ -650,7 +677,7 @@ namespace OpenSourceTeam6.UI.Unity
             else if (transcriptText != null && stage == VoiceProcessStage.Listening)
             {
                 transcriptText.supportRichText = true;
-                transcriptText.text = $"<color={SystemChatColorHex}>인식 문장: (말씀하시는 내용을 듣고 있습니다... [R]을 떼거나 [V]를 누르면 전송)</color>";
+                transcriptText.text = $"<color={SystemChatColorHex}>인식 문장: (말씀하시는 내용을 듣고 있습니다... [V]를 다시 누르면 전송)</color>";
             }
         }
 
@@ -1597,7 +1624,7 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (chatHistoryEntries.Count == 0)
             {
-                chatHistoryBodyText.text = "<color=#7E8FA6>아직 주고받은 대화 기록이 없습니다. [R/V] 음성 또는 [Tab] 명령으로 지시해 보세요.</color>";
+                chatHistoryBodyText.text = "<color=#7E8FA6>아직 주고받은 대화 기록이 없습니다. [V] 음성 또는 [Tab] 명령으로 지시해 보세요.</color>";
             }
             else
             {

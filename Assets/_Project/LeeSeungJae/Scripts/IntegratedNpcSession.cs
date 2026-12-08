@@ -101,6 +101,23 @@ namespace EmployeeVoice
             population.SetDay(day);
             lastDay = day;
             population.SetCustomerArrivalIntervalFactor(reviews.ArrivalIntervalFactor);
+
+            if (day <= 1 || !ui.TryGetStoreReputationSnapshotForDay(day, out StoreReputationDaySnapshot existing) || !existing.HasPreviousDayEvaluation)
+            {
+                ui.UpdateStoreReputationSnapshot(
+                    day,
+                    new StoreReputationDaySnapshot(
+                        hasPreviousDayEvaluation: false,
+                        evaluatedPreviousDay: Mathf.Max(0, day - 1),
+                        previousDayScore: 0f,
+                        previousReviewCount: 0,
+                        previousGroupReviewCount: 0,
+                        previousEventPenaltyCount: 0,
+                        previousEventPenaltyTotal: 0f,
+                        previousMainIssue: "없음",
+                        currentReputation: (float)reviews.Reputation,
+                        arrivalIntervalFactor: reviews.ArrivalIntervalFactor));
+            }
         }
 
         private void OnCustomerSaleCommitted(int id, string itemTag)
@@ -160,10 +177,29 @@ namespace EmployeeVoice
                 reviews.ArrivalIntervalFactor > 1f ? "감소" : "보통";
             double shownAvg = reviews.EventPenaltyCount > 0 ? reviews.EffectiveAverage : reviews.Average;
             string average = reviews.ReviewCount > 0 ? $"{shownAvg:0.#}점" : "—";
+
+            if (ui != null)
+            {
+                int closedDay = Mathf.Max(1, ui.CurrentDayNumber);
+                ui.UpdateStoreReputationSnapshot(
+                    closedDay + 1,
+                    new StoreReputationDaySnapshot(
+                        hasPreviousDayEvaluation: reviews.ReviewCount > 0 || reviews.EventPenaltyCount > 0,
+                        evaluatedPreviousDay: closedDay,
+                        previousDayScore: (float)shownAvg,
+                        previousReviewCount: reviews.ReviewCount,
+                        previousGroupReviewCount: reviews.GroupReviewCount,
+                        previousEventPenaltyCount: reviews.EventPenaltyCount,
+                        previousEventPenaltyTotal: (float)reviews.EventPenaltyTotal,
+                        previousMainIssue: reviews.MainIssue,
+                        currentReputation: (float)reviews.Reputation,
+                        arrivalIntervalFactor: reviews.ArrivalIntervalFactor));
+            }
+
             report.AppendLine($"손님 평가 {reviews.ReviewCount}건 (일행 작성 {reviews.GroupReviewCount}건) · 가중 평균 {average} · 주요 감점 {reviews.MainIssue}");
             if (reviews.EventPenaltyCount > 0)
             {
-                report.AppendLine($"매장 평가 감점 {reviews.EventPenaltyCount}건 · -{reviews.EventPenaltyTotal:0.#}점 ({reviews.TopEventPenaltyReason})");
+                report.AppendLine($"매장 평가 감점 {reviews.EventPenaltyCount}건 ({reviews.TopEventPenaltyReason})");
             }
             report.AppendLine($"매장 평판 {reviews.Reputation:0.#}점 · 다음 영업일 손님 유입 {nextTraffic}");
             if (damagedProducts.Count == 0) return;

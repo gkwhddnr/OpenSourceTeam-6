@@ -258,21 +258,34 @@ namespace OpenSourceTeam6.UI.Unity
     /// <summary>
     /// URP 환경에서 낮→밤 전환 시 주광원 셰이더 배리언트가 바뀌거나,
     /// 비(RainFogEffect) 시작/종료 시 RenderSettings.fog(FOG_EXP2) 키워드가 런타임에 토글되면서
-    /// 씬 전체가 시안색(Compiling shader)으로 재컴파일되는 현상을 방지한다.
+    /// 씬 전체가 시안색(Compiling shader)으로 재컴파일되는 현상을 방지하고,
+    /// 야간(일몰~새벽)에도 24시간 편의점 실내 천장 LED 조명이 NPC·매대·카운터를 밝게 비추도록 유지한다.
     /// </summary>
     [DefaultExecutionOrder(200)]
     public sealed class StoreLightingVariantStabilizer : MonoBehaviour
     {
         private const float MinMainLightIntensityFloor = 0.01f;
         private const float MinMoonLightIntensityFloor = 0.005f;
-        private const float AnchorLightIntensity = 0.02f;
         private const float DryInvisibleFogDensity = 0.00001f;
 
-        private Light interiorVariantAnchorLight;
+        // 24H 편의점 실내 천장 LED 포인트 라이트(무그림자 3×4 격자: 카운터 z=-2.3 ~ 출입구 z=16.5)
+        private static readonly float[] InteriorLightXs = { -4.6f, 0.4f, 5.0f };
+        private static readonly float[] InteriorLightZs = { -2.3f, 4.0f, 10.5f, 16.5f };
+        private const float InteriorLightHeightY = 2.65f;
+        private const float InteriorLightRange = 12.5f;
+        private const float DayCeilingLightIntensity = 0.85f;
+        private const float NightCeilingLightIntensity = 4.4f;
+        private static readonly Color InteriorLedColor = new Color(1.0f, 0.97f, 0.92f, 1f);
+        private static readonly Color IndoorNightAmbientBounceFloor = new Color(0.46f, 0.48f, 0.50f, 1f);
+
+        private GameObject interiorLightsRoot;
+        private Light[] interiorCeilingLights = Array.Empty<Light>();
         private Light cachedMoonLight;
+        private DayNightPresenter cachedDayNightPresenter;
+        private StoreUiSessionController cachedUiController;
         private bool capturedSunShadowMode;
         private LightShadows initialSunShadows = LightShadows.Soft;
-        private float nextMoonSearchTime;
+        private float nextLookupTime;
 
         public bool SuppressDuringWarmup { get; set; }
 
@@ -280,16 +293,27 @@ namespace OpenSourceTeam6.UI.Unity
         {
             RenderSettings.ambientMode = AmbientMode.Flat;
             EnsureFogVariantLocked();
-            EnsureInteriorVariantAnchorLight();
+            EnsureInteriorCeilingLights();
+            ResolveSceneControllers();
             StabilizeSunAndMoonLights();
+            UpdateInteriorStoreLighting();
         }
 
         private void LateUpdate()
         {
+            ResolveSceneControllers();
+
+            // 엔딩 시네마틱 재생 중에는 연출 전용 조명/안개/환경광을 덮어쓰지 않는다.
+            if (cachedUiController != null && cachedUiController.IsEndingCinematicPlaying)
+            {
+                return;
+            }
+
             EnsureFogVariantLocked();
             if (!SuppressDuringWarmup)
             {
                 StabilizeSunAndMoonLights();
+                UpdateInteriorStoreLighting();
             }
         }
 
@@ -313,10 +337,49 @@ namespace OpenSourceTeam6.UI.Unity
 
         private void OnDestroy()
         {
-            if (interiorVariantAnchorLight != null)
+            if (interiorLightsRoot != null)
             {
-                Destroy(interiorVariantAnchorLight.gameObject);
-                interiorVariantAnchorLight = null;
+                Destroy(interiorLightsRoot);
+                interiorLightsRoot = null;
+                interiorCeilingLights = Array.Empty<Light>();
+            }
+        }
+
+        private void ResolveSceneControllers()
+        {
+            if (cachedDayNightPresenter != null && cachedUiController != null && cachedMoonLight != null)
+            {
+                return;
+            }
+
+            if (UnityEngine.Time.unscaledTime < nextLookupTime)
+            {
+                return;
+            }
+
+            nextLookupTime = UnityEngine.Time.unscaledTime + 0.5f;
+
+            if (cachedDayNightPresenter == null)
+            {
+                cachedDayNightPresenter = FindAnyObjectByType<DayNightPresenter>();
+            }
+
+            if (cachedUiController == null)
+            {
+                cachedUiController = FindAnyObjectByType<StoreUiSessionController>();
+            }
+
+            if (cachedMoonLight == null)
+            {
+                CelestialBodyPresenter moonPresenter = FindAnyObjectByType<CelestialBodyPresenter>();
+                if (moonPresenter != null)
+                {
+                    Transform moonTr = moonPresenter.transform.Find("Moon Directional Light (runtime)");
+                    if (moonTr != null)
+                    {
+                        cachedMoonLight = moonTr.GetComponent<Light>();
+                    }
+                }
             }
         }
 
@@ -347,40 +410,102 @@ namespace OpenSourceTeam6.UI.Unity
                 }
             }
 
-            if (cachedMoonLight == null && UnityEngine.Time.unscaledTime >= nextMoonSearchTime)
-            {
-                nextMoonSearchTime = UnityEngine.Time.unscaledTime + 0.5f;
-                CelestialBodyPresenter moonPresenter = FindAnyObjectByType<CelestialBodyPresenter>();
-                if (moonPresenter != null)
-                {
-                    Transform moonTr = moonPresenter.transform.Find("Moon Directional Light (runtime)");
-                    if (moonTr != null)
-                    {
-                        cachedMoonLight = moonTr.GetComponent<Light>();
-                    }
-                }
-            }
-
             if (cachedMoonLight != null && cachedMoonLight.enabled && cachedMoonLight.intensity < MinMoonLightIntensityFloor)
             {
                 cachedMoonLight.intensity = MinMoonLightIntensityFloor;
             }
         }
 
-        private void EnsureInteriorVariantAnchorLight()
+        private void EnsureInteriorCeilingLights()
         {
-            if (interiorVariantAnchorLight != null) return;
+            if (interiorLightsRoot != null && interiorCeilingLights.Length > 0) return;
 
-            GameObject anchorObj = new GameObject("URP_AdditionalLightVariantAnchor");
-            anchorObj.transform.SetParent(transform, false);
-            anchorObj.transform.position = new Vector3(0f, 3.2f, 0f);
+            interiorLightsRoot = new GameObject("Store_RuntimeInteriorLights");
+            interiorLightsRoot.transform.SetParent(transform, false);
 
-            interiorVariantAnchorLight = anchorObj.AddComponent<Light>();
-            interiorVariantAnchorLight.type = LightType.Point;
-            interiorVariantAnchorLight.color = new Color(1f, 0.98f, 0.94f, 1f);
-            interiorVariantAnchorLight.intensity = AnchorLightIntensity;
-            interiorVariantAnchorLight.range = 45f;
-            interiorVariantAnchorLight.shadows = LightShadows.None;
+            int total = InteriorLightXs.Length * InteriorLightZs.Length;
+            interiorCeilingLights = new Light[total];
+            int idx = 0;
+
+            for (int zi = 0; zi < InteriorLightZs.Length; zi++)
+            {
+                for (int xi = 0; xi < InteriorLightXs.Length; xi++)
+                {
+                    GameObject lightObj = new GameObject($"Store_CeilingLed_{zi}_{xi}");
+                    lightObj.transform.SetParent(interiorLightsRoot.transform, false);
+                    lightObj.transform.position = new Vector3(InteriorLightXs[xi], InteriorLightHeightY, InteriorLightZs[zi]);
+
+                    Light point = lightObj.AddComponent<Light>();
+                    point.type = LightType.Point;
+                    point.color = InteriorLedColor;
+                    point.intensity = DayCeilingLightIntensity;
+                    point.range = InteriorLightRange;
+                    point.shadows = LightShadows.None;
+                    point.renderMode = LightRenderMode.Auto;
+                    interiorCeilingLights[idx++] = point;
+                }
+            }
+        }
+
+        private void UpdateInteriorStoreLighting()
+        {
+            EnsureInteriorCeilingLights();
+
+            float nightBlend = cachedDayNightPresenter != null
+                ? Mathf.Clamp01(cachedDayNightPresenter.NightBlend)
+                : (cachedUiController != null && cachedUiController.IsNightTime ? 1f : 0f);
+
+            // 낮에는 은은한 실내 형광등 톤 유지, 일몰~밤에는 24시간 편의점 밝기로 부드럽게 상승
+            float targetIntensity = Mathf.Lerp(
+                DayCeilingLightIntensity,
+                NightCeilingLightIntensity,
+                Mathf.SmoothStep(0f, 1f, nightBlend));
+
+            for (int i = 0; i < interiorCeilingLights.Length; i++)
+            {
+                Light light = interiorCeilingLights[i];
+                if (light == null) continue;
+                if (!light.enabled) light.enabled = true;
+                light.intensity = targetIntensity;
+            }
+
+            // 플레이어 카메라가 편의점 실내에 있을 때만 흰 벽·바닥 반사광(실내 간접광) 하한을 보정해
+            // 밤에도 NPC 얼굴·매대 물품이 까만 실루엣으로 죽지 않게 유지한다.
+            // (외부 로비 카메라에서는 밤 하늘/거리 분위기를 그대로 유지하면서 창문 안쪽만 환하게 빛남)
+            if (nightBlend <= 0.01f) return;
+
+            Camera activeCam = Camera.main;
+            if (activeCam == null || !activeCam.isActiveAndEnabled) return;
+
+            float interiorFactor = ComputeStoreInteriorFactor(activeCam.transform.position);
+            if (interiorFactor <= 0.001f) return;
+
+            float boostWeight = Mathf.SmoothStep(0f, 1f, nightBlend) * interiorFactor;
+            Color currentAmbient = RenderSettings.ambientLight;
+            RenderSettings.ambientLight = new Color(
+                Mathf.Lerp(currentAmbient.r, Mathf.Max(currentAmbient.r, IndoorNightAmbientBounceFloor.r), boostWeight),
+                Mathf.Lerp(currentAmbient.g, Mathf.Max(currentAmbient.g, IndoorNightAmbientBounceFloor.g), boostWeight),
+                Mathf.Lerp(currentAmbient.b, Mathf.Max(currentAmbient.b, IndoorNightAmbientBounceFloor.b), boostWeight),
+                1f);
+        }
+
+        private static float ComputeStoreInteriorFactor(Vector3 camPos)
+        {
+            // 정산 포스기 스튜디오(y=-60) 등 매장 외 공간 제외
+            if (camPos.y < -0.5f || camPos.y > 4.2f) return 0f;
+            if (camPos.x < -8.2f || camPos.x > 8.8f) return 0f;
+            if (camPos.z < -4.2f || camPos.z > 21.5f) return 0f;
+
+            // 출입문(z=18.6~21.5) 경계에서 자연스럽게 페이드
+            float zFactor = camPos.z <= 18.6f
+                ? 1f
+                : Mathf.Clamp01(Mathf.InverseLerp(21.5f, 18.6f, camPos.z));
+
+            float xFactor = 1f;
+            if (camPos.x < -7.0f) xFactor = Mathf.Clamp01(Mathf.InverseLerp(-8.2f, -7.0f, camPos.x));
+            else if (camPos.x > 7.6f) xFactor = Mathf.Clamp01(Mathf.InverseLerp(8.8f, 7.6f, camPos.x));
+
+            return zFactor * xFactor;
         }
     }
 }

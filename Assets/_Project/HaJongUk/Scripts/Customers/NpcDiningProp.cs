@@ -88,6 +88,8 @@ namespace OpenSourceTeam6.Customers.Unity
             {
                 if (sourceFilter.sharedMesh == null || !sourceFilter.TryGetComponent(out MeshRenderer sourceRenderer))
                     continue;
+                if (IsClearFoodPackage(sourceFilter.gameObject, sourceRenderer))
+                    continue;
 
                 GameObject part = new GameObject(sourceFilter.gameObject.name);
                 Transform partTransform = part.transform;
@@ -106,6 +108,21 @@ namespace OpenSourceTeam6.Customers.Unity
                 found = true;
             }
             return found;
+        }
+
+        private static bool IsClearFoodPackage(GameObject obj, MeshRenderer renderer)
+        {
+            if (obj != null && obj.name.IndexOf("FoodClearPackage", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+            if (renderer == null) return false;
+            Material[] mats = renderer.sharedMaterials;
+            if (mats == null) return false;
+            for (int i = 0; i < mats.Length; i++)
+            {
+                if (mats[i] != null && mats[i].name.IndexOf("FoodClearPackage", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+            }
+            return false;
         }
 
         private static Bounds AddFallbackPart(Transform parent, Vector3 position, Vector3 scale,

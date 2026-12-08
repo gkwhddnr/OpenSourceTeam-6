@@ -1392,7 +1392,7 @@ MonoBehaviour:
     m_HorizontalOverflow: 0
     m_VerticalOverflow: 1
     m_LineSpacing: 1
-  m_Text: "[R/V] \uB9C8\uC774\uD06C \uB300\uAE30 \uC911"
+  m_Text: "[V] \uB9C8\uC774\uD06C \uB300\uAE30 \uC911"
 --- !u!1 &388971733206764066
 GameObject:
   m_ObjectHideFlags: 0
@@ -7332,7 +7332,7 @@ MonoBehaviour:
     m_HorizontalOverflow: 0
     m_VerticalOverflow: 1
     m_LineSpacing: 1
-  m_Text: "[\uC548\uB0B4]  [R] \uD0A4(\uB204\uB978 \uCC44 \uB9D0\uD558\uAE30) \uB610\uB294 [V] \uD0A4\uB85C \uC74C\uC131 \uC9C0\uC2DC\uD558\uAC70\uB098 [Tab] \uD0A4\uB85C \uD14D\uC2A4\uD2B8 \uBA85\uB839\uCC3D\uC744 \uC5EC\uC138\uC694."
+  m_Text: "[\uC548\uB0B4]  [V] \uD0A4\uB85C \uC74C\uC131 \uC9C0\uC2DC\uD558\uAC70\uB098 [Tab] \uD0A4\uB85C \uD14D\uC2A4\uD2B8 \uBA85\uB839\uCC3D\uC744 \uC5EC\uC138\uC694."
 --- !u!1 &2757016305457991620
 GameObject:
   m_ObjectHideFlags: 0
@@ -8753,22 +8753,30 @@ MonoBehaviour:
   timeEnvironmentController: {fileID: 0}
   enableDay2Or3RainEvent: 0
   inventoryManager: {fileID: 0}
-  maxPlayableDays: 3
+  maxPlayableDays: 7
   settlementSettings:
     DayDurationSeconds: 120
-    StartingBalanceWon: 50000
-    TargetBalanceWon: 80000
+    StartingBalanceWon: 0
+    TargetBalanceWon: 15000
     TargetSalesRevenueWon: 0
     CheckoutWonPerEffectiveSecond: 1000
     RestockWonPerEffectiveSecond: 650
     MinEffectiveRestockSeconds: 15
     RestockShortageMultiplier: 0.8
-    CostOfGoodsRatio: 0.3
-    FixedOperatingCostWon: 20000
+    CostOfGoodsRatio: 0
+    FixedOperatingCostWon: 0
     AngerStressThreshold: 80
     MaxAllowedAngerRefusals: 2
-  day1SalesGoalWon: 10000
-  dailySalesGoalStepWon: 10000
+    UseActualItemSalesOnly: 1
+  useActualItemSalesOnly: 1
+  dailyTargetBalancesWon:
+  - 15000
+  - 30000
+  - 55000
+  - 85000
+  - 110000
+  - 135000
+  - 160000
   transitionFadeOutSeconds: 0.45
   transitionFadeHoldSeconds: 0.12
   transitionFadeInSeconds: 0.55

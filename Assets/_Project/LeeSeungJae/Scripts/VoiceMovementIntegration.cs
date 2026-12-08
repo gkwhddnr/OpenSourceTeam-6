@@ -111,7 +111,6 @@ namespace EmployeeVoice
         private NpcStockPlacement? activeRestockPlacement;
         private string activeWork = null;
         private long lastArrivedMove;
-        private bool recordingHoldR;
         private bool isEmployeeResting;
         private Vector3 employeeHomeRestPosition;
         private bool hasEmployeeHomeRestPosition;
@@ -466,7 +465,7 @@ namespace EmployeeVoice
             personality.stress = Mathf.Clamp(Mathf.RoundToInt(stressFloat), 0, 100);
             personality.fatigue = Mathf.Clamp(Mathf.RoundToInt(fatigueFloat), 0, 100);
             UpdateHud();
-            Feedback(CommandFeedbackKind.Info, "R 키를 누른 채 말씀하고 떼거나 V 키로 녹음합니다. 텍스트 명령은 Tab으로 입력합니다.");
+            Feedback(CommandFeedbackKind.Info, "V 키를 눌러 음성으로 지시하고 다시 V 키를 눌러 전송합니다. 텍스트 명령은 Tab으로 입력합니다.");
         }
 
         private void OnVoiceRecordToggleRequested()
@@ -475,12 +474,11 @@ namespace EmployeeVoice
                 ui.IsTransitionFading || ui.IsOnboardingBlocking || StoreStartupLoadingWarmup.IsWarmingUp) return;
             if (recording)
             {
-                recordingHoldR = false;
                 if (microphone != null) microphone.StopRecord();
             }
             else
             {
-                StartRecording(holdR: false);
+                StartRecording();
             }
         }
 
@@ -563,7 +561,6 @@ namespace EmployeeVoice
                 if (recording)
                 {
                     recording = false;
-                    recordingHoldR = false;
                     microphone?.StopRecord();
                     ui.PushVoiceStage(VoiceProcessStage.Idle, "");
                 }
@@ -576,7 +573,6 @@ namespace EmployeeVoice
             if (recording && !Application.isFocused)
             {
                 recording = false;
-                recordingHoldR = false;
                 microphone.StopRecord();
                 ui.PushVoiceStage(VoiceProcessStage.Idle, "");
                 Feedback(CommandFeedbackKind.Info, "포커스가 해제되어 녹음이 취소됐습니다.");
@@ -585,13 +581,6 @@ namespace EmployeeVoice
             if (recording && Time.realtimeSinceStartup - recordingStartedAt >= MaxRecordingSeconds)
             {
                 Debug.Log("[VoiceIntegration] Maximum recording duration reached; stopping.");
-                recordingHoldR = false;
-                microphone.StopRecord();
-                return;
-            }
-            if (recording && recordingHoldR && (Keyboard.current == null || !Keyboard.current.rKey.isPressed))
-            {
-                recordingHoldR = false;
                 microphone.StopRecord();
                 return;
             }
@@ -615,8 +604,6 @@ namespace EmployeeVoice
                 if (Keyboard.current.f10Key.wasPressedThisFrame) _ = CompareDiagnosticTranscriptions();
                 if (Keyboard.current.f11Key.wasPressedThisFrame) _ = CompareVocabularyTranscriptions();
             }
-            if (!ui.IsCommandOverlayOpen && Keyboard.current != null && Keyboard.current.rKey.wasPressedThisFrame)
-                StartRecording(holdR: true);
         }
 
         private void TickContinuousEmotionAndRevenue(float deltaTime)
@@ -1139,7 +1126,7 @@ namespace EmployeeVoice
             Feedback(CommandFeedbackKind.Info, "이동 가능한 바닥을 조준해 다시 클릭해 주세요.");
         }
 
-        private void StartRecording(bool holdR = true)
+        private void StartRecording()
         {
             if (recording) return;
             if (transcriptionInFlight || (processing && !inferenceInFlight)) { Feedback(CommandFeedbackKind.Info, "이전 음성을 처리 중입니다."); return; }
@@ -1167,15 +1154,12 @@ namespace EmployeeVoice
                 transcript = "";
                 recordedDestination = selectedDestination;
                 recording = true;
-                recordingHoldR = holdR;
                 recordingStartedAt = Time.realtimeSinceStartup;
                 microphone.StartRecord();
                 ui.PushVoiceStage(VoiceProcessStage.Listening, "");
-                Feedback(CommandFeedbackKind.Info, holdR
-                    ? "녹음 중입니다. R 키를 떼면 인식합니다. (최대 55초)"
-                    : "녹음 중입니다. 다시 V 키를 누르면 인식합니다. (최대 55초)");
+                Feedback(CommandFeedbackKind.Info, "녹음 중입니다. 다시 V 키를 누르면 인식합니다. (최대 55초)");
             }
-            catch (Exception ex) { recording = false; recordingHoldR = false; Feedback(CommandFeedbackKind.SystemOrMoveError, "녹음 실패: " + ex.Message); }
+            catch (Exception ex) { recording = false; Feedback(CommandFeedbackKind.SystemOrMoveError, "녹음 실패: " + ex.Message); }
         }
 
         private async void OnRecordingStopped(AudioChunk audio)
@@ -2904,7 +2888,6 @@ namespace EmployeeVoice
                 employeeAnimation.ClearEvent();
             lastArrivedMove = 0;
             processing = false;
-            recordingHoldR = false;
             if (recording && microphone != null) { recording = false; microphone.StopRecord(); }
             var previousDecision = decisionCancellation;
             decisionCancellation = null;
@@ -2993,7 +2976,6 @@ namespace EmployeeVoice
             selectedDestination = null;
             recordedDestination = null;
             cursorWasLocked = false;
-            recordingHoldR = false;
             if (microphone != null)
             {
                 microphone.OnRecordStop -= OnRecordingStopped;

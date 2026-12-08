@@ -334,7 +334,7 @@ namespace OpenSourceTeam6.UI.Unity
                     CommandFeedbackKind.SystemOrMoveError,
                     string.Empty,
                     "CHECKOUT_TIMEOUT_WALKOUT",
-                    $"[계산 대기 이탈] 손님#{customerId}이(가) {waitedSeconds:0.#}초간 계산을 기다리다 그냥 나갔습니다! (매장 평가 -{repPenalty:0.#}점)"),
+                    $"[계산 대기 이탈] 손님#{customerId}이(가) {waitedSeconds:0.#}초간 계산을 기다리다 그냥 나갔습니다! (매장 평가 하락)"),
                 playFeedbackSfx: false);
         }
 
@@ -366,7 +366,7 @@ namespace OpenSourceTeam6.UI.Unity
                         CommandFeedbackKind.SystemOrMoveError,
                         string.Empty,
                         "MESSY_SHELF_WALKOUT",
-                        $"[매대 난장판 이탈] 어질러진 {catLabel} 매대를 보고 손님이 그냥 나갔습니다! (매장 평가 -{repPenalty:0.#}점)"),
+                        $"[매대 난장판 이탈] 어질러진 {catLabel} 매대를 보고 손님이 그냥 나갔습니다! (매장 평가 하락)"),
                     playFeedbackSfx: false);
             }
             else
@@ -382,7 +382,7 @@ namespace OpenSourceTeam6.UI.Unity
                         CommandFeedbackKind.SystemOrMoveError,
                         string.Empty,
                         "OUT_OF_STOCK_WALKOUT",
-                        $"[품절 이탈] {catLabel} 매대 재고가 0개라 손님이 빈손으로 나갔습니다. (매장 평가 -{repPenalty:0.#}점)"),
+                        $"[품절 이탈] {catLabel} 매대 재고가 0개라 손님이 빈손으로 나갔습니다. (매장 평가 하락)"),
                     playFeedbackSfx: false);
             }
 
@@ -3539,11 +3539,11 @@ namespace OpenSourceTeam6.UI.Unity
                         CleanlinessPenaltyTriggered?.Invoke(activeSpills.Count, 0);
                         uiController?.AudioPlayer?.PlaySfx(StoreSfxId.ReactionComplain);
 
-                        string msg = $"[청결 평가 하락] 바닥 오염 미처리로 매장 평가 -{repPenalty:0.#}점! (남은 오염 {activeSpills.Count}곳)";
+                        string msg = $"[청결 평가 하락] 바닥 오염 미처리로 매장 평가가 하락했습니다! (남은 오염 {activeSpills.Count}곳)";
                         uiController?.PushCommandFeedback(new VoiceCommandFeedback(
                             CommandFeedbackKind.SystemOrMoveError,
                             string.Empty,
-                            $"CLEAN_PENALTY (-{repPenalty:0.#}점)",
+                            "CLEAN_PENALTY",
                             msg));
                     }
                 }
