@@ -24,13 +24,13 @@ namespace OpenSourceTeam6.UI.Core
         /// </summary>
         public static readonly int[] DefaultCumulativeTargetBalancesWon =
         {
-            15000,  // 1일차
-            30000,  // 2일차
-            55000,  // 3일차
-            85000,  // 4일차
-            110000, // 5일차
-            135000, // 6일차
-            160000  // 7일차
+            12000,  // 1일차
+            24000,  // 2일차
+            42000,  // 3일차
+            65000,  // 4일차
+            88000,  // 5일차
+            110000, // 6일차
+            135000  // 7일차
         };
 
         public static int ResolveCumulativeTargetBalanceForDay(int dayNumber)

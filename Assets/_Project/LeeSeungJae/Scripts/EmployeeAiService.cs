@@ -88,15 +88,30 @@ namespace EmployeeVoice
         public const string DefaultBaseUrl = "http://127.0.0.1:5127";
         private const int MaxResponseBytes = 8192;
         private const string InvalidResponse = "중계 서버 응답 형식이 올바르지 않습니다. 다시 말씀해 주세요.";
+        private const string DemoConfigurationError = "발표 PC의 DEMO_GATEWAY_URL과 DEMO_GATEWAY_TOKEN을 확인해 주세요.";
+        private const string RenderDomain = ".onrender.com";
         // Reuse sockets across scenes. In particular, never forward a local utterance through a proxy or redirect.
         private static readonly HttpClient Client = new HttpClient(new HttpClientHandler
         {
             AllowAutoRedirect = false, UseCookies = false, UseProxy = false
         }) { Timeout = Timeout.InfiniteTimeSpan };
         private readonly Uri baseUri;
+        private readonly string demoConfigurationError;
 
         public GatewayEmployeeAiService(string baseUrl)
         {
+            string demoUrl = Environment.GetEnvironmentVariable("DEMO_GATEWAY_URL");
+            if (!string.IsNullOrWhiteSpace(demoUrl) &&
+                string.Equals(baseUrl?.TrimEnd('/'), DefaultBaseUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!TryRenderOrigin(demoUrl, out _))
+                {
+                    demoConfigurationError = DemoConfigurationError;
+                    return;
+                }
+                baseUrl = demoUrl;
+            }
+
             if (Uri.TryCreate(baseUrl, UriKind.Absolute, out Uri uri) && uri.UserInfo.Length == 0 &&
                 uri.Query.Length == 0 && uri.Fragment.Length == 0 && uri.Host.Length != 0 &&
                 (uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp &&
@@ -134,11 +149,15 @@ namespace EmployeeVoice
         {
             cancellation.ThrowIfCancellationRequested();
             if (baseUri == null)
-                throw new InvalidOperationException("Gateway Base Url을 확인해 주세요. 같은 PC는 로컬 HTTP, 외부 서버는 HTTPS 주소를 사용합니다.");
+                throw new InvalidOperationException(demoConfigurationError ??
+                    "Gateway Base Url을 확인해 주세요. 같은 PC는 로컬 HTTP, 외부 서버는 HTTPS 주소를 사용합니다.");
 
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation))
             using (var request = new HttpRequestMessage(HttpMethod.Post, new Uri(baseUri, "api/v1/employee/" + operation)))
             {
+                string demoToken = ResolveDemoToken(baseUri, Environment.GetEnvironmentVariable("DEMO_GATEWAY_URL"),
+                    Environment.GetEnvironmentVariable("DEMO_GATEWAY_TOKEN"));
+                if (demoToken != null) request.Headers.Add("X-Demo-Token", demoToken);
                 deadline.CancelAfter(TimeSpan.FromSeconds(seconds));
                 request.Content = new ByteArrayContent(requestBody);
                 request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
@@ -147,6 +166,9 @@ namespace EmployeeVoice
                     using (var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false))
                     using (deadline.Token.Register(response.Dispose))
                     {
+                        // Render rejects missing or wrong credentials before reading our request ID.
+                        if (demoToken != null && response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+                            throw new InvalidOperationException("발표용 Gateway 인증에 실패했습니다. Render와 발표 PC의 토큰을 확인해 주세요.");
                         if (!string.Equals(response.Content?.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase) ||
                             response.Content.Headers.ContentLength > MaxResponseBytes)
                             throw new InvalidOperationException(InvalidResponse);
@@ -184,6 +206,27 @@ namespace EmployeeVoice
                     throw new InvalidOperationException(InvalidResponse);
                 }
             }
+        }
+
+        private static bool IsRenderHost(Uri uri) =>
+            uri.IdnHost.TrimEnd('.').EndsWith(RenderDomain, StringComparison.OrdinalIgnoreCase);
+
+        private static bool TryRenderOrigin(string url, out Uri uri) =>
+            Uri.TryCreate(url, UriKind.Absolute, out uri) && IsRenderHost(uri) &&
+            uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && uri.AbsolutePath == "/" &&
+            uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0 &&
+            !uri.IdnHost.EndsWith(".", StringComparison.Ordinal) &&
+            uri.IdnHost.IndexOf('.') == uri.IdnHost.Length - RenderDomain.Length;
+
+        internal static string ResolveDemoToken(Uri destination, string allowedUrl, string token)
+        {
+            if (!IsRenderHost(destination)) return null;
+            if (!TryRenderOrigin(destination.AbsoluteUri, out _) ||
+                !TryRenderOrigin(allowedUrl, out Uri allowed) ||
+                !string.Equals(destination.IdnHost, allowed.IdnHost, StringComparison.OrdinalIgnoreCase) ||
+                token == null || token.Length != 64 || !token.All(Uri.IsHexDigit))
+                throw new InvalidOperationException(DemoConfigurationError);
+            return token;
         }
 
         private static async Task<ReadOnlyMemory<byte>> ReadBodyAsync(HttpContent content, CancellationToken cancellation)

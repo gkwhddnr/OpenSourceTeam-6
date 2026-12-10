@@ -26,6 +26,7 @@ namespace OpenSourceTeam6.UI.Unity
         [SerializeField] private Text confirmNextDayButtonLabel;
 
         private IStoreAudioPlayer audioPlayer;
+        private ScrollRect infoScrollRect;
         private EmployeePersonaSetupData currentPersona;
         private DaySettlementResult currentDayResult;
         private EmployeeHudSnapshot currentEmployeeSnapshot;
@@ -106,10 +107,10 @@ namespace OpenSourceTeam6.UI.Unity
             if (resumeInfoBodyText != null)
             {
                 resumeInfoBodyText.text =
-                    $"[ 채용 이력서 기재 사항 ]\n" +
-                    $"• 성  명 :  {persona.EmployeeName}\n" +
-                    $"• 입력 성격 :  \"{persona.PersonalityTraits}\"\n" +
-                    $"• 면접 심사평 :  {evalSummary}";
+                    $"[ 알바 기본 정보 ]\n" +
+                    $"• 성명 :  {persona.EmployeeName}   |   기준 일급 :  {baseDailyWage:N0}원\n" +
+                    $"• 성격 :  \"{persona.PersonalityTraits}\"\n" +
+                    $"• 심사평 :  {evalSummary}";
             }
 
             int currentWage = persona.HourlyWageWon > 0 ? persona.HourlyWageWon : EmployeePersonaPresets.DefaultHourlyWageWon;
@@ -117,9 +118,6 @@ namespace OpenSourceTeam6.UI.Unity
             int stressInt = Mathf.RoundToInt(employeeSnapshot.Stress);
             int fatigueInt = Mathf.RoundToInt(employeeSnapshot.Fatigue);
             int loyaltyInt = Mathf.RoundToInt(employeeSnapshot.Loyalty);
-            int diligenceInt = Mathf.RoundToInt(persona.Profile.Diligence);
-            int lazinessInt = Mathf.RoundToInt(persona.Profile.Laziness);
-            string profitSign = dayResult.NetProfitWon >= 0 ? "+" : "";
 
             if (statusAndAssetBodyText != null)
             {
@@ -127,11 +125,10 @@ namespace OpenSourceTeam6.UI.Unity
                     ? $"{dayResult.StartingBalanceWon:N0}원 (적자)"
                     : $"{dayResult.StartingBalanceWon:N0}원";
                 statusAndAssetBodyText.text =
-                    $"[ 당일 정산 재화 및 알바 상태 수치 ]\n" +
-                    $"• 전일 이월 {carryText}  +  당일 매출 +{dayResult.FinalSalesRevenueWon:N0}원  =  정산 전 보유 재화 {dayResult.FinalBalanceWon:N0}원\n" +
-                    $"• 현재 기준 일급 :  {dailyWageCost:N0}원  (아래 선택 일급이 보유 재화에서 차감되어 {dayResult.DayNumber + 1}일차로 이월 · 적자 허용)\n" +
-                    $"• 현재 감정 수치 :  스트레스 {stressInt}/100   |   피로도 {fatigueInt}/100   |   충성도 {loyaltyInt}/100\n" +
-                    $"• 세부 능력 배율 :  성실도 {diligenceInt}  ·  게으름 {lazinessInt}  ·  스트레스×{persona.Profile.WorkStressMultiplier:F2}  ·  피로×{persona.Profile.WorkFatigueMultiplier:F2}  ·  급여민감도×{persona.Profile.WageSensitivityMultiplier:F2}";
+                    $"[ 오늘 정산 및 알바 상태 ]\n" +
+                    $"• 전일 {carryText} + 당일 매출 +{dayResult.FinalSalesRevenueWon:N0}원 = 보유 {dayResult.FinalBalanceWon:N0}원\n" +
+                    $"• 현재 일급 :  {dailyWageCost:N0}원  (차감 후 {dayResult.DayNumber + 1}일차 이월 · 적자 허용)\n" +
+                    $"• 알바 상태 :  스트레스 {stressInt}/100  |  피로도 {fatigueInt}/100  |  충성도 {loyaltyInt}/100";
             }
 
             if (conditionAdviceText != null)
@@ -166,6 +163,13 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             RefreshSelectionPreview();
+
+            Canvas.ForceUpdateCanvases();
+            if (infoScrollRect != null)
+            {
+                infoScrollRect.StopMovement();
+                infoScrollRect.verticalNormalizedPosition = 1f;
+            }
         }
 
         private void HandleWageCutClicked()
@@ -306,8 +310,8 @@ namespace OpenSourceTeam6.UI.Unity
             if (wagePreviewText != null)
             {
                 string optLabel = selectedOption == WageAdjustmentOption.Cut
-                    ? "[일급 내리기 (-10%) 선택]"
-                    : (selectedOption == WageAdjustmentOption.Raise ? "[일급 올리기 (+10%) 선택]" : "[일급 유지 (동결) 선택]");
+                    ? "[일급 -10%]"
+                    : (selectedOption == WageAdjustmentOption.Raise ? "[일급 +10%]" : "[일급 동결]");
                 string sSign = stressDelta >= 0 ? "+" : "";
                 string lSign = loyaltyDelta >= 0 ? "+" : "";
                 int projectedCarryWon = currentDayResult.FinalBalanceWon - nextDailyCost;
@@ -316,8 +320,8 @@ namespace OpenSourceTeam6.UI.Unity
                     : $"{projectedCarryWon:N0}원";
 
                 wagePreviewText.text =
-                    $"▶ {optLabel}  정산 일급 -{nextDailyCost:N0}원  →  {currentDayResult.DayNumber + 1}일차 이월 재화: {carryLabel}\n" +
-                    $"   예상 내일 시작 스트레스: {Mathf.RoundToInt(nextStress)} ({sSign}{stressDelta})   |   예상 충성도: {Mathf.RoundToInt(nextLoyalty)} ({lSign}{loyaltyDelta})";
+                    $"▶ {optLabel}  일급 -{nextDailyCost:N0}원  →  {currentDayResult.DayNumber + 1}일차 이월 {carryLabel}\n" +
+                    $"예상 스트레스 {Mathf.RoundToInt(nextStress)} ({sSign}{stressDelta})   |   예상 충성도 {Mathf.RoundToInt(nextLoyalty)} ({lSign}{loyaltyDelta})";
             }
         }
 
@@ -345,8 +349,14 @@ namespace OpenSourceTeam6.UI.Unity
                 panelRoot = gameObject;
             }
 
-            Transform upgradedContent = panelRoot.transform.Find("EmployeeSettlementPaper/PaperContentArea/PaperContent2x");
-            if (upgradedContent != null && headerTitleText != null && resumeInfoBodyText != null && wageFreezeButton != null && resumeInfoBodyText.fontSize >= 36)
+            Transform upgradedScroll = panelRoot.transform.Find("EmployeeSettlementPaper/PaperContentArea/PaperContent2x/EmployeeInfoScrollView");
+            if (upgradedScroll != null &&
+                infoScrollRect != null &&
+                headerTitleText != null &&
+                resumeInfoBodyText != null &&
+                wageFreezeButton != null &&
+                resumeInfoBodyText.fontSize >= 38 &&
+                (fallbackFont == null || resumeInfoBodyText.font == fallbackFont))
             {
                 return;
             }
@@ -434,7 +444,7 @@ namespace OpenSourceTeam6.UI.Unity
                 content2x.transform,
                 font,
                 "일일 마감  ·  스태프 근무 평가 및 급여 정산표",
-                32,
+                34,
                 FontStyle.Normal,
                 inkSecondary,
                 TextAnchor.MiddleCenter);
@@ -445,71 +455,149 @@ namespace OpenSourceTeam6.UI.Unity
                 content2x.transform,
                 font,
                 "[ 1일차 마감  ·  알바 이력서 및 일급 정산 ]",
-                48,
+                50,
                 FontStyle.Normal,
                 inkPrimary,
                 TextAnchor.MiddleCenter);
-            SetRect(headerTitleText.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -48f), new Vector2(0f, 72f));
+            SetRect(headerTitleText.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -48f), new Vector2(0f, 70f));
 
-            CreateRuntimeRule("HeaderRuleBold", content2x.transform, -126f, 4.5f, new Color(0.18f, 0.16f, 0.15f, 0.78f));
-            CreateRuntimeRule("HeaderRuleThin", content2x.transform, -134f, 2f, inkRule);
+            CreateRuntimeRule("HeaderRuleBold", content2x.transform, -124f, 4.5f, new Color(0.18f, 0.16f, 0.15f, 0.78f));
+            CreateRuntimeRule("HeaderRuleThin", content2x.transform, -132f, 2f, inkRule);
+
+            // 상단 정보 영역 (이력서 · 오늘 정산/상태 · 컨디션 권고) 자동 높이 스크롤 뷰
+            GameObject scrollObj = new GameObject("EmployeeInfoScrollView", typeof(RectTransform), typeof(Image), typeof(ScrollRect));
+            scrollObj.transform.SetParent(content2x.transform, false);
+            SetRect(scrollObj.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -142f), new Vector2(0f, 776f));
+            Image scrollHitImg = scrollObj.GetComponent<Image>();
+            scrollHitImg.color = new Color(0f, 0f, 0f, 0f);
+            scrollHitImg.raycastTarget = true;
+
+            GameObject viewportObj = new GameObject("Viewport", typeof(RectTransform), typeof(Image), typeof(RectMask2D));
+            viewportObj.transform.SetParent(scrollObj.transform, false);
+            RectTransform viewportRt = viewportObj.GetComponent<RectTransform>();
+            viewportRt.anchorMin = Vector2.zero;
+            viewportRt.anchorMax = Vector2.one;
+            viewportRt.pivot = new Vector2(0.5f, 1f);
+            viewportRt.offsetMin = Vector2.zero;
+            viewportRt.offsetMax = new Vector2(-22f, 0f);
+            Image viewportImg = viewportObj.GetComponent<Image>();
+            viewportImg.color = new Color(0f, 0f, 0f, 0f);
+            viewportImg.raycastTarget = true;
+
+            GameObject scrollContentObj = new GameObject("ScrollContent", typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(ContentSizeFitter));
+            scrollContentObj.transform.SetParent(viewportObj.transform, false);
+            RectTransform scrollContentRt = scrollContentObj.GetComponent<RectTransform>();
+            SetRect(scrollContentRt, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), Vector2.zero, Vector2.zero);
+            VerticalLayoutGroup contentLayout = scrollContentObj.GetComponent<VerticalLayoutGroup>();
+            contentLayout.padding = new RectOffset(2, 6, 6, 10);
+            contentLayout.spacing = 16f;
+            contentLayout.childAlignment = TextAnchor.UpperLeft;
+            contentLayout.childControlWidth = true;
+            contentLayout.childControlHeight = true;
+            contentLayout.childForceExpandWidth = true;
+            contentLayout.childForceExpandHeight = false;
+            ContentSizeFitter contentFitter = scrollContentObj.GetComponent<ContentSizeFitter>();
+            contentFitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
+            contentFitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            GameObject sbObj = new GameObject("ScrollbarVertical", typeof(RectTransform), typeof(Image), typeof(Scrollbar));
+            sbObj.transform.SetParent(scrollObj.transform, false);
+            SetRect(sbObj.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(1f, 0.5f), new Vector2(-2f, 0f), new Vector2(14f, 0f));
+            sbObj.GetComponent<Image>().color = new Color(0.24f, 0.20f, 0.16f, 0.14f);
+
+            GameObject slideObj = new GameObject("SlidingArea", typeof(RectTransform));
+            slideObj.transform.SetParent(sbObj.transform, false);
+            RectTransform slideRt = slideObj.GetComponent<RectTransform>();
+            slideRt.anchorMin = Vector2.zero;
+            slideRt.anchorMax = Vector2.one;
+            slideRt.offsetMin = new Vector2(2f, 4f);
+            slideRt.offsetMax = new Vector2(-2f, -4f);
+
+            GameObject handleObj = new GameObject("Handle", typeof(RectTransform), typeof(Image));
+            handleObj.transform.SetParent(slideObj.transform, false);
+            RectTransform handleRt = handleObj.GetComponent<RectTransform>();
+            handleRt.anchorMin = Vector2.zero;
+            handleRt.anchorMax = Vector2.one;
+            handleRt.offsetMin = Vector2.zero;
+            handleRt.offsetMax = Vector2.zero;
+            Image handleImg = handleObj.GetComponent<Image>();
+            handleImg.color = new Color(0.28f, 0.21f, 0.15f, 0.60f);
+
+            Scrollbar sb = sbObj.GetComponent<Scrollbar>();
+            sb.direction = Scrollbar.Direction.BottomToTop;
+            sb.handleRect = handleRt;
+            sb.targetGraphic = handleImg;
+            Navigation sbNav = sb.navigation;
+            sbNav.mode = Navigation.Mode.None;
+            sb.navigation = sbNav;
+
+            infoScrollRect = scrollObj.GetComponent<ScrollRect>();
+            infoScrollRect.viewport = viewportRt;
+            infoScrollRect.content = scrollContentRt;
+            infoScrollRect.horizontal = false;
+            infoScrollRect.vertical = true;
+            infoScrollRect.movementType = ScrollRect.MovementType.Clamped;
+            infoScrollRect.inertia = true;
+            infoScrollRect.scrollSensitivity = 36f;
+            infoScrollRect.verticalScrollbar = sb;
+            infoScrollRect.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
 
             // 1. 이력서 기재 내용 박스
-            GameObject resumeBox = CreateRuntimeBox("ResumeInfoBox", content2x.transform, boxBg);
-            SetRect(resumeBox.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -150f), new Vector2(0f, 300f));
-            resumeInfoBodyText = CreateRuntimeText("ResumeInfoBodyText", resumeBox.transform, font, "", 36, FontStyle.Normal, inkPrimary, TextAnchor.UpperLeft);
+            GameObject resumeBox = CreateRuntimeBox("ResumeInfoBox", scrollContentObj.transform, boxBg);
+            ConfigureAutoHeightContainer(resumeBox, 24, 24, 18, 18);
+            resumeInfoBodyText = CreateRuntimeText("ResumeInfoBodyText", resumeBox.transform, font, "", 40, FontStyle.Normal, inkPrimary, TextAnchor.UpperLeft);
             resumeInfoBodyText.lineSpacing = 1.18f;
-            SetRect(resumeInfoBodyText.rectTransform, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(-44f, -32f));
 
-            // 2. 당일 정산 자산 & 알바 감정/능력 수치 박스
-            GameObject statusBox = CreateRuntimeBox("StatusAndAssetBox", content2x.transform, boxBg);
-            SetRect(statusBox.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -464f), new Vector2(0f, 380f));
-            statusAndAssetBodyText = CreateRuntimeText("StatusAndAssetBodyText", statusBox.transform, font, "", 35, FontStyle.Normal, inkPrimary, TextAnchor.UpperLeft);
+            // 2. 당일 정산 자산 & 알바 상태 박스
+            GameObject statusBox = CreateRuntimeBox("StatusAndAssetBox", scrollContentObj.transform, boxBg);
+            ConfigureAutoHeightContainer(statusBox, 24, 24, 18, 18);
+            statusAndAssetBodyText = CreateRuntimeText("StatusAndAssetBodyText", statusBox.transform, font, "", 40, FontStyle.Normal, inkPrimary, TextAnchor.UpperLeft);
             statusAndAssetBodyText.lineSpacing = 1.20f;
-            SetRect(statusAndAssetBodyText.rectTransform, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(-44f, -32f));
 
             // 3. 컨디션 권고 문구
-            conditionAdviceText = CreateRuntimeText("ConditionAdviceText", content2x.transform, font, "", 33, FontStyle.Normal, inkAccent, TextAnchor.MiddleLeft);
-            conditionAdviceText.lineSpacing = 1.15f;
-            SetRect(conditionAdviceText.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -854f), new Vector2(-12f, 96f));
+            GameObject adviceBox = new GameObject("ConditionAdviceBox", typeof(RectTransform));
+            adviceBox.transform.SetParent(scrollContentObj.transform, false);
+            ConfigureAutoHeightContainer(adviceBox, 8, 8, 4, 4);
+            conditionAdviceText = CreateRuntimeText("ConditionAdviceText", adviceBox.transform, font, "", 36, FontStyle.Normal, inkAccent, TextAnchor.UpperLeft);
+            conditionAdviceText.lineSpacing = 1.16f;
 
-            CreateRuntimeRule("MidSectionRule", content2x.transform, -960f, 2f, inkRule);
+            CreateRuntimeRule("MidSectionRule", content2x.transform, -930f, 2f, inkRule);
 
-            // 4. 하단 일급 조정 선택 타이틀 & 3버튼 (일급 내리기 / 일급 유지 / 일급 올리기)
+            // 4. 하단 일급 조정 선택 타이틀 & 3버튼 (내리기 / 유지 / 올리기)
             Text wageSectionTitle = CreateRuntimeText(
                 "WageSectionTitle",
                 content2x.transform,
                 font,
-                "내일 적용할 알바 일급 선택  (스트레스 · 충성도 · 하루 인건비 연동)",
-                35,
+                "내일 적용할 알바 일급 선택",
+                38,
                 FontStyle.Normal,
                 inkPrimary,
                 TextAnchor.MiddleLeft);
-            SetRect(wageSectionTitle.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -974f), new Vector2(0f, 50f));
+            SetRect(wageSectionTitle.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -942f), new Vector2(0f, 48f));
 
-            wageCutButton = CreateRuntimeButton("WageCutButton", content2x.transform, font, "일급 내리기 (-10%)", 37);
-            SetRect(wageCutButton.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -1034f), new Vector2(338f, 104f));
+            wageCutButton = CreateRuntimeButton("WageCutButton", content2x.transform, font, "내리기 (-10%)", 36, singleLineLabel: true);
+            SetRect(wageCutButton.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -1000f), new Vector2(338f, 92f));
 
-            wageFreezeButton = CreateRuntimeButton("WageFreezeButton", content2x.transform, font, "일급 유지 (동결)", 37);
-            SetRect(wageFreezeButton.GetComponent<RectTransform>(), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -1034f), new Vector2(338f, 104f));
+            wageFreezeButton = CreateRuntimeButton("WageFreezeButton", content2x.transform, font, "유지 (동결)", 36, singleLineLabel: true);
+            SetRect(wageFreezeButton.GetComponent<RectTransform>(), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -1000f), new Vector2(338f, 92f));
 
-            wageRaiseButton = CreateRuntimeButton("WageRaiseButton", content2x.transform, font, "일급 올리기 (+10%)", 37);
-            SetRect(wageRaiseButton.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(0f, -1034f), new Vector2(338f, 104f));
+            wageRaiseButton = CreateRuntimeButton("WageRaiseButton", content2x.transform, font, "올리기 (+10%)", 36, singleLineLabel: true);
+            SetRect(wageRaiseButton.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(0f, -1000f), new Vector2(338f, 92f));
 
             // 5. 선택 결과 미리보기 박스
             GameObject previewBox = CreateRuntimeBox("WagePreviewBox", content2x.transform, new Color(0.92f, 0.95f, 0.92f, 0.92f));
-            SetRect(previewBox.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -1152f), new Vector2(0f, 160f));
-            wagePreviewText = CreateRuntimeText("WagePreviewText", previewBox.transform, font, "", 35, FontStyle.Normal, inkAccent, TextAnchor.MiddleCenter);
-            wagePreviewText.lineSpacing = 1.20f;
-            SetRect(wagePreviewText.rectTransform, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(-32f, -20f));
+            SetRect(previewBox.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -1106f), new Vector2(0f, 242f));
+            wagePreviewText = CreateRuntimeText("WagePreviewText", previewBox.transform, font, "", 36, FontStyle.Normal, inkAccent, TextAnchor.MiddleCenter);
+            wagePreviewText.lineSpacing = 1.24f;
+            SetRect(wagePreviewText.rectTransform, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(-28f, -16f));
 
             // 6. 최하단 정산 확정 및 다음 일차 시작 버튼
-            confirmNextDayButton = CreateRuntimeButton("ConfirmWageNextDayButton", content2x.transform, font, "일급 정산 확정  ·  2일차 영업 시작  →", 43);
+            confirmNextDayButton = CreateRuntimeButton("ConfirmWageNextDayButton", content2x.transform, font, "일급 정산 확정  ·  2일차 영업 시작  →", 44);
             Image confirmImg = confirmNextDayButton.GetComponent<Image>();
             if (confirmImg != null) confirmImg.color = new Color(0.14f, 0.42f, 0.37f, 0.98f);
             confirmNextDayButtonLabel = confirmNextDayButton.GetComponentInChildren<Text>(true);
             if (confirmNextDayButtonLabel != null) confirmNextDayButtonLabel.color = Color.white;
-            SetRect(confirmNextDayButton.GetComponent<RectTransform>(), new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 18f), new Vector2(0f, 128f));
+            SetRect(confirmNextDayButton.GetComponent<RectTransform>(), new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 18f), new Vector2(0f, 126f));
         }
 
         private static void CreateRuntimeRule(string name, Transform parent, float topOffsetY, float thickness, Color color)
@@ -558,11 +646,31 @@ namespace OpenSourceTeam6.UI.Unity
             return txt;
         }
 
-        private static Button CreateRuntimeButton(string name, Transform parent, Font font, string label, int fontSize)
+        private static void ConfigureAutoHeightContainer(GameObject go, int padLeft, int padRight, int padTop, int padBottom)
+        {
+            VerticalLayoutGroup layout = go.AddComponent<VerticalLayoutGroup>();
+            layout.padding = new RectOffset(padLeft, padRight, padTop, padBottom);
+            layout.spacing = 0f;
+            layout.childAlignment = TextAnchor.UpperLeft;
+            layout.childControlWidth = true;
+            layout.childControlHeight = true;
+            layout.childForceExpandWidth = true;
+            layout.childForceExpandHeight = false;
+
+            ContentSizeFitter fitter = go.AddComponent<ContentSizeFitter>();
+            fitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
+            fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+        }
+
+        private static Button CreateRuntimeButton(string name, Transform parent, Font font, string label, int fontSize, bool singleLineLabel = false)
         {
             GameObject go = CreateRuntimeBox(name, parent, new Color(0.90f, 0.87f, 0.80f, 0.96f));
             Button btn = go.AddComponent<Button>();
             Text txt = CreateRuntimeText("Label", go.transform, font, label, fontSize, FontStyle.Normal, new Color(0.15f, 0.14f, 0.12f, 1f), TextAnchor.MiddleCenter);
+            if (singleLineLabel)
+            {
+                txt.horizontalOverflow = HorizontalWrapMode.Overflow;
+            }
             SetRect(txt.rectTransform, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             return btn;
         }

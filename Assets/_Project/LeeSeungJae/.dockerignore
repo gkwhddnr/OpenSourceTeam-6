@@ -1,0 +1,4 @@
+**
+!Server~/Gateway/Gateway.csproj
+!Server~/Gateway/*.cs
+!Server~/Gateway/appsettings.json

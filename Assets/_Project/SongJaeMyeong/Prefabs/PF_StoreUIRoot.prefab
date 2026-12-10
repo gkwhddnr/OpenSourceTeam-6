@@ -8757,7 +8757,7 @@ MonoBehaviour:
   settlementSettings:
     DayDurationSeconds: 120
     StartingBalanceWon: 0
-    TargetBalanceWon: 15000
+    TargetBalanceWon: 12000
     TargetSalesRevenueWon: 0
     CheckoutWonPerEffectiveSecond: 1000
     RestockWonPerEffectiveSecond: 650
@@ -8770,13 +8770,13 @@ MonoBehaviour:
     UseActualItemSalesOnly: 1
   useActualItemSalesOnly: 1
   dailyTargetBalancesWon:
-  - 15000
-  - 30000
-  - 55000
-  - 85000
+  - 12000
+  - 24000
+  - 42000
+  - 65000
+  - 88000
   - 110000
   - 135000
-  - 160000
   transitionFadeOutSeconds: 0.45
   transitionFadeHoldSeconds: 0.12
   transitionFadeInSeconds: 0.55

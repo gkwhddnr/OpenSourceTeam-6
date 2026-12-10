@@ -2085,7 +2085,7 @@ namespace OpenSourceTeam6.UI.Editor
                 new Vector2(1f, 1f),
                 new Vector2(1f, 1f),
                 new Vector2(-24f, -14f),
-                new Vector2(496f, 380f),
+                new Vector2(544f, 434f),
                 tiltDegrees: -1.8f,
                 tintColor: new Color(1f, 0.99f, 0.96f, 1f),
                 out Transform empContent,
@@ -2094,31 +2094,31 @@ namespace OpenSourceTeam6.UI.Editor
                 sidePad: 48f,
                 contentSupersample: 2f);
 
-            Text empHeader = CreatePaperText("EmployeeHeaderText", empContent, paperFont, "김민수  ·  성격: 성실함", 40, FontStyle.Normal, inkPrimary, TextAnchor.UpperLeft);
-            empHeader.lineSpacing = 1.15f;
-            SetRect(empHeader.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, 0f), new Vector2(0f, 102f));
+            Text empHeader = CreatePaperText("EmployeeHeaderText", empContent, uiFont, "김민수  ·  성격: 성실함", 40, FontStyle.Normal, inkPrimary, TextAnchor.UpperLeft);
+            empHeader.lineSpacing = 1.14f;
+            SetRect(empHeader.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, 0f), new Vector2(0f, 128f));
 
-            Text roleText = CreatePaperText("CurrentRoleText", empContent, paperFont, "현재 업무: 기본 대기 (IDLE)", 36, FontStyle.Normal, inkSecondary, TextAnchor.MiddleLeft);
-            SetRect(roleText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -110f), new Vector2(548f, 60f));
+            Text roleText = CreatePaperText("CurrentRoleText", empContent, uiFont, "현재 업무: 기본 대기 (IDLE)", 38, FontStyle.Normal, inkSecondary, TextAnchor.MiddleLeft);
+            SetRect(roleText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -140f), new Vector2(600f, 60f));
 
             GameObject moveBadgeObj = CreateFlatRect("MoveBadge", empContent, new Color(0.26f, 0.33f, 0.42f, 0.94f), smoothRectSprite);
-            SetRect(moveBadgeObj.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(0f, -110f), new Vector2(216f, 60f));
-            Text moveBadgeTxt = CreatePaperText("MoveBadgeText", moveBadgeObj.transform, paperFont, "위치 대기", 34, FontStyle.Normal, Color.white, TextAnchor.MiddleCenter);
+            SetRect(moveBadgeObj.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(0f, -140f), new Vector2(224f, 60f));
+            Text moveBadgeTxt = CreatePaperText("MoveBadgeText", moveBadgeObj.transform, uiFont, "위치 대기", 36, FontStyle.Normal, Color.white, TextAnchor.MiddleCenter);
             StretchFull(moveBadgeTxt.rectTransform);
 
-            CreatePaperRule("EmpNoteRule", empContent, smoothRectSprite, -184f, 6f, inkRule);
+            CreatePaperRule("EmpNoteRule", empContent, smoothRectSprite, -214f, 6f, inkRule);
 
             Image stressFill;
             Text stressVal;
-            BuildStatRow(empContent, paperFont, smoothRectSprite, "스트레스", -216f, new Color(0.18f, 0.68f, 0.44f, 1f), "25 (안정)", out stressFill, out stressVal);
+            BuildStatRow(empContent, uiFont, smoothRectSprite, "스트레스", -246f, new Color(0.18f, 0.68f, 0.44f, 1f), "25 (안정)", out stressFill, out stressVal);
 
             Image fatigueFill;
             Text fatigueVal;
-            BuildStatRow(empContent, paperFont, smoothRectSprite, "피로도", -312f, new Color(0.88f, 0.50f, 0.16f, 1f), "15", out fatigueFill, out fatigueVal);
+            BuildStatRow(empContent, uiFont, smoothRectSprite, "피로도", -342f, new Color(0.88f, 0.50f, 0.16f, 1f), "15", out fatigueFill, out fatigueVal);
 
             Image loyaltyFill;
             Text loyaltyVal;
-            BuildStatRow(empContent, paperFont, smoothRectSprite, "충성도", -408f, new Color(0.20f, 0.52f, 0.86f, 1f), "70", out loyaltyFill, out loyaltyVal);
+            BuildStatRow(empContent, uiFont, smoothRectSprite, "충성도", -438f, new Color(0.20f, 0.52f, 0.86f, 1f), "70", out loyaltyFill, out loyaltyVal);
 
             // 4. 하단 중앙 음성 인식 · 안내 도크 (수평 다크 HUD + 2x 텍스트 슈퍼샘플링으로 작은 창에서도 선명하게)
             GameObject voiceDock = CreatePanel("VoiceFeedbackDock", hudObj.transform, new Color(0.07f, 0.10f, 0.16f, 0.90f), whiteSprite);
@@ -2187,11 +2187,11 @@ namespace OpenSourceTeam6.UI.Editor
             out Text valTxt)
         {
             Color inkPrimary = new Color(0.14f, 0.13f, 0.11f, 1f);
-            Text lbl = CreatePaperText(label + "_Label", parent, font, label, 40, FontStyle.Normal, inkPrimary, TextAnchor.MiddleLeft);
-            SetRect(lbl.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, topOffset), new Vector2(158f, 58f));
+            Text lbl = CreatePaperText(label + "_Label", parent, font, label, 42, FontStyle.Normal, inkPrimary, TextAnchor.MiddleLeft);
+            SetRect(lbl.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, topOffset), new Vector2(180f, 58f));
 
             GameObject track = CreateFlatRect(label + "_Track", parent, new Color(0.24f, 0.20f, 0.16f, 0.22f), sprite);
-            SetRect(track.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(168f, topOffset - 14f), new Vector2(380f, 30f));
+            SetRect(track.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(186f, topOffset - 14f), new Vector2(380f, 30f));
 
             GameObject fillObj = CreateFlatRect(label + "_Fill", track.transform, barColor, sprite);
             StretchFull(fillObj.GetComponent<RectTransform>());
@@ -2201,7 +2201,7 @@ namespace OpenSourceTeam6.UI.Editor
             fillImg.fillOrigin = (int)Image.OriginHorizontal.Left;
             fillImg.fillAmount = 0.25f;
 
-            valTxt = CreatePaperText(label + "_Value", parent, font, defaultVal, 38, FontStyle.Normal, inkPrimary, TextAnchor.MiddleRight);
+            valTxt = CreatePaperText(label + "_Value", parent, font, defaultVal, 40, FontStyle.Normal, inkPrimary, TextAnchor.MiddleRight);
             SetRect(valTxt.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(0f, topOffset), new Vector2(236f, 58f));
         }
 
@@ -2308,7 +2308,7 @@ namespace OpenSourceTeam6.UI.Editor
                 promptRoot.transform,
                 paperFont,
                 "←  [ 포스기 클릭 ]\n      영수증 출력하기",
-                64,
+                70,
                 FontStyle.Normal,
                 new Color(1f, 0.94f, 0.66f, 1f),
                 TextAnchor.MiddleLeft);
@@ -2357,12 +2357,12 @@ namespace OpenSourceTeam6.UI.Editor
             Color inkAccent = new Color(0.10f, 0.45f, 0.36f, 1f);
             Color inkRule = new Color(0.20f, 0.20f, 0.18f, 0.32f);
 
-            Text goalTxt = CreatePaperText("GoalValueText", paperCard.transform, paperFont, "목표 :  80,000원", 62, FontStyle.Normal, inkPrimary, TextAnchor.MiddleLeft);
+            Text goalTxt = CreatePaperText("GoalValueText", paperCard.transform, paperFont, "목표 :  80,000원", 64, FontStyle.Normal, inkPrimary, TextAnchor.MiddleLeft);
             SetRect(goalTxt.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -44f), new Vector2(-96f, 96f));
 
             CreatePaperRule("GoalRule", paperCard.transform, smoothSprite, -156f, 5f, inkRule);
 
-            Text currentTxt = CreatePaperText("CurrentValueText", paperCard.transform, paperFont, "현재 :  50,000원  (순이익 +0원)", 58, FontStyle.Normal, inkAccent, TextAnchor.MiddleLeft);
+            Text currentTxt = CreatePaperText("CurrentValueText", paperCard.transform, paperFont, "현재 :  50,000원  (순이익 +0원)", 60, FontStyle.Normal, inkAccent, TextAnchor.MiddleLeft);
             SetRect(currentTxt.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -180f), new Vector2(-96f, 96f));
 
             CreatePaperRule("CurrentRule", paperCard.transform, smoothSprite, -294f, 5f, inkRule);
@@ -2382,19 +2382,19 @@ namespace OpenSourceTeam6.UI.Editor
                 extraBtnObj.transform,
                 uiFont,
                 "추가정보 :  당일 매출 +0원\n↳  클릭 시 품목별 판매·재고 정산내역 출력  ▾",
-                38,
+                46,
                 FontStyle.Normal,
                 inkPrimary,
                 TextAnchor.MiddleLeft);
-            extraSummaryTxt.lineSpacing = 1.24f;
+            extraSummaryTxt.lineSpacing = 1.22f;
             SetRect(extraSummaryTxt.rectTransform, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(-48f, -16f));
 
             // 클릭 시 펼쳐지는 상세 품목별 판매·재고 영수증 내역 박스
             GameObject detailBox = CreateFlatRect("ExtraInfoDetailBox", paperCard.transform, new Color(0.94f, 0.93f, 0.88f, 0.96f), smoothSprite);
             SetRect(detailBox.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -492f), new Vector2(-84f, 736f));
 
-            Text detailBodyTxt = CreatePaperText("ExtraInfoDetailBodyText", detailBox.transform, uiFont, "상세 정산 내역 준비 중...", 32, FontStyle.Normal, inkPrimary, TextAnchor.UpperLeft);
-            detailBodyTxt.lineSpacing = 1.28f;
+            Text detailBodyTxt = CreatePaperText("ExtraInfoDetailBodyText", detailBox.transform, uiFont, "상세 정산 내역 준비 중...", 42, FontStyle.Normal, inkPrimary, TextAnchor.UpperLeft);
+            detailBodyTxt.lineSpacing = 1.24f;
             SetRect(detailBodyTxt.rectTransform, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(-48f, -40f));
             detailBox.SetActive(false);
 
@@ -2405,7 +2405,7 @@ namespace OpenSourceTeam6.UI.Editor
                 uiFont,
                 smoothSprite,
                 "다음 (2일차 영업)  →",
-                46,
+                52,
                 new Color(0.08f, 0.58f, 0.49f, 1f),
                 Color.white,
                 new Color(0.75f, 0.95f, 0.90f, 0.45f),
@@ -2415,10 +2415,10 @@ namespace OpenSourceTeam6.UI.Editor
             Text nextDayLabel = nextDayBtn.transform.Find("Fill/Label").GetComponent<Text>();
 
             // 보조 링크 2종 (엔딩 미리보기 / 메인 로비)
-            Button viewEndingBtn = CreateTransparentTextButton("ViewEndingButton", receiptInner.transform, uiFont, "엔딩 결과 바로보기", 34, new Color(0.76f, 0.82f, 0.90f, 0.88f), new Color(1f, 0.82f, 0.42f, 1f), TextAnchor.MiddleLeft);
+            Button viewEndingBtn = CreateTransparentTextButton("ViewEndingButton", receiptInner.transform, uiFont, "엔딩 결과 바로보기", 40, new Color(0.76f, 0.82f, 0.90f, 0.88f), new Color(1f, 0.82f, 0.42f, 1f), TextAnchor.MiddleLeft);
             SetRect(viewEndingBtn.GetComponent<RectTransform>(), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(20f, 10f), new Vector2(460f, 66f));
 
-            Button returnLobbyBtn = CreateTransparentTextButton("ReturnLobbyButton", receiptInner.transform, uiFont, "메인 로비로 이동", 34, new Color(0.76f, 0.82f, 0.90f, 0.88f), new Color(1f, 0.62f, 0.62f, 1f), TextAnchor.MiddleRight);
+            Button returnLobbyBtn = CreateTransparentTextButton("ReturnLobbyButton", receiptInner.transform, uiFont, "메인 로비로 이동", 40, new Color(0.76f, 0.82f, 0.90f, 0.88f), new Color(1f, 0.62f, 0.62f, 1f), TextAnchor.MiddleRight);
             SetRect(returnLobbyBtn.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-20f, 10f), new Vector2(460f, 66f));
 
             receiptRoot.SetActive(false);
@@ -3138,8 +3138,8 @@ namespace OpenSourceTeam6.UI.Editor
                 new Vector2(1f, 0f),
                 new Vector2(1f, 0f),
                 new Vector2(1f, 0f),
-                new Vector2(-18f, 18f),
-                new Vector2(426f, 286f),
+                new Vector2(-18f, 48f),
+                new Vector2(496f, 336f),
                 tiltDegrees: -1.8f,
                 tintColor: new Color(1f, 0.99f, 0.96f, 1f),
                 out Transform hintContent,
@@ -3152,18 +3152,17 @@ namespace OpenSourceTeam6.UI.Editor
             Text hintTxt = CreatePaperText(
                 "ShortcutText",
                 hintContent,
-                paperFont,
-                "[조작 가이드 · 음성/LLM 연동]\n" +
-                "• WASD : 이동 · E : 포스기 결제 / 메뉴얼\n" +
-                "• V : 실제 음성 지시 · Tab : 명령창\n" +
-                "• Q : 매장 지도 · G : 상태창 · H : 대화기록\n" +
-                "• 좌클릭 : 이동 위치 지정 · P/Esc : 정지\n" +
-                "• F6 : 정산 · F7 : +4시간 · F8 : 비 날씨",
-                32,
+                ResolvePrimaryUiFont(),
+                "[조작 가이드 · 음성/명령]\n" +
+                "• WASD : 이동 · E : 결제 / 안내 / 메뉴얼\n" +
+                "• V : 음성 지시 · Tab : 텍스트 명령\n" +
+                "• Q : 매장 지도 · G : 알바 메모 · H : 대화\n" +
+                "• 좌클릭 : 이동 지정 · P / Esc : 일시정지",
+                42,
                 FontStyle.Normal,
                 new Color(0.16f, 0.14f, 0.12f, 1f),
                 TextAnchor.UpperLeft);
-            hintTxt.lineSpacing = 1.28f;
+            hintTxt.lineSpacing = 1.24f;
             hintTxt.raycastTarget = false;
             StretchFull(hintTxt.rectTransform);
 

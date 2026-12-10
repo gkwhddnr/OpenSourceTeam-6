@@ -109,6 +109,7 @@ namespace OpenSourceTeam6.UI.Unity
         private static readonly Color BannerSystemErrorColor = new Color(0.48f, 0.26f, 0.12f, 0.96f);
 
         private bool hasSanitizedLegacyVoiceGuides;
+        private bool hasUpgradedEmployeeCardTypography;
 
         private void OnEnable()
         {
@@ -166,6 +167,7 @@ namespace OpenSourceTeam6.UI.Unity
                 SanitizeLegacyVoiceKeyGuidesOnce();
                 EnsureCollapsibleNoteWidgets();
                 EnsureCollapsibleStoreMapWidgets();
+                UpgradeEmployeeCardTypographyOnce();
                 ApplyEmployeeCardFoldState();
                 ApplyStoreMapFoldState();
                 EnsureDockChatHistoryWidgets();
@@ -850,8 +852,8 @@ namespace OpenSourceTeam6.UI.Unity
                     hintRt.sizeDelta = postItContent != null ? new Vector2(240f, 54f) : new Vector2(120f, 28f);
 
                     Text hintText = expandedCollapseHintRoot.GetComponent<Text>();
-                    hintText.font = uiFont;
-                    hintText.fontSize = postItContent != null ? 34 : 17;
+                    hintText.font = ResolveDockUiFont();
+                    hintText.fontSize = postItContent != null ? 40 : 20;
                     hintText.fontStyle = FontStyle.Normal;
                     hintText.color = new Color(0.24f, 0.20f, 0.16f, 0.88f);
                     hintText.alignment = TextAnchor.MiddleRight;
@@ -1418,6 +1420,112 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             return ResolveUiFont();
+        }
+
+        private void UpgradeEmployeeCardTypographyOnce()
+        {
+            if (hasUpgradedEmployeeCardTypography) return;
+            hasUpgradedEmployeeCardTypography = true;
+
+            if (employeeStatusCardRoot == null) return;
+
+            Font readableFont = ResolveDockUiFont();
+            RectTransform cardRt = employeeStatusCardRoot.GetComponent<RectTransform>();
+            if (cardRt != null && (cardRt.sizeDelta.x < 542f || cardRt.sizeDelta.y < 432f))
+            {
+                cardRt.sizeDelta = new Vector2(544f, 434f);
+            }
+
+            Transform postItContent = employeeStatusCardRoot.transform.Find("PostItContent");
+            if (postItContent is RectTransform contentRt && (contentRt.sizeDelta.x < 894f || contentRt.sizeDelta.y < 674f))
+            {
+                contentRt.sizeDelta = new Vector2(896f, 676f);
+            }
+
+            Text[] cardTexts = employeeStatusCardRoot.GetComponentsInChildren<Text>(true);
+            for (int i = 0; i < cardTexts.Length; i++)
+            {
+                Text t = cardTexts[i];
+                if (t == null) continue;
+                if (readableFont != null)
+                {
+                    t.font = readableFont;
+                }
+            }
+
+            if (employeeHeaderText != null)
+            {
+                employeeHeaderText.fontSize = 40;
+                employeeHeaderText.lineSpacing = 1.14f;
+                employeeHeaderText.rectTransform.anchoredPosition = Vector2.zero;
+                employeeHeaderText.rectTransform.sizeDelta = new Vector2(0f, 128f);
+            }
+
+            if (currentRoleText != null)
+            {
+                currentRoleText.fontSize = 38;
+                currentRoleText.rectTransform.anchoredPosition = new Vector2(0f, -140f);
+                currentRoleText.rectTransform.sizeDelta = new Vector2(600f, 60f);
+            }
+
+            if (moveBadgeText != null)
+            {
+                moveBadgeText.fontSize = 36;
+            }
+
+            if (stressValueText != null) stressValueText.fontSize = 40;
+            if (fatigueValueText != null) fatigueValueText.fontSize = 40;
+            if (loyaltyValueText != null) loyaltyValueText.fontSize = 40;
+
+            if (postItContent != null)
+            {
+                Transform moveBadgeTr = postItContent.Find("MoveBadge");
+                if (moveBadgeTr is RectTransform moveBadgeRt)
+                {
+                    moveBadgeRt.anchoredPosition = new Vector2(0f, -140f);
+                    moveBadgeRt.sizeDelta = new Vector2(224f, 60f);
+                }
+
+                Transform ruleTr = postItContent.Find("EmpNoteRule");
+                if (ruleTr is RectTransform ruleRt)
+                {
+                    ruleRt.anchoredPosition = new Vector2(0f, -214f);
+                }
+
+                string[] statPrefixes = { "스트레스", "피로도", "충성도" };
+                float[] rowY = { -246f, -342f, -438f };
+                for (int i = 0; i < statPrefixes.Length; i++)
+                {
+                    Transform lblTr = postItContent.Find(statPrefixes[i] + "_Label");
+                    if (lblTr != null && lblTr.TryGetComponent(out Text lblTxt))
+                    {
+                        lblTxt.fontSize = 42;
+                        RectTransform lblRt = lblTxt.rectTransform;
+                        lblRt.anchoredPosition = new Vector2(0f, rowY[i]);
+                        lblRt.sizeDelta = new Vector2(180f, 58f);
+                    }
+
+                    Transform trackTr = postItContent.Find(statPrefixes[i] + "_Track");
+                    if (trackTr is RectTransform trackRt)
+                    {
+                        trackRt.anchoredPosition = new Vector2(186f, rowY[i] - 14f);
+                        trackRt.sizeDelta = new Vector2(380f, 30f);
+                    }
+
+                    Transform valTr = postItContent.Find(statPrefixes[i] + "_Value");
+                    if (valTr != null && valTr.TryGetComponent(out Text valTxt))
+                    {
+                        valTxt.fontSize = 40;
+                        valTxt.rectTransform.anchoredPosition = new Vector2(0f, rowY[i]);
+                        valTxt.rectTransform.sizeDelta = new Vector2(236f, 58f);
+                    }
+                }
+            }
+
+            if (expandedCollapseHintRoot != null && expandedCollapseHintRoot.TryGetComponent(out Text hintTxt))
+            {
+                hintTxt.fontSize = Mathf.Max(hintTxt.fontSize, postItContent != null ? 40 : 20);
+            }
         }
 
         private void HandleChatHistoryToggleButtonClicked()

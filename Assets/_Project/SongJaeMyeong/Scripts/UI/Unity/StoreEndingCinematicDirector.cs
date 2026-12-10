@@ -1081,7 +1081,7 @@ namespace OpenSourceTeam6.UI.Unity
                 if (playerAnimator != null)
                 {
                     playerAnimator.Update(0.05f);
-                    Transform visualRoot = playerObj.transform.childCount > 0 ? playerObj.transform.GetChild(0) : null;
+                    Transform visualRoot = ResolveActorVisualRoot(playerObj.transform, playerAnimator);
                     GroundStandingCharacterToFloor(playerObj.transform, visualRoot, playerAnimator, playerWorldPos.y);
                 }
             }
@@ -1705,9 +1705,7 @@ namespace OpenSourceTeam6.UI.Unity
                 out shortfallBossRoot,
                 out shortfallBossAnim,
                 out shortfallBossAnimator);
-            shortfallBossVisualRoot = shortfallBossRoot != null && shortfallBossRoot.childCount > 0
-                ? shortfallBossRoot.GetChild(0)
-                : null;
+            shortfallBossVisualRoot = ResolveActorVisualRoot(shortfallBossRoot, shortfallBossAnimator);
             shortfallBossStandingVisualY = GroundStandingCharacterToFloor(
                 shortfallBossRoot,
                 shortfallBossVisualRoot,
@@ -1756,7 +1754,7 @@ namespace OpenSourceTeam6.UI.Unity
                     out GameObject muzzleObj,
                     out Light muzzleLight);
 
-                Transform enforcerVisual = actorRoot != null && actorRoot.childCount > 0 ? actorRoot.GetChild(0) : null;
+                Transform enforcerVisual = ResolveActorVisualRoot(actorRoot, enforcerAnimator);
                 GroundStandingCharacterToFloor(actorRoot, enforcerVisual, enforcerAnimator, shortfallIndoorFloorY);
 
                 shortfallEnforcers[i] = new ShortfallEnforcerActor
@@ -2272,27 +2270,60 @@ namespace OpenSourceTeam6.UI.Unity
             shortfallBossVisualRoot.localPosition = baseLocal;
 
             float scale = Mathf.Clamp(shortfallBossAnimator.humanScale, 0.7f, 1.4f);
-            float floorClearanceY = shortfallIndoorFloorY + 0.022f;
+            float floorClearanceY = shortfallIndoorFloorY + 0.030f;
+
+            // 쓰러짐 모션에서 팔꿈치·손목·손가락·발목이 몸통보다 아래로 꺾이며 바닥 타일/핏자국 속으로 파묻히지 않도록
+            // 바닥 면 아래로 내려간 사지 끝 본들만 월드 수직 방향으로 자연스럽게 들어 올린다.
+            ClampHumanArmChainAboveFloor(
+                shortfallBossAnimator,
+                isLeft: true,
+                minElbowY: floorClearanceY + 0.072f * scale,
+                minHandY: floorClearanceY + 0.068f * scale,
+                minFingerY: floorClearanceY + 0.046f * scale);
+            ClampHumanArmChainAboveFloor(
+                shortfallBossAnimator,
+                isLeft: false,
+                minElbowY: floorClearanceY + 0.072f * scale,
+                minHandY: floorClearanceY + 0.068f * scale,
+                minFingerY: floorClearanceY + 0.046f * scale);
+
+            LiftLimbSegmentAboveFloor(
+                shortfallBossAnimator.GetBoneTransform(HumanBodyBones.LeftLowerLeg),
+                shortfallBossAnimator.GetBoneTransform(HumanBodyBones.LeftFoot),
+                floorClearanceY + 0.072f * scale);
+            LiftLimbSegmentAboveFloor(
+                shortfallBossAnimator.GetBoneTransform(HumanBodyBones.RightLowerLeg),
+                shortfallBossAnimator.GetBoneTransform(HumanBodyBones.RightFoot),
+                floorClearanceY + 0.072f * scale);
+
             float lift = 0f;
 
             (HumanBodyBones bone, float radius)[] supports =
             {
-                (HumanBodyBones.Head, 0.14f),
-                (HumanBodyBones.Chest, 0.13f),
-                (HumanBodyBones.Spine, 0.12f),
-                (HumanBodyBones.Hips, 0.11f),
-                (HumanBodyBones.LeftUpperArm, 0.070f),
-                (HumanBodyBones.RightUpperArm, 0.070f),
-                (HumanBodyBones.LeftLowerArm, 0.052f),
-                (HumanBodyBones.RightLowerArm, 0.052f),
-                (HumanBodyBones.LeftHand, 0.042f),
-                (HumanBodyBones.RightHand, 0.042f),
-                (HumanBodyBones.LeftLowerLeg, 0.065f),
-                (HumanBodyBones.RightLowerLeg, 0.065f),
-                (HumanBodyBones.LeftFoot, 0.052f),
-                (HumanBodyBones.RightFoot, 0.052f),
-                (HumanBodyBones.LeftToes, 0.036f),
-                (HumanBodyBones.RightToes, 0.036f)
+                (HumanBodyBones.Head, 0.145f),
+                (HumanBodyBones.Chest, 0.135f),
+                (HumanBodyBones.Spine, 0.125f),
+                (HumanBodyBones.Hips, 0.115f),
+                (HumanBodyBones.LeftUpperArm, 0.078f),
+                (HumanBodyBones.RightUpperArm, 0.078f),
+                (HumanBodyBones.LeftLowerArm, 0.068f),
+                (HumanBodyBones.RightLowerArm, 0.068f),
+                (HumanBodyBones.LeftHand, 0.066f),
+                (HumanBodyBones.RightHand, 0.066f),
+                (HumanBodyBones.LeftThumbDistal, 0.042f),
+                (HumanBodyBones.RightThumbDistal, 0.042f),
+                (HumanBodyBones.LeftIndexDistal, 0.042f),
+                (HumanBodyBones.RightIndexDistal, 0.042f),
+                (HumanBodyBones.LeftMiddleDistal, 0.042f),
+                (HumanBodyBones.RightMiddleDistal, 0.042f),
+                (HumanBodyBones.LeftLittleDistal, 0.042f),
+                (HumanBodyBones.RightLittleDistal, 0.042f),
+                (HumanBodyBones.LeftLowerLeg, 0.075f),
+                (HumanBodyBones.RightLowerLeg, 0.075f),
+                (HumanBodyBones.LeftFoot, 0.072f),
+                (HumanBodyBones.RightFoot, 0.072f),
+                (HumanBodyBones.LeftToes, 0.052f),
+                (HumanBodyBones.RightToes, 0.052f)
             };
 
             for (int i = 0; i < supports.Length; i++)
@@ -2303,13 +2334,120 @@ namespace OpenSourceTeam6.UI.Unity
                 if (needed > lift) lift = needed;
             }
 
+            // 팔뚝/정강이 중간 살 두께가 바닥을 뚫지 않도록 양쪽 관절 중간점도 보정
+            lift = Mathf.Max(lift, ComputeSegmentMidpointLift(
+                shortfallBossAnimator.GetBoneTransform(HumanBodyBones.LeftLowerArm),
+                shortfallBossAnimator.GetBoneTransform(HumanBodyBones.LeftHand),
+                floorClearanceY + 0.066f * scale));
+            lift = Mathf.Max(lift, ComputeSegmentMidpointLift(
+                shortfallBossAnimator.GetBoneTransform(HumanBodyBones.RightLowerArm),
+                shortfallBossAnimator.GetBoneTransform(HumanBodyBones.RightHand),
+                floorClearanceY + 0.066f * scale));
+            lift = Mathf.Max(lift, ComputeSegmentMidpointLift(
+                shortfallBossAnimator.GetBoneTransform(HumanBodyBones.LeftLowerLeg),
+                shortfallBossAnimator.GetBoneTransform(HumanBodyBones.LeftFoot),
+                floorClearanceY + 0.072f * scale));
+            lift = Mathf.Max(lift, ComputeSegmentMidpointLift(
+                shortfallBossAnimator.GetBoneTransform(HumanBodyBones.RightLowerLeg),
+                shortfallBossAnimator.GetBoneTransform(HumanBodyBones.RightFoot),
+                floorClearanceY + 0.072f * scale));
+
             if (lift > 0.001f)
             {
                 shortfallBossVisualRoot.localPosition = new Vector3(
                     baseLocal.x,
-                    shortfallBossStandingVisualY + Mathf.Min(lift, 0.35f),
+                    shortfallBossStandingVisualY + Mathf.Min(lift, 0.45f),
                     baseLocal.z);
             }
+        }
+
+        private static readonly HumanBodyBones[] LeftFingerClearanceBones =
+        {
+            HumanBodyBones.LeftThumbDistal,
+            HumanBodyBones.LeftIndexDistal,
+            HumanBodyBones.LeftMiddleDistal,
+            HumanBodyBones.LeftRingDistal,
+            HumanBodyBones.LeftLittleDistal,
+            HumanBodyBones.LeftIndexProximal,
+            HumanBodyBones.LeftMiddleProximal
+        };
+
+        private static readonly HumanBodyBones[] RightFingerClearanceBones =
+        {
+            HumanBodyBones.RightThumbDistal,
+            HumanBodyBones.RightIndexDistal,
+            HumanBodyBones.RightMiddleDistal,
+            HumanBodyBones.RightRingDistal,
+            HumanBodyBones.RightLittleDistal,
+            HumanBodyBones.RightIndexProximal,
+            HumanBodyBones.RightMiddleProximal
+        };
+
+        private static void ClampHumanArmChainAboveFloor(
+            Animator animator,
+            bool isLeft,
+            float minElbowY,
+            float minHandY,
+            float minFingerY)
+        {
+            Transform upperArm = animator.GetBoneTransform(isLeft ? HumanBodyBones.LeftUpperArm : HumanBodyBones.RightUpperArm);
+            Transform lowerArm = animator.GetBoneTransform(isLeft ? HumanBodyBones.LeftLowerArm : HumanBodyBones.RightLowerArm);
+            Transform hand = animator.GetBoneTransform(isLeft ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand);
+
+            LiftLimbSegmentAboveFloor(upperArm, lowerArm, minElbowY);
+            LiftLimbSegmentAboveFloor(lowerArm, hand, minHandY);
+
+            if (hand == null) return;
+
+            HumanBodyBones[] fingerBones = isLeft ? LeftFingerClearanceBones : RightFingerClearanceBones;
+
+            Transform lowestFinger = null;
+            float lowestY = float.MaxValue;
+            for (int i = 0; i < fingerBones.Length; i++)
+            {
+                Transform f = animator.GetBoneTransform(fingerBones[i]);
+                if (f != null && f.position.y < lowestY)
+                {
+                    lowestY = f.position.y;
+                    lowestFinger = f;
+                }
+            }
+
+            if (lowestFinger != null && lowestY < minFingerY)
+            {
+                LiftLimbSegmentAboveFloor(hand, lowestFinger, minFingerY);
+            }
+        }
+
+        private static void LiftLimbSegmentAboveFloor(
+            Transform pivotBone,
+            Transform tipBone,
+            float minTipWorldY)
+        {
+            if (pivotBone == null || tipBone == null) return;
+            float deficit = minTipWorldY - tipBone.position.y;
+            if (deficit <= 0.0005f) return;
+
+            Vector3 seg = tipBone.position - pivotBone.position;
+            float len = seg.magnitude;
+            if (len < 0.01f) return;
+
+            float targetDeltaY = Mathf.Clamp(seg.y + deficit, -len * 0.96f, len * 0.96f);
+            Vector3 horiz = new Vector3(seg.x, 0f, seg.z);
+            float targetHorizLen = Mathf.Sqrt(Mathf.Max(0.000001f, len * len - targetDeltaY * targetDeltaY));
+            Vector3 targetDir = horiz.sqrMagnitude > 0.00001f
+                ? horiz.normalized * targetHorizLen + Vector3.up * targetDeltaY
+                : Vector3.up * Mathf.Sign(targetDeltaY);
+
+            Quaternion worldDelta = Quaternion.FromToRotation(seg / len, targetDir.normalized);
+            pivotBone.rotation = worldDelta * pivotBone.rotation;
+        }
+
+        private static float ComputeSegmentMidpointLift(Transform a, Transform b, float minMidY)
+        {
+            if (a == null || b == null) return 0f;
+            float midY = (a.position.y + b.position.y) * 0.5f;
+            return Mathf.Max(0f, minMidY - midY);
         }
 
         private static float GroundStandingCharacterToFloor(
@@ -4664,7 +4802,7 @@ namespace OpenSourceTeam6.UI.Unity
                 if (animator != null)
                 {
                     animator.Update(0.05f);
-                    Transform visualRoot = root.transform.childCount > 0 ? root.transform.GetChild(0) : null;
+                    Transform visualRoot = ResolveActorVisualRoot(root.transform, animator);
                     GroundStandingCharacterToFloor(root.transform, visualRoot, animator, worldBase.y);
                 }
 
@@ -5052,7 +5190,8 @@ namespace OpenSourceTeam6.UI.Unity
 
                 visual.SetActive(true);
                 visual.transform.SetParent(rootObj.transform, false);
-                Destroy(staging);
+                staging.transform.SetParent(null, false);
+                DestroyImmediate(staging);
 
                 animator = visual.GetComponentInChildren<Animator>(true);
                 if (animator != null)
@@ -5076,6 +5215,26 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             return TrySpawnRosterCharacter(parent, objName, worldPos, worldRot, fallbackPreferredNames, out rootObj, out anim, out animator);
+        }
+
+        private static Transform ResolveActorVisualRoot(Transform actorRoot, Animator actorAnimator)
+        {
+            if (actorRoot == null) return null;
+
+            if (actorAnimator != null)
+            {
+                Transform tr = actorAnimator.transform;
+                while (tr != null && tr.parent != actorRoot)
+                {
+                    tr = tr.parent;
+                }
+                if (tr != null)
+                {
+                    return tr;
+                }
+            }
+
+            return actorRoot.childCount > 0 ? actorRoot.GetChild(0) : null;
         }
 
         private bool TrySpawnRosterCharacter(

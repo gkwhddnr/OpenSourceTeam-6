@@ -501,32 +501,32 @@ namespace OpenSourceTeam6.UI.EditorTests
             Assert.AreEqual(16500, EmployeePersonaPresets.ComputeDailyOperatingCostWon(11000));
 
             // 1~7일차 목표 재화 테이블 검증
-            int[] expectedTargets = { 15000, 30000, 55000, 85000, 110000, 135000, 160000 };
+            int[] expectedTargets = { 12000, 24000, 42000, 65000, 88000, 110000, 135000 };
             for (int day = 1; day <= expectedTargets.Length; day++)
             {
                 Assert.AreEqual(expectedTargets[day - 1], DaySettlementSettings.ResolveCumulativeTargetBalanceForDay(day));
             }
 
-            // 1일차: 0원 시작, 16,000원 판매 → 원가 0원, 일급 차감 전 16,000원 >= 15,000원 통과
+            // 1일차: 0원 시작, 13,000원 판매 → 원가 0원, 일급 차감 전 13,000원 >= 12,000원 통과
             DaySettlementSettings settings = DaySettlementSettings.CreateUnifiedCumulativePreset();
             DaySettlementSession session = new DaySettlementSession(settings);
-            DaySettlementResult day1 = session.SettleOnce(endingStress: 30f, extraItemSalesRevenueWon: 16000);
+            DaySettlementResult day1 = session.SettleOnce(endingStress: 30f, extraItemSalesRevenueWon: 13000);
             Assert.IsFalse(day1.UsesSalesRevenueTarget);
             Assert.AreEqual(0, day1.CostOfGoodsWon);
             Assert.AreEqual(0, day1.FixedOperatingCostWon);
-            Assert.AreEqual(16000, day1.FinalBalanceWon);
+            Assert.AreEqual(13000, day1.FinalBalanceWon);
             Assert.AreEqual(DayOutcomeGrade.StableSuccess, day1.OutcomeGrade);
 
-            // 알바 정산: 일급 인상(16,500원) 차감 → -500원 적자 이월 허용
+            // 알바 정산: 일급 인상(16,500원) 차감 → -3,500원 적자 이월 허용
             int carryToDay2 = day1.FinalBalanceWon - EmployeePersonaPresets.ComputeDailyOperatingCostWon(11000);
-            Assert.AreEqual(-500, carryToDay2);
+            Assert.AreEqual(-3500, carryToDay2);
 
-            // 2일차: -500원 적자 시작, 31,000원 판매 → 30,500원 >= 30,000원 통과
+            // 2일차: -3,500원 적자 시작, 28,000원 판매 → 24,500원 >= 24,000원 통과
             session.SetTargetBalanceWon(DaySettlementSettings.ResolveCumulativeTargetBalanceForDay(2));
             session.Reset(2, carryToDay2);
-            DaySettlementResult day2 = session.SettleOnce(endingStress: 35f, extraItemSalesRevenueWon: 31000);
-            Assert.AreEqual(-500, day2.StartingBalanceWon);
-            Assert.AreEqual(30500, day2.FinalBalanceWon);
+            DaySettlementResult day2 = session.SettleOnce(endingStress: 35f, extraItemSalesRevenueWon: 28000);
+            Assert.AreEqual(-3500, day2.StartingBalanceWon);
+            Assert.AreEqual(24500, day2.FinalBalanceWon);
             Assert.AreEqual(DayOutcomeGrade.StableSuccess, day2.OutcomeGrade);
         }
 
@@ -580,8 +580,8 @@ namespace OpenSourceTeam6.UI.EditorTests
             Assert.AreEqual(60f, highAvg, 0.001f);
 
             StoreEndingType highAvgEnding = StoreEndingRules.EvaluateEnding(
-                finalBalanceWon: 165000,
-                targetBalanceWon: 160000,
+                finalBalanceWon: 140000,
+                targetBalanceWon: 135000,
                 endingStress: 40f,
                 angerRefusalCount: 0,
                 averageClosingStress: highAvg);
@@ -601,7 +601,7 @@ namespace OpenSourceTeam6.UI.EditorTests
             // 4. 평균이 60 미만이어도 목표 재화 미달이면 즉시 실패 엔딩 1
             StoreEndingType shortfallEnding = StoreEndingRules.EvaluateEnding(
                 finalBalanceWon: 120000,
-                targetBalanceWon: 160000,
+                targetBalanceWon: 135000,
                 endingStress: 30f,
                 angerRefusalCount: 0,
                 averageClosingStress: lowAvg);

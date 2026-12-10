@@ -42,6 +42,7 @@ namespace OpenSourceTeam6.UI.Unity
         private bool hasCapturedArrowPos;
         private IStoreAudioPlayer audioPlayer;
         private ScrollRect extraInfoScrollRect;
+        private bool hasUpgradedReadableTypography;
 
         public bool IsVisible => (panelRoot != null ? panelRoot : gameObject).activeSelf;
 
@@ -72,6 +73,7 @@ namespace OpenSourceTeam6.UI.Unity
                 hasCapturedArrowPos = true;
             }
 
+            EnsureReadableTypography();
             UiCrispTypographyUtility.ApplyToHierarchy(panelRoot != null ? panelRoot : gameObject);
         }
 
@@ -122,6 +124,7 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (visible)
             {
+                EnsureReadableTypography();
                 UiCrispTypographyUtility.ApplyToHierarchy(target);
             }
         }
@@ -140,6 +143,7 @@ namespace OpenSourceTeam6.UI.Unity
             proceedsToEnding = isFinalDayOrForcedEnding;
             receiptAnimElapsed = 0f;
 
+            EnsureReadableTypography();
             EnsureScrollableExtraInfoDetailArea();
 
             if (screenTitleText != null)
@@ -259,6 +263,7 @@ namespace OpenSourceTeam6.UI.Unity
             if (receiptSheetRoot != null)
             {
                 receiptSheetRoot.SetActive(true);
+                EnsureReadableTypography();
                 UiCrispTypographyUtility.ApplyToHierarchy(receiptSheetRoot);
             }
 
@@ -326,6 +331,73 @@ namespace OpenSourceTeam6.UI.Unity
             extraInfoScrollRect.scrollSensitivity = 28f;
             extraInfoScrollRect.viewport = extraInfoDetailBox.GetComponent<RectTransform>();
             extraInfoScrollRect.content = textRt;
+        }
+
+        private void EnsureReadableTypography()
+        {
+            if (hasUpgradedReadableTypography) return;
+            hasUpgradedReadableTypography = true;
+
+            if (screenTitleText != null)
+            {
+                screenTitleText.fontSize = Mathf.Max(screenTitleText.fontSize, 82);
+            }
+
+            if (posPromptRoot != null)
+            {
+                Text promptTxt = posPromptRoot.GetComponentInChildren<Text>(true);
+                if (promptTxt != null)
+                {
+                    promptTxt.fontSize = Mathf.Max(promptTxt.fontSize, 70);
+                }
+            }
+
+            if (goalValueText != null)
+            {
+                goalValueText.fontSize = Mathf.Max(goalValueText.fontSize, 64);
+                goalValueText.resizeTextForBestFit = false;
+            }
+
+            if (currentValueText != null)
+            {
+                currentValueText.fontSize = Mathf.Max(currentValueText.fontSize, 60);
+                currentValueText.resizeTextForBestFit = false;
+            }
+
+            if (extraInfoSummaryText != null)
+            {
+                extraInfoSummaryText.fontSize = Mathf.Max(extraInfoSummaryText.fontSize, 46);
+                extraInfoSummaryText.lineSpacing = 1.22f;
+            }
+
+            if (extraInfoDetailBodyText != null)
+            {
+                extraInfoDetailBodyText.fontSize = Mathf.Max(extraInfoDetailBodyText.fontSize, 42);
+                extraInfoDetailBodyText.lineSpacing = 1.24f;
+            }
+
+            if (nextDayButtonLabel != null)
+            {
+                nextDayButtonLabel.fontSize = Mathf.Max(nextDayButtonLabel.fontSize, 52);
+            }
+
+            if (viewEndingButton != null)
+            {
+                Text lbl = viewEndingButton.GetComponentInChildren<Text>(true);
+                if (lbl != null)
+                {
+                    lbl.fontSize = Mathf.Max(lbl.fontSize, 40);
+                }
+            }
+
+            if (returnLobbyButton != null)
+            {
+                Text lbl = returnLobbyButton.GetComponentInChildren<Text>(true);
+                if (lbl != null)
+                {
+                    lbl.fontSize = Mathf.Max(lbl.fontSize, 40);
+                }
+            }
         }
 
         private void HandleNextDayClicked()

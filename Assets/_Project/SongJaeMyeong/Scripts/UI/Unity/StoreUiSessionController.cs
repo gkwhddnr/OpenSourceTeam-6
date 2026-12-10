@@ -54,13 +54,13 @@ namespace OpenSourceTeam6.UI.Unity
         [SerializeField] private bool useActualItemSalesOnly = true;
         [SerializeField] private int[] dailyTargetBalancesWon =
         {
-            15000,
-            30000,
-            55000,
-            85000,
+            12000,
+            24000,
+            42000,
+            65000,
+            88000,
             110000,
-            135000,
-            160000
+            135000
         };
 
         [Header("Screen Transition Fade (화면 전환 · 일차 타이틀 페이드 연출)")]
