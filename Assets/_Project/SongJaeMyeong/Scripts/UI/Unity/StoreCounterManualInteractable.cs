@@ -819,7 +819,16 @@ namespace OpenSourceTeam6.UI.Unity
             viewedDayNumber = clampedDay;
 
             StoreReputationDaySnapshot repSnapshot = ResolveReputationSnapshotForManualDay(clampedDay);
-            DayManualEntry entry = GetManualEntryForDay(clampedDay, repSnapshot);
+            float? averageClosingStress = null;
+            int recordedStressDays = 0;
+            if (uiController != null &&
+                uiController.TryGetAverageClosingStress(out float computedAvgStress, out int recordedDays))
+            {
+                averageClosingStress = computedAvgStress;
+                recordedStressDays = recordedDays;
+            }
+
+            DayManualEntry entry = GetManualEntryForDay(clampedDay, repSnapshot, averageClosingStress, recordedStressDays);
             if (manualTitleText != null) manualTitleText.text = entry.Title;
             if (manualBodyText != null) manualBodyText.text = entry.Body;
             if (manualFooterText != null) manualFooterText.text = entry.Footer;
@@ -937,7 +946,11 @@ namespace OpenSourceTeam6.UI.Unity
                 $"   ※ {trafficTip}\n\n";
         }
 
-        private static DayManualEntry GetManualEntryForDay(int dayNumber, StoreReputationDaySnapshot repSnapshot)
+        private static DayManualEntry GetManualEntryForDay(
+            int dayNumber,
+            StoreReputationDaySnapshot repSnapshot,
+            float? averageClosingStress = null,
+            int recordedStressDays = 0)
         {
             int clampedDay = DailyEventRules.ClampDay(dayNumber);
             string repBriefing = clampedDay >= 2 ? BuildDailyReputationBriefing(clampedDay, repSnapshot) : string.Empty;
@@ -969,11 +982,11 @@ namespace OpenSourceTeam6.UI.Unity
                         "   • 알바 진열 실수(파손) : 알바의 스트레스·피로도가 높을수록 진열하다 물건을 떨어뜨려 재고를 파손시킬 확률이 올라가니 컨디션을 챙겨 줘.\n\n" +
                         "4. 알바생 상태 관리 (스트레스 · 피로도 · 충성도)\n" +
                         "   • 계산대 보기, 빈 매대 채우기, 휴식까지 직접 시킬 수 있어. 네가 뽑은 녀석이니 성격에 맞춰 잘 구슬려 써먹어.\n" +
-                        "   • 스트레스 : 업무·질책이 쌓이면 올라가. 높아질수록 불평·명령 거부가 늘고, 100을 찍으면 폭주해서 가게째로 끝장나니까 칭찬·휴식으로 달래 줘.\n" +
+                        "   • 스트레스 : 업무·질책이 쌓이면 올라가. 높아질수록 불평·명령 거부가 늘고, 100을 찍으면 폭주해서 가게째로 끝장나니까 칭찬·휴식으로 달래 줘. 또 매일 영업 마감 시점의 스트레스가 7일 동안 평균으로 합산돼서, 7일 마감 평균 스트레스를 60 미만으로 유지해야 최고의 성공 엔딩을 볼 수 있어.\n" +
                         "   • 피로도 : 일을 계속 시키면 쌓이고, 지칠수록 딴짓·휴식·진열 실수(파손)가 잦아져. 가끔 쉬게 해 줘야 속도가 나와.\n" +
                         "   • 충성도 : 네 지시를 얼마나 잘 따를지 버텨 주는 힘이야. 높으면 힘들어도 묵묵히 일하지만, 낮거나 일급 정산 때 야박하게 굴면 툭하면 불평하고 명령을 거부해.\n\n" +
                         "5. 편의 단축키\n" +
-                        "   • M : 매장 지도   /   G : 알바 상태 메모   /   H : 대화 기록   /   Esc : 일시정지",
+                        "   • Q : 매장 지도   /   G : 알바 상태 메모   /   H : 대화 기록   /   Esc : 일시정지",
                         "※ 오늘 1일차는 몸풀기야. 내일부터는 매장 평가에 따라 손님 수도 달라지고 온갖 사고가 터질 테니, 매일 출근하면 이 메뉴얼부터 펼쳐 보라고. 쉽게쉽게 가자고, 고갱님.");
 
                 case 2:
@@ -1070,6 +1083,9 @@ namespace OpenSourceTeam6.UI.Unity
                         "※ 내 돈 나올 가게를 불태우게 놔두면 내가 가만둘 것 같아? 기름 냄새 나면 무조건 112부터 눌러, 고갱님.");
 
                 default:
+                    string day7StressStatusLine = averageClosingStress.HasValue && recordedStressDays > 0
+                        ? $"   • 현재까지 마감 평균 스트레스 ({recordedStressDays}일 기준) : {averageClosingStress.Value:0.#} / 100  (목표: 7일 마감 평균 60 미만)\n"
+                        : string.Empty;
                     return new DayManualEntry(
                         "7일차 최후 지침 — 본사 감사관과 마지막 상환",
                         "드디어 마지막 7일차야, 고갱님. 솔직히 여기까지 살아남을 줄은 몰랐는데 제법 독하네?\n" +
@@ -1083,7 +1099,9 @@ namespace OpenSourceTeam6.UI.Unity
                         "   • 소리 단서 총동원 : 눈만으로 매장 전체를 다 살피기엔 정신없을 거야. 음료 쏟아지는 소리, 매대 충돌음, 빗소리·배수 소리, 도둑이 훔치고 뛰는 발소리, 방화범의 사이렌·기름 붓는 소리·라이터 소리까지 귀로 먼저 구분해서 급한 불부터 끄라고.\n" +
                         "   • 그리고 마지막까지 네 옆에서 뛰는 알바생 멘탈도 잘 붙들어 둬. 다 이겨 놓고 마지막 날에 녀석이 꼭지 돌아 버리면 억울해서 눈도 못 감을 테니까.\n\n" +
                         "3. 최후의 결산\n" +
-                        "   • 오늘 영업이 무사히 끝나면 드디어 결판이 난다. 멋지게 빚 청산하고 인생 역전할지, 여기서 끝장날지는 네 손에 달렸어.",
+                        "   • 7일차 목표 재화를 채워 영업이 무사히 끝나면 드디어 결판이 난다. 1~7일차 마감 시점 알바 스트레스 평균이 60 미만(감정 거부 3회 미만)이면 최고의 성공 엔딩, 60 이상이면 찝찝한 고스트레스 성공 엔딩으로 갈려.\n" +
+                        day7StressStatusLine +
+                        "   • 멋지게 빚 청산하고 인생 역전할지, 여기서 끝장날지는 네 손에 달렸어.",
                         "※ 자, 마지막 수금 날이야. 멋지게 해내면 나도 박수 쳐 줄게. 쉽게쉽게 끝내 보자고, 고갱님!");
             }
         }

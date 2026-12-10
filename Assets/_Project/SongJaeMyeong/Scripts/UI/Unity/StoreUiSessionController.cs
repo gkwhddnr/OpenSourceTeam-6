@@ -119,6 +119,7 @@ namespace OpenSourceTeam6.UI.Unity
         private bool isCrisisBgmLatched;
         private readonly Dictionary<int, StoreReputationDaySnapshot> reputationSnapshotsByDay = new Dictionary<int, StoreReputationDaySnapshot>();
         private StoreReputationDaySnapshot latestReputationSnapshot = StoreReputationDaySnapshot.CreateDefault();
+        private readonly Dictionary<int, float> dailyClosingStressByDay = new Dictionary<int, float>();
 
         public UiScreenMode CurrentMode { get; private set; } = UiScreenMode.Lobby;
         public EmployeePersonaSetupData CurrentPersona { get; private set; } = EmployeePersonaPresets.CreatePreset1();
@@ -175,6 +176,34 @@ namespace OpenSourceTeam6.UI.Unity
         {
             int clampedDay = DailyEventRules.ClampDay(dayNumber);
             return reputationSnapshotsByDay.TryGetValue(clampedDay, out snapshot);
+        }
+
+        public void ClearCampaignStressHistory()
+        {
+            dailyClosingStressByDay.Clear();
+        }
+
+        public bool TryGetAverageClosingStress(out float averageStress, out int recordedDayCount)
+        {
+            recordedDayCount = 0;
+            foreach (KeyValuePair<int, float> entry in dailyClosingStressByDay)
+            {
+                if (entry.Key >= 1)
+                {
+                    recordedDayCount++;
+                }
+            }
+
+            if (recordedDayCount <= 0)
+            {
+                averageStress = StressRules.ClampStat(lastEmployeeSnapshot.Stress);
+                return false;
+            }
+
+            averageStress = StoreEndingRules.ComputeAverageClosingStress(
+                dailyClosingStressByDay,
+                lastEmployeeSnapshot.Stress);
+            return true;
         }
 
         public event Action<EmployeePersonaSetupData> PersonaConfirmed;
@@ -678,6 +707,7 @@ namespace OpenSourceTeam6.UI.Unity
         {
             CancelActiveFadeTransition();
             stressOverflowEndingTriggered = false;
+            ClearCampaignStressHistory();
             lastEmployeeAiDialogue = string.Empty;
             CloseSettingsPanel();
             ClosePauseMenu();
@@ -761,6 +791,7 @@ namespace OpenSourceTeam6.UI.Unity
             if (dayNumber <= 1)
             {
                 ClearStoreReputationHistory();
+                ClearCampaignStressHistory();
                 settlementSession.SetTargetBalanceWon(ComputeTargetBalanceForDay(1));
                 settlementSession.SetTargetSalesRevenueWon(0);
                 settlementSession.SetFixedOperatingCostWon(0);
@@ -1088,6 +1119,7 @@ namespace OpenSourceTeam6.UI.Unity
 
             DaySettlementResult result = settlementSession.SettleOnce(endingStress, itemSalesWon);
             lastSettlementResult = result;
+            dailyClosingStressByDay[Mathf.Max(1, result.DayNumber)] = StressRules.ClampStat(result.EndingStress);
             remainingDaySeconds = totalDaySeconds > 0f ? totalDaySeconds : settlementSettings.DayDurationSeconds;
             ResetTimeSystemForDayEnd(resetLobbyClockToMorning: true);
 
@@ -1159,7 +1191,19 @@ namespace OpenSourceTeam6.UI.Unity
 
             isWaitingSettlementReceiptPrint = false;
 
-            StoreEndingReport report = StoreEndingRules.EvaluateAndBuildReport(lastSettlementResult, CurrentPersona);
+            float? averageClosingStress = null;
+            int recordedStressDays = 0;
+            if (TryGetAverageClosingStress(out float computedAverageStress, out int stressDayCount))
+            {
+                averageClosingStress = computedAverageStress;
+                recordedStressDays = stressDayCount;
+            }
+
+            StoreEndingReport report = StoreEndingRules.EvaluateAndBuildReport(
+                lastSettlementResult,
+                CurrentPersona,
+                averageClosingStress,
+                recordedStressDays);
 
             if (wasAlreadyEndingVisible)
             {
@@ -1636,7 +1680,7 @@ namespace OpenSourceTeam6.UI.Unity
             {
                 ToggleEmployeeStatusCardFold();
             }
-            else if (kb.mKey.wasPressedThisFrame && !IsCommandOverlayOpen)
+            else if (kb.qKey.wasPressedThisFrame && !IsCommandOverlayOpen)
             {
                 ToggleStoreMapFold();
             }

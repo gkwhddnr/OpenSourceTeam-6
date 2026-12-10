@@ -1418,18 +1418,49 @@ namespace OpenSourceTeam6.UI.Core
 
     /// <summary>
     /// 4대 엔딩(노말엔딩 1·2 / 실패엔딩 1·2) 판정 및
-    /// 알바의 성격(Persona) + 최종 스트레스 지수에 따른 엔딩 텍스트 생성 규칙.
+    /// 알바의 성격(Persona) + 7일 마감 평균 스트레스(및 즉시 실패 스트레스)에 따른 엔딩 텍스트 생성 규칙.
     /// </summary>
     public static class StoreEndingRules
     {
         public const float BadStressEndingThreshold = 60f;
         public const float StressOverflowThreshold = 100f;
 
+        public static float ComputeAverageClosingStress(
+            IReadOnlyDictionary<int, float> closingStressByDay,
+            float fallbackStress)
+        {
+            if (closingStressByDay == null || closingStressByDay.Count == 0)
+            {
+                return StressRules.ClampStat(fallbackStress);
+            }
+
+            double sum = 0d;
+            int count = 0;
+            foreach (KeyValuePair<int, float> entry in closingStressByDay)
+            {
+                if (entry.Key < 1)
+                {
+                    continue;
+                }
+
+                sum += StressRules.ClampStat(entry.Value);
+                count++;
+            }
+
+            if (count <= 0)
+            {
+                return StressRules.ClampStat(fallbackStress);
+            }
+
+            return StressRules.ClampStat((float)(sum / count));
+        }
+
         public static StoreEndingType EvaluateEnding(
             int finalBalanceWon,
             int targetBalanceWon,
             float endingStress,
-            int angerRefusalCount = 0)
+            int angerRefusalCount = 0,
+            float? averageClosingStress = null)
         {
             if (endingStress >= StressOverflowThreshold)
             {
@@ -1441,7 +1472,10 @@ namespace OpenSourceTeam6.UI.Core
                 return StoreEndingType.BadEnding1_TargetShortfall;
             }
 
-            if (endingStress >= BadStressEndingThreshold || angerRefusalCount >= 3)
+            float stressForNormalBranch = averageClosingStress.HasValue
+                ? StressRules.ClampStat(averageClosingStress.Value)
+                : endingStress;
+            if (stressForNormalBranch >= BadStressEndingThreshold || angerRefusalCount >= 3)
             {
                 return StoreEndingType.NormalEnding2_SuccessHighStress;
             }
@@ -1451,7 +1485,9 @@ namespace OpenSourceTeam6.UI.Core
 
         public static StoreEndingReport EvaluateAndBuildReport(
             DaySettlementResult settlement,
-            EmployeePersonaSetupData persona)
+            EmployeePersonaSetupData persona,
+            float? averageClosingStress = null,
+            int recordedStressDayCount = 0)
         {
             int actualWon = settlement.EffectiveActualForTargetWon;
             int targetWon = settlement.EffectiveTargetWon;
@@ -1459,15 +1495,26 @@ namespace OpenSourceTeam6.UI.Core
                 actualWon,
                 targetWon,
                 settlement.EndingStress,
-                settlement.AngerRefusalCount);
+                settlement.AngerRefusalCount,
+                averageClosingStress);
+
+            bool useAverageForReport =
+                averageClosingStress.HasValue &&
+                (endingType == StoreEndingType.NormalEnding1_SuccessLowStress ||
+                 endingType == StoreEndingType.NormalEnding2_SuccessHighStress);
+            float reportedStress = useAverageForReport
+                ? StressRules.ClampStat(averageClosingStress.Value)
+                : settlement.EndingStress;
 
             return BuildReport(
                 endingType,
                 persona,
-                settlement.EndingStress,
+                reportedStress,
                 actualWon,
                 targetWon,
-                settlement.UsesSalesRevenueTarget);
+                settlement.UsesSalesRevenueTarget,
+                isAverageStress: useAverageForReport,
+                recordedStressDayCount: useAverageForReport ? recordedStressDayCount : 0);
         }
 
         public static StoreEndingReport BuildReport(
@@ -1476,7 +1523,9 @@ namespace OpenSourceTeam6.UI.Core
             float endingStress,
             int finalBalanceWon,
             int targetBalanceWon,
-            bool isSalesTarget = false)
+            bool isSalesTarget = false,
+            bool isAverageStress = false,
+            int recordedStressDayCount = 0)
         {
             string name = string.IsNullOrWhiteSpace(persona.EmployeeName)
                 ? EmployeePersonaPresets.Preset1Name
@@ -1491,9 +1540,12 @@ namespace OpenSourceTeam6.UI.Core
             string amountSummary = isSalesTarget
                 ? $"당일 매출: {finalBalanceWon:N0}원 (목표 매출: {targetBalanceWon:N0}원)"
                 : $"보유 재화: {finalBalanceWon:N0}원 (목표 재화: {targetBalanceWon:N0}원)";
+            string stressSummaryLabel = isAverageStress
+                ? (recordedStressDayCount > 0 ? $"{recordedStressDayCount}일 마감 평균 스트레스" : "7일 마감 평균 스트레스")
+                : "최종 스트레스 지수";
             string personaSummaryLine =
                 $"알바: {name} ({archetypeLabel})  |  성격: \"{traits}\"\n" +
-                $"최종 스트레스 지수: {roundedStress} / 100  |  {amountSummary}";
+                $"{stressSummaryLabel}: {roundedStress} / 100  |  {amountSummary}";
 
             string endingCode;
             string headerTitle;
@@ -1511,7 +1563,7 @@ namespace OpenSourceTeam6.UI.Core
                 case StoreEndingType.NormalEnding1_SuccessLowStress:
                     endingCode = "NORMAL_ENDING_01";
                     headerTitle = "노말엔딩 1  ·  성공 엔딩 (7일차 완수 + 알바 스트레스 완화)";
-                    conditionSummary = "달성 조건 : 7일차 목표 금액 완수  +  알바 스트레스 지수 완화 (60 미만 유지)";
+                    conditionSummary = "달성 조건 : 7일차 목표 금액 완수  +  7일 마감 시점 평균 스트레스 60 미만 유지";
                     cutscenePlaceholder =
                         "[ 컷신 슬롯 : 노말엔딩 1 (성공 · 스트레스 완화) ]\n" +
                         "추후 2D 애니메이션 또는 3D 동작 녹화 영상이 재생될 영역입니다.";
@@ -1520,7 +1572,7 @@ namespace OpenSourceTeam6.UI.Core
                 case StoreEndingType.NormalEnding2_SuccessHighStress:
                     endingCode = "NORMAL_ENDING_02";
                     headerTitle = "노말엔딩 2  ·  성공 엔딩 (7일차 완수 + 알바 스트레스 악화)";
-                    conditionSummary = "달성 조건 : 7일차 목표 금액 완수  +  알바 스트레스 지수 악화 (60 이상 또는 거부 누적)";
+                    conditionSummary = "달성 조건 : 7일차 목표 금액 완수  +  7일 마감 시점 평균 스트레스 60 이상 또는 거부 누적";
                     cutscenePlaceholder =
                         "[ 컷신 슬롯 : 노말엔딩 2 (성공 · 스트레스 악화) ]\n" +
                         "추후 2D 애니메이션 또는 3D 동작 녹화 영상이 재생될 영역입니다.";

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using NUnit.Framework;
 using OpenSourceTeam6.UI.Core;
 
@@ -527,6 +528,84 @@ namespace OpenSourceTeam6.UI.EditorTests
             Assert.AreEqual(-500, day2.StartingBalanceWon);
             Assert.AreEqual(30500, day2.FinalBalanceWon);
             Assert.AreEqual(DayOutcomeGrade.StableSuccess, day2.OutcomeGrade);
+        }
+
+        [Test]
+        public void StoreEndingRules_SevenDayAverageClosingStress_DeterminesNormalEndingBranch()
+        {
+            EmployeePersonaSetupData p1 = EmployeePersonaPresets.CreatePreset1();
+
+            // 1. 7일차 당일 마감 스트레스가 75여도 1~7일 마감 평균이 47 (< 60)이면 노말엔딩 1
+            var lowAvgHistory = new Dictionary<int, float>
+            {
+                { 1, 30f },
+                { 2, 40f },
+                { 3, 45f },
+                { 4, 50f },
+                { 5, 40f },
+                { 6, 49f },
+                { 7, 75f }
+            };
+            float lowAvg = StoreEndingRules.ComputeAverageClosingStress(lowAvgHistory, fallbackStress: 75f);
+            Assert.AreEqual(47f, lowAvg, 0.001f);
+
+            DaySettlementSettings settings = DaySettlementSettings.CreateUnifiedCumulativePreset();
+            DaySettlementSession session = new DaySettlementSession(settings);
+            session.SetTargetBalanceWon(DaySettlementSettings.ResolveCumulativeTargetBalanceForDay(7));
+            session.Reset(7, 130000);
+            DaySettlementResult day7LowAvg = session.SettleOnce(endingStress: 75f, extraItemSalesRevenueWon: 35000);
+
+            StoreEndingReport reportLow = StoreEndingRules.EvaluateAndBuildReport(
+                day7LowAvg,
+                p1,
+                averageClosingStress: lowAvg,
+                recordedStressDayCount: lowAvgHistory.Count);
+            Assert.AreEqual(StoreEndingType.NormalEnding1_SuccessLowStress, reportLow.EndingType);
+            StringAssert.Contains("7일 마감 평균 스트레스: 47 / 100", reportLow.PersonaSummaryLine);
+            StringAssert.Contains("7일 마감 시점 평균 스트레스 60 미만 유지", reportLow.ConditionSummary);
+            StringAssert.Contains("47/100", reportLow.NarrativeBodyText);
+
+            // 2. 7일차 당일 마감 스트레스가 40이어도 1~7일 마감 평균이 60 (>= 60)이면 노말엔딩 2
+            var highAvgHistory = new Dictionary<int, float>
+            {
+                { 1, 65f },
+                { 2, 70f },
+                { 3, 65f },
+                { 4, 60f },
+                { 5, 60f },
+                { 6, 60f },
+                { 7, 40f }
+            };
+            float highAvg = StoreEndingRules.ComputeAverageClosingStress(highAvgHistory, fallbackStress: 40f);
+            Assert.AreEqual(60f, highAvg, 0.001f);
+
+            StoreEndingType highAvgEnding = StoreEndingRules.EvaluateEnding(
+                finalBalanceWon: 165000,
+                targetBalanceWon: 160000,
+                endingStress: 40f,
+                angerRefusalCount: 0,
+                averageClosingStress: highAvg);
+            Assert.AreEqual(StoreEndingType.NormalEnding2_SuccessHighStress, highAvgEnding);
+
+            // 3. 평균이 60 미만이어도 당일 스트레스가 100에 도달하면 즉시 실패 엔딩 2 (최종 스트레스 기준 보고)
+            session.Reset(7, 130000);
+            DaySettlementResult day7Overflow = session.SettleOnce(endingStress: 100f, extraItemSalesRevenueWon: 35000);
+            StoreEndingReport reportOverflow = StoreEndingRules.EvaluateAndBuildReport(
+                day7Overflow,
+                p1,
+                averageClosingStress: lowAvg,
+                recordedStressDayCount: 7);
+            Assert.AreEqual(StoreEndingType.BadEnding2_StressOverflow, reportOverflow.EndingType);
+            StringAssert.Contains("최종 스트레스 지수: 100 / 100", reportOverflow.PersonaSummaryLine);
+
+            // 4. 평균이 60 미만이어도 목표 재화 미달이면 즉시 실패 엔딩 1
+            StoreEndingType shortfallEnding = StoreEndingRules.EvaluateEnding(
+                finalBalanceWon: 120000,
+                targetBalanceWon: 160000,
+                endingStress: 30f,
+                angerRefusalCount: 0,
+                averageClosingStress: lowAvg);
+            Assert.AreEqual(StoreEndingType.BadEnding1_TargetShortfall, shortfallEnding);
         }
     }
 }

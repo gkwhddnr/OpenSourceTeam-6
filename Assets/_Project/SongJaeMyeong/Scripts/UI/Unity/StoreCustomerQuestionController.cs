@@ -15,7 +15,7 @@ namespace OpenSourceTeam6.UI.Unity
     /// <summary>
     /// 입장 후 상품 위치를 물어보는 손님(AskForLocation / AskWhenMissing)을 처리하는 컨트롤러.
     /// - 손님 머리 위에 실제 한글 상품명 말풍선("[상품명] 어디에 있나요?") 표시 및 채팅 로그 안내
-    /// - 매대 번호(1~7번)는 매장 지도(M)에서만 확인 가능
+    /// - 매대 번호(1~7번)는 매장 지도(Q)에서만 확인 가능
     /// - 플레이어가 질문 중인 손님을 바라보고 [E] 키로 상호작용하면 "몇 번 매대인지" 선택지 모달 표시
     ///   (정답 선택 시 물건 집고 계산, 오답 선택 시 빈손 퇴장)
     /// - 알바생은 자동 답변하지 않고, 플레이어가 AI 알바에게 음성/텍스트("손님 안내해줘" 등)로
@@ -613,7 +613,7 @@ namespace OpenSourceTeam6.UI.Unity
             }
             if (modalSubHintText != null)
             {
-                modalSubHintText.text = "매장 지도(M)의 매대 번호(1~7번)를 참고해 선택하세요.  (클릭 / 숫자 1~7 / ESC 닫기)";
+                modalSubHintText.text = "매장 지도(Q)의 매대 번호(1~7번)를 참고해 선택하세요.  (클릭 / 숫자 1~7 / ESC 닫기)";
             }
 
             modalRootObj.SetActive(true);

@@ -191,7 +191,11 @@ namespace OpenSourceTeam6.UI.Unity
                     .Replace("R(홀드)/V", "V")
                     .Replace("[R/V]", "[V]")
                     .Replace("[R] 키(누른 채 말하기) 또는 [V] 키", "[V] 키")
-                    .Replace("R 키(누른 채 말하기) 또는 V 키", "V 키");
+                    .Replace("R 키(누른 채 말하기) 또는 V 키", "V 키")
+                    .Replace("• M : 매장 지도", "• Q : 매장 지도")
+                    .Replace("지도(M)", "지도(Q)")
+                    .Replace("접기(M)", "접기(Q)")
+                    .Replace("매장 지도(M)", "매장 지도(Q)");
                 if (!string.Equals(src, updated, StringComparison.Ordinal))
                 {
                     txt.text = updated;
@@ -981,7 +985,7 @@ namespace OpenSourceTeam6.UI.Unity
             Transform root = hudRoot != null ? hudRoot.transform : transform;
             Font uiFont = ResolveUiFont();
 
-            // 1. 축소 상태: 화면 좌측 상단 투명 배경 지도 아이콘 + '지도(M)'
+            // 1. 축소 상태: 화면 좌측 상단 투명 배경 지도 아이콘 + '지도(Q)'
             if (collapsedStoreMapRoot == null)
             {
                 Transform existingCollapsed = root.Find("CollapsedStoreMapWidget");
@@ -1044,7 +1048,7 @@ namespace OpenSourceTeam6.UI.Unity
                     expandText.horizontalOverflow = HorizontalWrapMode.Overflow;
                     expandText.verticalOverflow = VerticalWrapMode.Overflow;
                     expandText.raycastTarget = true;
-                    expandText.text = "지도(M)";
+                    expandText.text = "지도(Q)";
 
                     Outline expandOutline = expandObj.GetComponent<Outline>();
                     expandOutline.effectColor = new Color(0f, 0f, 0f, 0.98f);
@@ -1077,7 +1081,7 @@ namespace OpenSourceTeam6.UI.Unity
                 }
             }
 
-            // 2. 확장 상태: 화면 좌측 상단 매장 설계도(맵설계도.png) 카드 + '접기(M)' 버튼
+            // 2. 확장 상태: 화면 좌측 상단 매장 설계도(맵설계도.png) 카드 + '접기(Q)' 버튼
             if (expandedStoreMapRoot == null)
             {
                 Transform existingExpanded = root.Find("ExpandedStoreMapCard");
@@ -1117,7 +1121,7 @@ namespace OpenSourceTeam6.UI.Unity
                     cardShadow.effectColor = new Color(0f, 0f, 0f, 0.45f);
                     cardShadow.effectDistance = new Vector2(4f, -6f);
 
-                    // 상단 바: 제목 + 접기(M) 버튼 (2x 슈퍼샘플링)
+                    // 상단 바: 제목 + 접기(Q) 버튼 (2x 슈퍼샘플링)
                     GameObject headerBar = new GameObject("MapHeaderBar", typeof(RectTransform));
                     headerBar.transform.SetParent(expandedStoreMapRoot.transform, false);
                     RectTransform headerRt = headerBar.GetComponent<RectTransform>();
@@ -1163,7 +1167,7 @@ namespace OpenSourceTeam6.UI.Unity
                     foldTxt.color = new Color(0.38f, 0.96f, 0.84f, 1f);
                     foldTxt.alignment = TextAnchor.MiddleRight;
                     foldTxt.raycastTarget = true;
-                    foldTxt.text = "접기(M)";
+                    foldTxt.text = "접기(Q)";
 
                     Button foldBtn = foldBtnObj.GetComponent<Button>();
                     foldBtn.targetGraphic = foldTxt;
