@@ -290,8 +290,8 @@ namespace OpenSourceTeam6.UI.Unity
 
         [Header("Auto Scheduler Settings (Demo)")]
         [SerializeField] private bool autoEventsEnabled = true;
-        [SerializeField, Min(3f)] private float autoEventMinIntervalSeconds = 18f;
-        [SerializeField, Min(5f)] private float autoEventMaxIntervalSeconds = 28f;
+        [SerializeField, Min(3f)] private float autoEventMinIntervalSeconds = DailyEventScheduler.RepeatMinimumSeconds;
+        [SerializeField, Min(5f)] private float autoEventMaxIntervalSeconds = DailyEventScheduler.RepeatMaximumSeconds;
         [SerializeField, Min(1.5f)] private float playerInteractDistance = 3.2f;
         [SerializeField] private bool showTopEventBanner;
         [SerializeField] private bool showCustomerOverheadMarkers;
@@ -331,6 +331,8 @@ namespace OpenSourceTeam6.UI.Unity
         private int nextEntityId = 1;
         private int currentDay = 1;
         private float nextAutoEventCountdown = 12f;
+        private readonly DailyEventScheduler autoEventScheduler = new DailyEventScheduler();
+        private readonly List<DailyEventType> autoEventCandidates = new List<DailyEventType>(6);
         private bool hasTriggeredRainThisDay;
 
         // Day 2: Debug/Triggered entering spill customer
@@ -555,7 +557,8 @@ namespace OpenSourceTeam6.UI.Unity
             DestroyAuditorImmediately();
             EnsureStaticPropsCreated();
             hasTriggeredRainThisDay = false;
-            nextAutoEventCountdown = Random.Range(8f, 14f);
+            autoEventScheduler.Reset();
+            nextAutoEventCountdown = Random.Range(DailyEventScheduler.FirstMinimumSeconds, DailyEventScheduler.FirstMaximumSeconds);
 
             bool shouldStartAuditor = DailyEventRules.IsUnlockedOnDay(DailyEventType.HqAuditor, currentDay);
             SetHqAuditorActive(shouldStartAuditor, announce: shouldStartAuditor);
@@ -931,39 +934,19 @@ namespace OpenSourceTeam6.UI.Unity
             float maxGap = isAuditorActive ? autoEventMaxIntervalSeconds * 0.7f : autoEventMaxIntervalSeconds;
             nextAutoEventCountdown = Random.Range(Mathf.Max(6f, minGap), Mathf.Max(10f, maxGap));
 
-            List<DailyEventType> candidates = new List<DailyEventType>(6);
-            if (DailyEventRules.IsUnlockedOnDay(DailyEventType.CigaretteOrder, currentDay) && cigaretteCustomerObj == null)
-            {
-                candidates.Add(DailyEventType.CigaretteOrder);
-            }
-            if (DailyEventRules.IsUnlockedOnDay(DailyEventType.DiningTrash, currentDay) &&
-                activeTrashes.Count + activeDiningCustomers.Count < 2)
-            {
-                candidates.Add(DailyEventType.DiningTrash);
-            }
-            if (DailyEventRules.IsUnlockedOnDay(DailyEventType.MessyShelf, currentDay) &&
-                activeMessyShelves.Count + activeTroublemakers.Count < 2)
-            {
-                candidates.Add(DailyEventType.MessyShelf);
-            }
-            if (DailyEventRules.IsUnlockedOnDay(DailyEventType.RainFlooding, currentDay) && !isRainStormActive && !hasTriggeredRainThisDay)
-            {
-                candidates.Add(DailyEventType.RainFlooding);
-            }
-            if (DailyEventRules.IsUnlockedOnDay(DailyEventType.Shoplifter, currentDay) && shoplifterObj == null)
-            {
-                candidates.Add(DailyEventType.Shoplifter);
-            }
-            if (DailyEventRules.IsUnlockedOnDay(DailyEventType.Arsonist, currentDay) && arsonistObj == null)
-            {
-                candidates.Add(DailyEventType.Arsonist);
-            }
+            autoEventCandidates.Clear();
+            if (cigaretteCustomerObj == null) autoEventCandidates.Add(DailyEventType.CigaretteOrder);
+            if (activeTrashes.Count + activeDiningCustomers.Count < 2) autoEventCandidates.Add(DailyEventType.DiningTrash);
+            if (activeMessyShelves.Count + activeTroublemakers.Count < 2) autoEventCandidates.Add(DailyEventType.MessyShelf);
+            if (!isRainStormActive && !hasTriggeredRainThisDay) autoEventCandidates.Add(DailyEventType.RainFlooding);
+            // Introduce shoplifting before the arsonist can end the day.
+            if (shoplifterObj == null) autoEventCandidates.Add(DailyEventType.Shoplifter);
+            if (arsonistObj == null) autoEventCandidates.Add(DailyEventType.Arsonist);
 
-            if (candidates.Count == 0) return;
-
-            DailyEventType chosen = candidates[Random.Range(0, candidates.Count)];
-            TriggerEvent(chosen);
+            autoEventScheduler.TryStart(currentDay, autoEventCandidates, TriggerEvent, PickAutoEventIndex);
         }
+
+        private static int PickAutoEventIndex(int count) => Random.Range(0, count);
 
         // =========================================================================
         // Day 2: Spill Customer (Entrance -> Drop Floor Spill -> Exit)
@@ -1551,7 +1534,7 @@ namespace OpenSourceTeam6.UI.Unity
                             diner.Phase = DiningCustomerPhase.WaitingCheckout;
                             diner.PhaseTimer = 0f;
                             diner.StaffCheckoutTimer = 0f;
-                            diner.CheckoutPatienceSeconds = UnityEngine.Random.Range(5f, 8f);
+                            diner.CheckoutPatienceSeconds = UnityEngine.Random.Range(11f, 16f);
 
                             Vector3 counterLookPos = new Vector3(diner.CounterStandPos.x, 1.30f, -2.45f);
                             RotateYawToward(diner.NpcRoot.transform, counterLookPos, 999f);

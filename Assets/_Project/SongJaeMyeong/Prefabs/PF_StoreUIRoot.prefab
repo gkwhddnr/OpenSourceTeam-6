@@ -8771,12 +8771,12 @@ MonoBehaviour:
   useActualItemSalesOnly: 1
   dailyTargetBalancesWon:
   - 12000
-  - 24000
-  - 42000
-  - 65000
-  - 88000
+  - 20000
+  - 38000
+  - 56000
+  - 74000
+  - 92000
   - 110000
-  - 135000
   transitionFadeOutSeconds: 0.45
   transitionFadeHoldSeconds: 0.12
   transitionFadeInSeconds: 0.55

@@ -501,7 +501,7 @@ namespace OpenSourceTeam6.UI.EditorTests
             Assert.AreEqual(16500, EmployeePersonaPresets.ComputeDailyOperatingCostWon(11000));
 
             // 1~7일차 목표 재화 테이블 검증
-            int[] expectedTargets = { 12000, 24000, 42000, 65000, 88000, 110000, 135000 };
+            int[] expectedTargets = { 12000, 20000, 38000, 56000, 74000, 92000, 110000 };
             for (int day = 1; day <= expectedTargets.Length; day++)
             {
                 Assert.AreEqual(expectedTargets[day - 1], DaySettlementSettings.ResolveCumulativeTargetBalanceForDay(day));
@@ -521,13 +521,25 @@ namespace OpenSourceTeam6.UI.EditorTests
             int carryToDay2 = day1.FinalBalanceWon - EmployeePersonaPresets.ComputeDailyOperatingCostWon(11000);
             Assert.AreEqual(-3500, carryToDay2);
 
-            // 2일차: -3,500원 적자 시작, 28,000원 판매 → 24,500원 >= 24,000원 통과
+            // 2일차: -3,500원 적자 시작, 28,000원 판매 → 24,500원 >= 20,000원 통과
             session.SetTargetBalanceWon(DaySettlementSettings.ResolveCumulativeTargetBalanceForDay(2));
             session.Reset(2, carryToDay2);
             DaySettlementResult day2 = session.SettleOnce(endingStress: 35f, extraItemSalesRevenueWon: 28000);
             Assert.AreEqual(-3500, day2.StartingBalanceWon);
             Assert.AreEqual(24500, day2.FinalBalanceWon);
             Assert.AreEqual(DayOutcomeGrade.StableSuccess, day2.OutcomeGrade);
+
+            // 4일차: 21,000원 이월 + 35,000원 매출 = 56,000원으로 일차 통과.
+            session.SetTargetBalanceWon(DaySettlementSettings.ResolveCumulativeTargetBalanceForDay(4));
+            session.Reset(4, 21000);
+            DaySettlementResult day4 = session.SettleOnce(endingStress: 35f, extraItemSalesRevenueWon: 35000);
+            Assert.AreEqual(56000, day4.EffectiveTargetWon);
+            Assert.AreEqual(56000, day4.FinalBalanceWon);
+            Assert.AreEqual(DayOutcomeGrade.StableSuccess, day4.OutcomeGrade);
+
+            session.Reset(4, 21000);
+            DaySettlementResult day4Shortfall = session.SettleOnce(endingStress: 35f, extraItemSalesRevenueWon: 34999);
+            Assert.AreEqual(DayOutcomeGrade.FailedTargetShortfall, day4Shortfall.OutcomeGrade);
         }
 
         [Test]

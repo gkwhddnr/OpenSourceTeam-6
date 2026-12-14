@@ -226,8 +226,8 @@ namespace OpenSourceTeam6.Customers.Unity
         [SerializeField] private bool waitForExternalCheckout;
         [Header("계산 대기 제한 시간")]
         [SerializeField] private bool enableCheckoutWaitTimeout = true;
-        [SerializeField, Min(1f)] private float checkoutWaitMinSeconds = 5f;
-        [SerializeField, Min(1f)] private float checkoutWaitMaxSeconds = 8f;
+        [SerializeField, Min(1f)] private float checkoutWaitMinSeconds = 11f;
+        [SerializeField, Min(1f)] private float checkoutWaitMaxSeconds = 16f;
         private int pendingCheckoutId = -1;
         private string pendingCheckoutTag;
         private bool pendingCheckoutApproved;
@@ -239,7 +239,7 @@ namespace OpenSourceTeam6.Customers.Unity
         private int nextId;
         private int nextCustomerGroupId;
         private int showcaseCustomers;
-        private float customerSpeed = 1.5f;
+        private float customerSpeed = 1.9f;
         private float pedestrianSpeed = 1.7f;
 
         public const float MinimumMoveSpeed = 0.5f;

@@ -2803,9 +2803,9 @@ namespace OpenSourceTeam6.UI.Unity
 
         [Header("Day 2+ Floor Spill / Cleaning Event")]
         [SerializeField, Min(1)] private int minEventDay = 2;
-        [SerializeField, Range(0f, 1f)] private float spillChancePerCustomerEntry = 0.14f;
+        [SerializeField, Range(0f, 1f)] private float spillChancePerCustomerEntry = 0.28f;
         [SerializeField, Min(1)] private int maxActiveSpills = 2;
-        [SerializeField, Min(5f)] private float minSpillSpawnCooldownSeconds = 32f;
+        [SerializeField, Min(5f)] private float minSpillSpawnCooldownSeconds = 18f;
         [SerializeField, Min(3f)] private float graceSecondsBeforePenalty = 15f;
         [SerializeField, Min(3f)] private float penaltyIntervalSeconds = 10f;
         [SerializeField, Min(1f)] private float cleanlinessReputationPenaltyPerTick = 6f;
@@ -2814,6 +2814,7 @@ namespace OpenSourceTeam6.UI.Unity
         [Tooltip("Optional custom 3D spill/decal prefab. Leave empty to use built-in glossy liquid splatter visual.")]
         [SerializeField] private GameObject customSpillPrefab;
 
+        private const float InitialSpillCooldownSeconds = 8f;
         private const float FloorFlushOffsetMeters = 0.0020f;
         private const float SpillLayerStepMeters = 0.00018f;
 
@@ -3079,7 +3080,7 @@ namespace OpenSourceTeam6.UI.Unity
             pendingDrops.Clear();
             evaluatedCustomers.Clear();
             nextCustomerScanTime = 0f;
-            spillSpawnCooldownRemaining = 16f;
+            spillSpawnCooldownRemaining = InitialSpillCooldownSeconds;
             hasCachedFloorTopY = false;
             SpillCountChanged?.Invoke(0);
         }
@@ -3132,10 +3133,7 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             float dt = Time.deltaTime;
-            if (spillSpawnCooldownRemaining > 0f)
-            {
-                spillSpawnCooldownRemaining = Mathf.Max(0f, spillSpawnCooldownRemaining - dt * Mathf.Max(0.5f, pressureTimeScale));
-            }
+            TickSpillSpawnCooldown(dt);
 
             int dayNumber = Mathf.Max(1, uiController.CurrentDayNumber);
             if (dayNumber >= minEventDay && Time.unscaledTime >= nextCustomerScanTime)
@@ -3149,9 +3147,16 @@ namespace OpenSourceTeam6.UI.Unity
             SyncSweepLoopAudio();
         }
 
+        private void TickSpillSpawnCooldown(float dt)
+        {
+            spillSpawnCooldownRemaining = Mathf.Max(0f, spillSpawnCooldownRemaining - dt / pressureTimeScale);
+        }
+
         private void ScanEnteringCustomersForSpills()
         {
-            if (npcPopulation == null) return;
+            // Keep customers eligible until there is room and they can actually roll for a spill.
+            if (npcPopulation == null || spillSpawnCooldownRemaining > 0f ||
+                activeSpills.Count + pendingDrops.Count >= Mathf.Min(maxActiveSpills, 2)) return;
 
             Transform npcRoot = npcPopulation.transform;
             if (entranceAnchor == null)
@@ -3159,6 +3164,7 @@ namespace OpenSourceTeam6.UI.Unity
                 entranceAnchor = npcRoot.Find("Customer_Entrance");
             }
 
+            float chance = Mathf.Clamp01(spillChancePerCustomerEntry);
             int childCount = npcRoot.childCount;
             for (int i = 0; i < childCount; i++)
             {
@@ -3175,12 +3181,7 @@ namespace OpenSourceTeam6.UI.Unity
                 if (!enteredStore) continue;
 
                 evaluatedCustomers.Add(child);
-                int effectiveMaxSpills = Mathf.Min(maxActiveSpills, 2);
-                if (activeSpills.Count + pendingDrops.Count >= effectiveMaxSpills) continue;
-                if (spillSpawnCooldownRemaining > 0f) continue;
-
-                float effectiveChance = Mathf.Min(spillChancePerCustomerEntry, 0.16f);
-                if (UnityEngine.Random.value <= effectiveChance)
+                if (chance > 0f && UnityEngine.Random.value <= chance)
                 {
                     spillSpawnCooldownRemaining = Mathf.Max(14f, minSpillSpawnCooldownSeconds);
                     pendingDrops.Add(new PendingSpillDrop

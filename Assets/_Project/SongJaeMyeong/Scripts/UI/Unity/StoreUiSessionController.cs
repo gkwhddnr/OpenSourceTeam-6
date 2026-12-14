@@ -53,15 +53,7 @@ namespace OpenSourceTeam6.UI.Unity
         [SerializeField] private DaySettlementSettings settlementSettings = DaySettlementSettings.CreateUnifiedCumulativePreset();
         [SerializeField] private bool useActualItemSalesOnly = true;
         [SerializeField] private int[] dailyTargetBalancesWon =
-        {
-            12000,
-            24000,
-            42000,
-            65000,
-            88000,
-            110000,
-            135000
-        };
+            (int[])DaySettlementSettings.DefaultCumulativeTargetBalancesWon.Clone();
 
         [Header("Screen Transition Fade (화면 전환 · 일차 타이틀 페이드 연출)")]
         [SerializeField, Min(0f)] private float transitionFadeOutSeconds = 0.45f;
@@ -1466,6 +1458,13 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             int startBalance = settlementSettings.StartingBalanceWon;
+            if (targetDay > 1 && startBalance == 0)
+            {
+                // Match a previous day that met its target before paying the employee.
+                int dailyWageWon = EmployeePersonaPresets.ComputeDailyOperatingCostWon(CurrentPersona.HourlyWageWon);
+                startBalance = ComputeTargetBalanceForDay(targetDay - 1) - dailyWageWon;
+            }
+
             StartDayInternal(targetDay, startBalance, settlementSettings.DayDurationSeconds, playDoorChime: false);
             PushCommandFeedback(new VoiceCommandFeedback(
                 CommandFeedbackKind.Info,
