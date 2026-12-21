@@ -28,6 +28,8 @@ namespace OpenSourceTeam6.UI.Core
         public int UnitPriceWon;
         public string ProcessedBy;
         public string GameClockText;
+
+        internal StoreSalesLogEntry Copy() => (StoreSalesLogEntry)MemberwiseClone();
     }
 
     [Serializable]
@@ -296,6 +298,24 @@ namespace OpenSourceTeam6.UI.Core
         public StoreInventoryLedger(IEnumerable<StoreItemRecord> initialItems = null)
         {
             LoadItems(initialItems ?? StoreInventoryCatalog.CreateDefaultKoreanStoreItems());
+        }
+
+        public StoreInventoryLedger Copy()
+        {
+            var copy = new StoreInventoryLedger(items)
+            {
+                TodayRevenueWon = TodayRevenueWon,
+                CumulativeRevenueWon = CumulativeRevenueWon,
+                TodayCleanlinessPenaltyWon = TodayCleanlinessPenaltyWon,
+                TodayUnitsSold = TodayUnitsSold,
+                TotalUnitsSold = TotalUnitsSold
+            };
+            foreach (StoreSalesLogEntry sale in salesLog)
+                copy.salesLog.Add(sale.Copy());
+            foreach (var category in suspendedMessyCategoryStocks)
+                copy.suspendedMessyCategoryStocks.Add(category.Key,
+                    new Dictionary<string, int>(category.Value, StringComparer.OrdinalIgnoreCase));
+            return copy;
         }
 
         public void LoadItems(IEnumerable<StoreItemRecord> source)

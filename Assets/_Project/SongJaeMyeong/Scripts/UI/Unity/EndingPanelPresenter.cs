@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using OpenSourceTeam6.UI.Core;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -43,6 +44,12 @@ namespace OpenSourceTeam6.UI.Unity
         private Scrollbar _narrativeScrollbar;
         private float _lastViewportWidth;
         private Button _viewCinematicButton;
+        private GameOverRetryButtons _retryOptions;
+        private bool _showRetryOptions;
+        private readonly List<GameObject> _hiddenPreviewButtons = new(4);
+        private Vector2 _defaultLobbyButtonPosition;
+        private Vector2 _defaultLobbyButtonSize;
+        private float? _defaultCutsceneCaptionBottomInset;
 
         public bool IsVisible => (_panelRoot != null ? _panelRoot : gameObject).activeSelf;
         public StoreEndingType CurrentEndingType { get; private set; }
@@ -55,6 +62,84 @@ namespace OpenSourceTeam6.UI.Unity
         public void BindAudioPlayer(IStoreAudioPlayer audioPlayer)
         {
             _audioPlayer = audioPlayer;
+        }
+
+        public static bool IsFailureEnding(StoreEndingType endingType) =>
+            endingType == StoreEndingType.BadEnding1_TargetShortfall ||
+            endingType == StoreEndingType.BadEnding2_StressOverflow ||
+            endingType == StoreEndingType.BadEnding3_Arsonist;
+
+        public void ConfigureRetryOptions(int dayNumber, bool canRetryCurrent, bool canRetryPrevious, Action<GameOverRetryChoice> onRetry)
+        {
+            _showRetryOptions = dayNumber > 0 && onRetry != null;
+            if (isActiveAndEnabled) ApplyPreviewButtonsVisibility();
+
+            RectTransform lobbyRect = _returnLobbyButton != null ? (RectTransform)_returnLobbyButton.transform : null;
+            if (_retryOptions == null)
+            {
+                if (!_showRetryOptions) return;
+
+                Transform parent = lobbyRect != null ? lobbyRect.parent : (_panelRoot != null ? _panelRoot.transform : transform);
+                _retryOptions = new GameOverRetryButtons(parent, _headerTitleText != null ? _headerTitleText.font : null, 20);
+                var row = _retryOptions.Root;
+                row.anchorMin = row.anchorMax = row.pivot = new Vector2(0.5f, 0f);
+                row.anchoredPosition = new Vector2(-118f, 24f);
+                row.sizeDelta = new Vector2(644f, 54f);
+                if (lobbyRect != null)
+                {
+                    _defaultLobbyButtonPosition = lobbyRect.anchoredPosition;
+                    _defaultLobbyButtonSize = lobbyRect.sizeDelta;
+                }
+            }
+
+            if (lobbyRect != null)
+            {
+                lobbyRect.anchoredPosition = _showRetryOptions ? new Vector2(336f, 24f) : _defaultLobbyButtonPosition;
+                lobbyRect.sizeDelta = _showRetryOptions ? new Vector2(212f, 54f) : _defaultLobbyButtonSize;
+            }
+
+            Action<GameOverRetryChoice> callback = null;
+            if (_showRetryOptions)
+            {
+                callback = choice =>
+                {
+                    _audioPlayer?.PlaySfx(StoreSfxId.UiClick);
+                    onRetry(choice);
+                };
+            }
+
+            _retryOptions.Configure(_showRetryOptions && canRetryCurrent, _showRetryOptions && dayNumber > 1 && canRetryPrevious, callback);
+        }
+
+        private void ApplyPreviewButtonsVisibility()
+        {
+            if (!_showRetryOptions)
+            {
+                RestorePreviewButtons();
+                return;
+            }
+
+            HidePreviewButton(_previewNormal1Button);
+            HidePreviewButton(_previewNormal2Button);
+            HidePreviewButton(_previewBad1Button);
+            HidePreviewButton(_previewBad2Button);
+        }
+
+        private void HidePreviewButton(Button button)
+        {
+            if (button == null || !button.gameObject.activeSelf) return;
+
+            _hiddenPreviewButtons.Add(button.gameObject);
+            button.gameObject.SetActive(false);
+        }
+
+        private void RestorePreviewButtons()
+        {
+            foreach (GameObject button in _hiddenPreviewButtons)
+            {
+                if (button != null) button.SetActive(true);
+            }
+            _hiddenPreviewButtons.Clear();
         }
 
         private void OnEnable()
@@ -95,11 +180,14 @@ namespace OpenSourceTeam6.UI.Unity
                 }
             }
 
+            ApplyPreviewButtonsVisibility();
             ApplyCrispTypography();
         }
 
         private void OnDisable()
         {
+            RestorePreviewButtons();
+
             if (_previewNormal1Button != null)
             {
                 _previewNormal1Button.onClick.RemoveListener(HandlePreviewNormal1Clicked);
@@ -518,6 +606,10 @@ namespace OpenSourceTeam6.UI.Unity
         {
             ApplyCrispTypography();
             CurrentEndingType = report.EndingType;
+            if (!IsFailureEnding(report.EndingType))
+            {
+                ConfigureRetryOptions(0, false, false, null);
+            }
 
             if (_headerBanner != null)
             {
@@ -551,9 +643,10 @@ namespace OpenSourceTeam6.UI.Unity
                 _conditionSummaryText.text = report.ConditionSummary;
             }
 
+            bool hasCinematic = StoreEndingCinematicDirector.SupportsCinematic(report.EndingType);
             if (_cutscenePlaceholderText != null)
             {
-                _cutscenePlaceholderText.text = StoreEndingCinematicDirector.SupportsCinematic(report.EndingType)
+                _cutscenePlaceholderText.text = hasCinematic
                     ? BuildActiveCinematicSlotCaption(report.EndingType)
                     : report.CutscenePlaceholderLabel;
             }
@@ -561,7 +654,15 @@ namespace OpenSourceTeam6.UI.Unity
             EnsureViewCinematicButton();
             if (_viewCinematicButton != null)
             {
-                _viewCinematicButton.gameObject.SetActive(StoreEndingCinematicDirector.SupportsCinematic(report.EndingType));
+                _viewCinematicButton.gameObject.SetActive(hasCinematic);
+                RectTransform caption = _cutscenePlaceholderText.rectTransform;
+                RectTransform action = (RectTransform)_viewCinematicButton.transform;
+                Vector2 captionInset = caption.offsetMin;
+                _defaultCutsceneCaptionBottomInset ??= captionInset.y;
+                captionInset.y = hasCinematic
+                    ? Mathf.Max(_defaultCutsceneCaptionBottomInset.Value, action.anchoredPosition.y + action.sizeDelta.y + 8f)
+                    : _defaultCutsceneCaptionBottomInset.Value;
+                caption.offsetMin = captionInset;
             }
             if (_retryGameButton != null)
             {
@@ -612,6 +713,7 @@ namespace OpenSourceTeam6.UI.Unity
         private void HandlePreviewBad1Clicked()
         {
             _audioPlayer?.PlaySfx(StoreSfxId.UiClick);
+            ConfigureRetryOptions(0, false, false, null);
             StoreEndingReport report = StoreEndingRules.BuildReport(
                 StoreEndingType.BadEnding1_TargetShortfall,
                 _currentPersona,
@@ -626,6 +728,7 @@ namespace OpenSourceTeam6.UI.Unity
         private void HandlePreviewBad2Clicked()
         {
             _audioPlayer?.PlaySfx(StoreSfxId.UiClick);
+            ConfigureRetryOptions(0, false, false, null);
             StoreEndingReport report = StoreEndingRules.BuildReport(
                 StoreEndingType.BadEnding2_StressOverflow,
                 _currentPersona,

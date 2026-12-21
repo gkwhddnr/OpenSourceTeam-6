@@ -23,6 +23,7 @@ namespace OpenSourceTeam6.UI.Unity
     {
         [Header("Root")]
         [SerializeField] private GameObject hudRoot;
+        internal RectTransform OverlayRoot => (hudRoot != null ? hudRoot.transform : transform) as RectTransform;
 
         [Header("Top Store Bar")]
         [SerializeField] private Text dayLabelText;
@@ -109,7 +110,7 @@ namespace OpenSourceTeam6.UI.Unity
         private static readonly Color BannerSystemErrorColor = new Color(0.48f, 0.26f, 0.12f, 0.96f);
 
         private bool hasSanitizedLegacyVoiceGuides;
-        private bool hasUpgradedEmployeeCardTypography;
+        private bool employeeNoteTypographyApplied;
 
         private void OnEnable()
         {
@@ -167,7 +168,6 @@ namespace OpenSourceTeam6.UI.Unity
                 SanitizeLegacyVoiceKeyGuidesOnce();
                 EnsureCollapsibleNoteWidgets();
                 EnsureCollapsibleStoreMapWidgets();
-                UpgradeEmployeeCardTypographyOnce();
                 ApplyEmployeeCardFoldState();
                 ApplyStoreMapFoldState();
                 EnsureDockChatHistoryWidgets();
@@ -827,8 +827,14 @@ namespace OpenSourceTeam6.UI.Unity
                 return;
             }
 
-            Font uiFont = ResolveUiFont();
-            Transform postItContent = employeeStatusCardRoot.transform.Find("PostItContent");
+            Font uiFont = ResolveDockUiFont();
+            var postItContent = employeeStatusCardRoot.transform.Find("PostItContent") as RectTransform;
+            if (postItContent != null && !employeeNoteTypographyApplied)
+            {
+                UiCrispTypographyUtility.ApplyPaperNoteTypography(postItContent, uiFont);
+                FitEmployeeNoteText(postItContent);
+                employeeNoteTypographyApplied = true;
+            }
 
             // 1. 펼친 상태(포스트잇 최하단 · 충성도 숫자 바로 아래) '접기(G)' 텍스트
             if (expandedCollapseHintRoot == null)
@@ -848,14 +854,14 @@ namespace OpenSourceTeam6.UI.Unity
                     hintRt.anchorMin = new Vector2(1f, 0f);
                     hintRt.anchorMax = new Vector2(1f, 0f);
                     hintRt.pivot = new Vector2(1f, 0f);
-                    hintRt.anchoredPosition = postItContent != null ? new Vector2(0f, 12f) : new Vector2(-24f, 14f);
-                    hintRt.sizeDelta = postItContent != null ? new Vector2(240f, 54f) : new Vector2(120f, 28f);
+                    hintRt.anchoredPosition = postItContent != null ? new Vector2(0f, 6f) : new Vector2(-24f, 14f);
+                    hintRt.sizeDelta = new Vector2(120f, 28f);
 
                     Text hintText = expandedCollapseHintRoot.GetComponent<Text>();
-                    hintText.font = ResolveDockUiFont();
-                    hintText.fontSize = postItContent != null ? 40 : 20;
+                    hintText.font = uiFont;
+                    hintText.fontSize = 18;
                     hintText.fontStyle = FontStyle.Normal;
-                    hintText.color = new Color(0.24f, 0.20f, 0.16f, 0.88f);
+                    hintText.color = new Color(0.09f, 0.08f, 0.07f, 1f);
                     hintText.alignment = TextAnchor.MiddleRight;
                     hintText.horizontalOverflow = HorizontalWrapMode.Overflow;
                     hintText.verticalOverflow = VerticalWrapMode.Overflow;
@@ -912,7 +918,7 @@ namespace OpenSourceTeam6.UI.Unity
                     iconBtn.targetGraphic = iconImg;
                     iconBtn.onClick.AddListener(HandleFoldToggleButtonClicked);
 
-                    // 쪽지 아래 '펼치기(G)' (배경 박스 없이 2x 슈퍼샘플링 흰색 글씨 + 검은색 테두리)
+                    // 쪽지 아래 '펼치기(G)' (흰색 글씨와 검은 테두리)
                     GameObject expandObj = new GameObject("ExpandHintLabel", typeof(RectTransform), typeof(Text), typeof(Outline), typeof(Shadow), typeof(Button));
                     expandObj.transform.SetParent(collapsedNoteRoot.transform, false);
 
@@ -921,12 +927,11 @@ namespace OpenSourceTeam6.UI.Unity
                     expandRt.anchorMax = new Vector2(0.5f, 0f);
                     expandRt.pivot = new Vector2(0.5f, 0f);
                     expandRt.anchoredPosition = new Vector2(0f, 2f);
-                    expandRt.sizeDelta = new Vector2(260f, 56f);
-                    expandRt.localScale = new Vector3(0.5f, 0.5f, 1f);
+                    expandRt.sizeDelta = new Vector2(130f, 28f);
 
                     Text expandText = expandObj.GetComponent<Text>();
                     expandText.font = uiFont;
-                    expandText.fontSize = 36;
+                    expandText.fontSize = 18;
                     expandText.fontStyle = FontStyle.Normal;
                     expandText.color = Color.white;
                     expandText.alignment = TextAnchor.MiddleCenter;
@@ -937,17 +942,50 @@ namespace OpenSourceTeam6.UI.Unity
 
                     Outline expandOutline = expandObj.GetComponent<Outline>();
                     expandOutline.effectColor = new Color(0f, 0f, 0f, 0.98f);
-                    expandOutline.effectDistance = new Vector2(2.6f, -2.6f);
+                    expandOutline.effectDistance = new Vector2(1.3f, -1.3f);
 
                     Shadow expandShadow = expandObj.GetComponent<Shadow>();
                     expandShadow.effectColor = new Color(0f, 0f, 0f, 0.85f);
-                    expandShadow.effectDistance = new Vector2(0f, -3f);
+                    expandShadow.effectDistance = new Vector2(0f, -1.5f);
 
                     Button expandBtn = expandObj.GetComponent<Button>();
                     expandBtn.targetGraphic = expandText;
                     expandBtn.onClick.AddListener(HandleFoldToggleButtonClicked);
                 }
             }
+        }
+
+        private void FitEmployeeNoteText(RectTransform content)
+        {
+            if (employeeHeaderText == null || currentRoleText == null) return;
+
+            // Keep the paper padding and leave room for the longest saved persona.
+            const float extraHeight = 22f;
+            var paper = (RectTransform)content.parent;
+            paper.sizeDelta += Vector2.up * extraHeight;
+            content.sizeDelta += Vector2.up * extraHeight;
+
+            RectTransform header = employeeHeaderText.rectTransform;
+            header.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 65f + extraHeight);
+            employeeHeaderText.lineSpacing = 1f;
+            employeeHeaderText.resizeTextForBestFit = true;
+            employeeHeaderText.resizeTextMinSize = 16;
+            employeeHeaderText.resizeTextMaxSize = employeeHeaderText.fontSize;
+            employeeHeaderText.verticalOverflow = VerticalWrapMode.Truncate;
+
+            foreach (RectTransform row in content)
+            {
+                if (row == header || row.anchorMin.y != 1f) continue;
+                row.anchoredPosition += Vector2.down * (18f + extraHeight);
+            }
+
+            RectTransform role = currentRoleText.rectTransform;
+            role.anchoredPosition = new Vector2(role.anchoredPosition.x, -66f - extraHeight);
+            role.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 42f);
+            currentRoleText.resizeTextForBestFit = true;
+            currentRoleText.resizeTextMinSize = 16;
+            currentRoleText.resizeTextMaxSize = currentRoleText.fontSize;
+            currentRoleText.verticalOverflow = VerticalWrapMode.Truncate;
         }
 
         private void ApplyEmployeeCardFoldState()
@@ -1420,112 +1458,6 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             return ResolveUiFont();
-        }
-
-        private void UpgradeEmployeeCardTypographyOnce()
-        {
-            if (hasUpgradedEmployeeCardTypography) return;
-            hasUpgradedEmployeeCardTypography = true;
-
-            if (employeeStatusCardRoot == null) return;
-
-            Font readableFont = ResolveDockUiFont();
-            RectTransform cardRt = employeeStatusCardRoot.GetComponent<RectTransform>();
-            if (cardRt != null && (cardRt.sizeDelta.x < 542f || cardRt.sizeDelta.y < 432f))
-            {
-                cardRt.sizeDelta = new Vector2(544f, 434f);
-            }
-
-            Transform postItContent = employeeStatusCardRoot.transform.Find("PostItContent");
-            if (postItContent is RectTransform contentRt && (contentRt.sizeDelta.x < 894f || contentRt.sizeDelta.y < 674f))
-            {
-                contentRt.sizeDelta = new Vector2(896f, 676f);
-            }
-
-            Text[] cardTexts = employeeStatusCardRoot.GetComponentsInChildren<Text>(true);
-            for (int i = 0; i < cardTexts.Length; i++)
-            {
-                Text t = cardTexts[i];
-                if (t == null) continue;
-                if (readableFont != null)
-                {
-                    t.font = readableFont;
-                }
-            }
-
-            if (employeeHeaderText != null)
-            {
-                employeeHeaderText.fontSize = 40;
-                employeeHeaderText.lineSpacing = 1.14f;
-                employeeHeaderText.rectTransform.anchoredPosition = Vector2.zero;
-                employeeHeaderText.rectTransform.sizeDelta = new Vector2(0f, 128f);
-            }
-
-            if (currentRoleText != null)
-            {
-                currentRoleText.fontSize = 38;
-                currentRoleText.rectTransform.anchoredPosition = new Vector2(0f, -140f);
-                currentRoleText.rectTransform.sizeDelta = new Vector2(600f, 60f);
-            }
-
-            if (moveBadgeText != null)
-            {
-                moveBadgeText.fontSize = 36;
-            }
-
-            if (stressValueText != null) stressValueText.fontSize = 40;
-            if (fatigueValueText != null) fatigueValueText.fontSize = 40;
-            if (loyaltyValueText != null) loyaltyValueText.fontSize = 40;
-
-            if (postItContent != null)
-            {
-                Transform moveBadgeTr = postItContent.Find("MoveBadge");
-                if (moveBadgeTr is RectTransform moveBadgeRt)
-                {
-                    moveBadgeRt.anchoredPosition = new Vector2(0f, -140f);
-                    moveBadgeRt.sizeDelta = new Vector2(224f, 60f);
-                }
-
-                Transform ruleTr = postItContent.Find("EmpNoteRule");
-                if (ruleTr is RectTransform ruleRt)
-                {
-                    ruleRt.anchoredPosition = new Vector2(0f, -214f);
-                }
-
-                string[] statPrefixes = { "스트레스", "피로도", "충성도" };
-                float[] rowY = { -246f, -342f, -438f };
-                for (int i = 0; i < statPrefixes.Length; i++)
-                {
-                    Transform lblTr = postItContent.Find(statPrefixes[i] + "_Label");
-                    if (lblTr != null && lblTr.TryGetComponent(out Text lblTxt))
-                    {
-                        lblTxt.fontSize = 42;
-                        RectTransform lblRt = lblTxt.rectTransform;
-                        lblRt.anchoredPosition = new Vector2(0f, rowY[i]);
-                        lblRt.sizeDelta = new Vector2(180f, 58f);
-                    }
-
-                    Transform trackTr = postItContent.Find(statPrefixes[i] + "_Track");
-                    if (trackTr is RectTransform trackRt)
-                    {
-                        trackRt.anchoredPosition = new Vector2(186f, rowY[i] - 14f);
-                        trackRt.sizeDelta = new Vector2(380f, 30f);
-                    }
-
-                    Transform valTr = postItContent.Find(statPrefixes[i] + "_Value");
-                    if (valTr != null && valTr.TryGetComponent(out Text valTxt))
-                    {
-                        valTxt.fontSize = 40;
-                        valTxt.rectTransform.anchoredPosition = new Vector2(0f, rowY[i]);
-                        valTxt.rectTransform.sizeDelta = new Vector2(236f, 58f);
-                    }
-                }
-            }
-
-            if (expandedCollapseHintRoot != null && expandedCollapseHintRoot.TryGetComponent(out Text hintTxt))
-            {
-                hintTxt.fontSize = Mathf.Max(hintTxt.fontSize, postItContent != null ? 40 : 20);
-            }
         }
 
         private void HandleChatHistoryToggleButtonClicked()

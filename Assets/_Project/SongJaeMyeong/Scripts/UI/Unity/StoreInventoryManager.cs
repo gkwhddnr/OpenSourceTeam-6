@@ -87,6 +87,20 @@ namespace OpenSourceTeam6.UI.Unity
         [SerializeField] private List<StoreItemRecord> liveItemsSnapshot = new List<StoreItemRecord>();
 
         private StoreInventoryLedger ledger;
+        internal sealed class DayStartCheckpoint
+        {
+            internal readonly StoreInventoryLedger Ledger;
+            internal readonly Dictionary<GameObject, bool> ShelfStates;
+            internal readonly int SaleRandomSeed;
+
+            internal DayStartCheckpoint(StoreInventoryLedger ledger, Dictionary<GameObject, bool> shelfStates, int saleRandomSeed)
+            {
+                Ledger = ledger;
+                ShelfStates = shelfStates;
+                SaleRandomSeed = saleRandomSeed;
+            }
+        }
+
         private readonly Dictionary<int, string> pendingCustomerPickedItemIds = new Dictionary<int, string>();
         private readonly Dictionary<int, GameObject> customerHiddenShelfVisuals = new Dictionary<int, GameObject>();
         private readonly Dictionary<string, List<GameObject>> shelfVisualsByItemId = new Dictionary<string, List<GameObject>>(StringComparer.OrdinalIgnoreCase);
@@ -1259,38 +1273,54 @@ namespace OpenSourceTeam6.UI.Unity
 
         public void ResetForNewGame()
         {
-            if (checkoutSoundAndRollCoroutine != null)
-            {
-                StopCoroutine(checkoutSoundAndRollCoroutine);
-                checkoutSoundAndRollCoroutine = null;
-            }
-            isCheckoutSoundInProgress = false;
-            isCheckoutLaneConfigured = false;
-            pendingCustomerPickedItemIds.Clear();
-            customerHiddenShelfVisuals.Clear();
+            npcPopulation?.ResetForDayReplay();
+            ResetCheckoutState();
             RestoreAllShelfVisuals();
-            staffCheckoutTimer = 0f;
-            lastWaitingCustomerId = -1;
             ledger = new StoreInventoryLedger(StoreInventoryCatalog.CreateDefaultKoreanStoreItems());
             ApplyInitialStockSeeds();
             IndexSceneShelfVisuals(syncLedgerCounts: true);
             EnsureNpcShelfProductsConfigured();
-            EnsureCleanlinessController();
-            EnsureDailyEventsController();
-            cleanlinessController?.ResetForDay(1);
-            dailyEventsController?.ResetForDay(1);
-            displayedTodayRevenueWon = 0;
-            displayedTodayUnitsSold = 0;
-            todayOutOfStockWalkoutCount = 0;
-            todayMessyShelfWalkoutCount = 0;
-            todayCheckoutTimeoutWalkoutCount = 0;
-            SyncInspectorMirror();
-            SaveSalesLogToDisk();
+            ResetDayEvents(1);
+            RefreshDayInventory();
         }
 
         public void BeginNextDay(int? explicitDayNumber = null)
         {
             EnsureInitialized();
+            ResetCheckoutState();
+            ledger.BeginNewDay();
+            int targetDay = explicitDayNumber ?? (uiController != null ? uiController.CurrentDayNumber : 2);
+            ResetDayEvents(targetDay);
+            RefreshDayInventory();
+        }
+
+        internal DayStartCheckpoint CaptureDayStartCheckpoint()
+        {
+            EnsureInitialized();
+            if (!isShelfVisualsIndexed) IndexSceneShelfVisuals(syncLedgerCounts: false);
+            var shelfStates = new Dictionary<GameObject, bool>();
+            foreach (List<GameObject> visuals in shelfVisualsByItemId.Values)
+                foreach (GameObject visual in visuals)
+                    if (visual != null) shelfStates[visual] = visual.activeSelf;
+            return new DayStartCheckpoint(ledger.Copy(), shelfStates, saleRandomSeed);
+        }
+
+        internal void RestoreDayStartCheckpoint(DayStartCheckpoint checkpoint, int dayNumber)
+        {
+            // Removing customers and events can return reserved stock and reactivate shelf objects.
+            // Finish that cleanup on the old state before applying the opening state.
+            npcPopulation?.ResetForDayReplay();
+            ResetCheckoutState();
+            ResetDayEvents(dayNumber);
+            ledger = checkpoint.Ledger.Copy();
+            saleRandomSeed = checkpoint.SaleRandomSeed;
+            foreach (var state in checkpoint.ShelfStates)
+                if (state.Key != null) state.Key.SetActive(state.Value);
+            RefreshDayInventory();
+        }
+
+        private void ResetCheckoutState()
+        {
             if (checkoutSoundAndRollCoroutine != null)
             {
                 StopCoroutine(checkoutSoundAndRollCoroutine);
@@ -1302,14 +1332,23 @@ namespace OpenSourceTeam6.UI.Unity
             customerHiddenShelfVisuals.Clear();
             staffCheckoutTimer = 0f;
             lastWaitingCustomerId = -1;
-            ledger.BeginNewDay();
-            int targetDay = explicitDayNumber ?? (uiController != null ? uiController.CurrentDayNumber : 2);
+            waitingCheckoutCustomerId = -1;
+            waitingCheckoutProductTag = string.Empty;
+            SetPosPromptVisible(false, string.Empty);
+        }
+
+        private void ResetDayEvents(int dayNumber)
+        {
             EnsureCleanlinessController();
             EnsureDailyEventsController();
-            cleanlinessController?.ResetForDay(targetDay);
-            dailyEventsController?.ResetForDay(targetDay);
-            displayedTodayRevenueWon = 0;
-            displayedTodayUnitsSold = 0;
+            cleanlinessController?.ResetForDay(dayNumber);
+            dailyEventsController?.ResetForDay(dayNumber);
+        }
+
+        private void RefreshDayInventory()
+        {
+            displayedTodayRevenueWon = ledger.TodayRevenueWon;
+            displayedTodayUnitsSold = ledger.TodayUnitsSold;
             todayOutOfStockWalkoutCount = 0;
             todayMessyShelfWalkoutCount = 0;
             todayCheckoutTimeoutWalkoutCount = 0;

@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using OpenSourceTeam6.Time.Core;
 using OpenSourceTeam6.Time.Unity;
@@ -112,6 +113,28 @@ namespace OpenSourceTeam6.UI.Unity
         private readonly Dictionary<int, StoreReputationDaySnapshot> reputationSnapshotsByDay = new Dictionary<int, StoreReputationDaySnapshot>();
         private StoreReputationDaySnapshot latestReputationSnapshot = StoreReputationDaySnapshot.CreateDefault();
         private readonly Dictionary<int, float> dailyClosingStressByDay = new Dictionary<int, float>();
+        private readonly Dictionary<int, DayStartCheckpoint> dayStartCheckpoints = new Dictionary<int, DayStartCheckpoint>();
+        private int gameOverDay;
+
+        private readonly struct DayStartCheckpoint
+        {
+            public readonly int BalanceWon;
+            public readonly float DurationSeconds;
+            public readonly EmployeePersonaSetupData Persona;
+            public readonly EmployeeHudSnapshot Employee;
+            public readonly StoreInventoryManager.DayStartCheckpoint Inventory;
+
+            public DayStartCheckpoint(
+                int balanceWon, float durationSeconds, EmployeePersonaSetupData persona,
+                EmployeeHudSnapshot employee, StoreInventoryManager.DayStartCheckpoint inventory)
+            {
+                BalanceWon = balanceWon;
+                DurationSeconds = durationSeconds;
+                Persona = persona;
+                Employee = employee;
+                Inventory = inventory;
+            }
+        }
 
         public UiScreenMode CurrentMode { get; private set; } = UiScreenMode.Lobby;
         public EmployeePersonaSetupData CurrentPersona { get; private set; } = EmployeePersonaPresets.CreatePreset1();
@@ -128,6 +151,7 @@ namespace OpenSourceTeam6.UI.Unity
         public bool IsTransitionFading => isTransitionFading;
         public bool IsOnboardingBlocking => onboardingController != null && onboardingController.IsBlockingInput;
         public bool IsExternalModalOpen => externalModalCount > 0;
+        public bool IsReplayingDay { get; private set; }
         public float CurrentEmployeeStress => lastEmployeeSnapshot.Stress;
         public float CurrentEmployeeFatigue => lastEmployeeSnapshot.Fatigue;
         public float CurrentEmployeeLoyalty => lastEmployeeSnapshot.Loyalty;
@@ -230,6 +254,7 @@ namespace OpenSourceTeam6.UI.Unity
                 demoRates.InitialStress,
                 demoRates.InitialFatigue,
                 CurrentPersona.Profile.Loyalty);
+            SetWorldStatusPresenter(worldStatusPresenter);
         }
 
         private void SanitizeLegacySerializedEconomySettings()
@@ -566,6 +591,7 @@ namespace OpenSourceTeam6.UI.Unity
             worldStatusPresenter = presenter;
             if (worldStatusPresenter != null)
             {
+                if (inGameHud != null) worldStatusPresenter.BindHud(inGameHud.OverlayRoot);
                 worldStatusPresenter.RenderSnapshot(lastEmployeeSnapshot);
             }
         }
@@ -589,7 +615,7 @@ namespace OpenSourceTeam6.UI.Unity
             if (worldStatusPresenter != null)
             {
                 worldStatusPresenter.SetFollowTarget(employeeTransform);
-                worldStatusPresenter.RenderSnapshot(lastEmployeeSnapshot);
+                SetWorldStatusPresenter(worldStatusPresenter);
             }
         }
 
@@ -699,6 +725,8 @@ namespace OpenSourceTeam6.UI.Unity
         {
             CancelActiveFadeTransition();
             stressOverflowEndingTriggered = false;
+            gameOverDay = 0;
+            dayStartCheckpoints.Clear();
             ClearCampaignStressHistory();
             lastEmployeeAiDialogue = string.Empty;
             CloseSettingsPanel();
@@ -762,8 +790,12 @@ namespace OpenSourceTeam6.UI.Unity
             StartDayInternal(dayNumber, startingBalanceWon, durationSeconds, playDoorChime: true);
         }
 
-        private void StartDayInternal(int dayNumber, int startingBalanceWon, float durationSeconds, bool playDoorChime)
+        private void StartDayInternal(
+            int dayNumber, int startingBalanceWon, float durationSeconds, bool playDoorChime,
+            StoreInventoryManager.DayStartCheckpoint inventoryCheckpoint = null)
         {
+            dayNumber = Mathf.Max(1, dayNumber);
+            gameOverDay = 0;
             if (settlementSession == null)
             {
                 settlementSession = new DaySettlementSession(settlementSettings);
@@ -780,25 +812,33 @@ namespace OpenSourceTeam6.UI.Unity
                 }
             }
 
-            if (dayNumber <= 1)
+            settlementSession.SetTargetBalanceWon(ComputeTargetBalanceForDay(dayNumber));
+            settlementSession.SetTargetSalesRevenueWon(0);
+            settlementSession.SetFixedOperatingCostWon(0);
+            settlementSession.Reset(dayNumber, startingBalanceWon);
+
+            if (dayNumber == 1)
             {
+                dayStartCheckpoints.Clear();
                 ClearStoreReputationHistory();
                 ClearCampaignStressHistory();
-                settlementSession.SetTargetBalanceWon(ComputeTargetBalanceForDay(1));
-                settlementSession.SetTargetSalesRevenueWon(0);
-                settlementSession.SetFixedOperatingCostWon(0);
-                settlementSession.Reset(1, startingBalanceWon);
-                inventoryManager?.ResetForNewGame();
+            }
+
+            if (dayNumber == 1 || IsReplayingDay)
+            {
+                lastEmployeeAiDialogue = string.Empty;
                 inGameHud?.ClearChatLog();
                 inGameHud?.SetChatHistoryExpanded(false);
             }
-            else
+
+            if (inventoryManager != null)
             {
-                settlementSession.SetTargetBalanceWon(ComputeTargetBalanceForDay(dayNumber));
-                settlementSession.SetTargetSalesRevenueWon(0);
-                settlementSession.SetFixedOperatingCostWon(0);
-                settlementSession.Reset(dayNumber, startingBalanceWon);
-                inventoryManager?.BeginNextDay(dayNumber);
+                if (inventoryCheckpoint != null)
+                    inventoryManager.RestoreDayStartCheckpoint(inventoryCheckpoint, dayNumber);
+                else if (dayNumber == 1)
+                    inventoryManager.ResetForNewGame();
+                else
+                    inventoryManager.BeginNextDay(dayNumber);
             }
 
             remainingDaySeconds = durationSeconds > 0f ? durationSeconds : settlementSettings.DayDurationSeconds;
@@ -811,10 +851,6 @@ namespace OpenSourceTeam6.UI.Unity
             RestoreTimeScale();
 
             stressOverflowEndingTriggered = false;
-            if (dayNumber <= 1)
-            {
-                lastEmployeeAiDialogue = string.Empty;
-            }
             CurrentMode = UiScreenMode.InGame;
             StopEndingCinematic();
             lastVoiceStage = VoiceProcessStage.Idle;
@@ -847,6 +883,11 @@ namespace OpenSourceTeam6.UI.Unity
 
             PrepareTimeSystemForDayStart(dayNumber);
             DayStarted?.Invoke();
+            StoreInventoryManager.DayStartCheckpoint openingInventory = inventoryManager != null
+                ? inventoryManager.CaptureDayStartCheckpoint()
+                : null;
+            dayStartCheckpoints[dayNumber] = new DayStartCheckpoint(
+                startingBalanceWon, totalDaySeconds, CurrentPersona, lastEmployeeSnapshot, openingInventory);
             RefreshTopBar();
             if (playDoorChime)
             {
@@ -1302,9 +1343,15 @@ namespace OpenSourceTeam6.UI.Unity
 
         private void PresentEndingReport(StoreEndingReport report, bool wasAlreadyEndingVisible, float revealLeadSeconds = 0f)
         {
+            bool isFailure = EndingPanelPresenter.IsFailureEnding(report.EndingType);
+            gameOverDay = isFailure ? CurrentDayNumber : 0;
+            bool canRetryCurrent = isFailure && dayStartCheckpoints.ContainsKey(gameOverDay);
+            bool canRetryPrevious = isFailure && gameOverDay > 1 && dayStartCheckpoints.ContainsKey(gameOverDay - 1);
+            Action<GameOverRetryChoice> onRetry = isFailure ? HandleGameOverRetry : null;
             if (endingPanel != null)
             {
                 endingPanel.RenderReport(report);
+                endingPanel.ConfigureRetryOptions(gameOverDay, canRetryCurrent, canRetryPrevious, onRetry);
             }
 
             if (StoreEndingCinematicDirector.SupportsCinematic(report.EndingType))
@@ -1322,7 +1369,11 @@ namespace OpenSourceTeam6.UI.Unity
                     ToggleEndingReportFromCinematic,
                     ShowLobby,
                     () => endingPanel != null && endingPanel.IsVisible,
-                    initialRevealDelaySeconds: revealLeadSeconds);
+                    initialRevealDelaySeconds: revealLeadSeconds,
+                    retryDayNumber: gameOverDay,
+                    canRetryCurrent: canRetryCurrent,
+                    canRetryPrevious: canRetryPrevious,
+                    onRetry: onRetry);
             }
             else
             {
@@ -1335,10 +1386,7 @@ namespace OpenSourceTeam6.UI.Unity
 
             if (!wasAlreadyEndingVisible)
             {
-                bool isBadEnding = report.EndingType == StoreEndingType.BadEnding1_TargetShortfall ||
-                                   report.EndingType == StoreEndingType.BadEnding2_StressOverflow ||
-                                   report.EndingType == StoreEndingType.BadEnding3_Arsonist;
-                activeAudioPlayer?.PlaySfx(isBadEnding ? StoreSfxId.ReactionRefuseOrCrisis : StoreSfxId.PaperFlip);
+                activeAudioPlayer?.PlaySfx(isFailure ? StoreSfxId.ReactionRefuseOrCrisis : StoreSfxId.PaperFlip);
             }
 
             SyncBgmForCurrentState();
@@ -1403,6 +1451,7 @@ namespace OpenSourceTeam6.UI.Unity
 
         private void HandleEndingPreviewSelected(StoreEndingType endingType, StoreEndingReport report)
         {
+            gameOverDay = 0;
             const float previewHold = 0.06f;
             const float previewFadeIn = 0.72f;
             float revealLead = previewHold + previewFadeIn * 0.62f;
@@ -2495,7 +2544,7 @@ namespace OpenSourceTeam6.UI.Unity
             return onboardingController;
         }
 
-        private Font ResolveTransitionTitleFont()
+        internal Font ResolveTransitionTitleFont()
         {
             if (lobbyPanel != null)
             {
@@ -2736,7 +2785,7 @@ namespace OpenSourceTeam6.UI.Unity
                     lastSettlementResult,
                     CurrentPersona,
                     lastEmployeeSnapshot,
-                    ResolvePaperFont(),
+                    ResolveTransitionTitleFont(),
                     ResolveClipboardSprite());
             }
 
@@ -2772,25 +2821,11 @@ namespace OpenSourceTeam6.UI.Unity
                 employeeSettlementPanel = panelObj.AddComponent<EmployeeSettlementPanelPresenter>();
             }
 
-            employeeSettlementPanel.EnsureRuntimeUiBuilt(ResolvePaperFont(), ResolveClipboardSprite());
+            employeeSettlementPanel.EnsureRuntimeUiBuilt(ResolveTransitionTitleFont(), ResolveClipboardSprite());
             employeeSettlementPanel.BindAudioPlayer(activeAudioPlayer);
             employeeSettlementPanel.WageSettlementConfirmed -= HandleEmployeeWageSettlementConfirmed;
             employeeSettlementPanel.WageSettlementConfirmed += HandleEmployeeWageSettlementConfirmed;
             return employeeSettlementPanel;
-        }
-
-        private Font ResolvePaperFont()
-        {
-            if (personaSetupPanel != null)
-            {
-                Text paperTxt = personaSetupPanel.GetComponentInChildren<Text>(true);
-                if (paperTxt != null && paperTxt.font != null)
-                {
-                    return paperTxt.font;
-                }
-            }
-
-            return ResolveTransitionTitleFont();
         }
 
         private Sprite ResolveClipboardSprite()
@@ -2860,10 +2895,64 @@ namespace OpenSourceTeam6.UI.Unity
         {
             if (isTransitionFading) return;
 
+            if (gameOverDay > 0)
+            {
+                HandleGameOverRetry(GameOverRetryChoice.CurrentDay);
+                return;
+            }
+
             StartFadeTransition(() =>
             {
                 StartDayInternal(1, settlementSettings.StartingBalanceWon, settlementSettings.DayDurationSeconds, playDoorChime: true);
             }, dayBannerText: "1일차");
+        }
+
+        private void HandleGameOverRetry(GameOverRetryChoice choice)
+        {
+            if (isTransitionFading || gameOverDay <= 0 || !IsEndingVisible) return;
+
+            if (choice == GameOverRetryChoice.FromBeginning)
+            {
+                lastSettlementResult = default;
+                ShowLobby();
+                ShowPersonaSetup();
+                return;
+            }
+
+            int day = choice == GameOverRetryChoice.PreviousDay ? gameOverDay - 1 : gameOverDay;
+            if (!dayStartCheckpoints.TryGetValue(day, out DayStartCheckpoint checkpoint)) return;
+
+            StartFadeTransition(() => ReplayDay(day, checkpoint), dayBannerText: $"{day}일차");
+        }
+
+        private void ReplayDay(int day, DayStartCheckpoint checkpoint)
+        {
+            StopEndingCinematic();
+            foreach (int key in dayStartCheckpoints.Keys.Where(value => value > day).ToArray())
+                dayStartCheckpoints.Remove(key);
+            foreach (int key in dailyClosingStressByDay.Keys.Where(value => value >= day).ToArray())
+                dailyClosingStressByDay.Remove(key);
+            foreach (int key in reputationSnapshotsByDay.Keys.Where(value => value > day).ToArray())
+                reputationSnapshotsByDay.Remove(key);
+
+            latestReputationSnapshot = reputationSnapshotsByDay.TryGetValue(day, out StoreReputationDaySnapshot reputation)
+                ? reputation
+                : StoreReputationDaySnapshot.CreateDefault();
+            lastSettlementResult = default;
+            CurrentPersona = checkpoint.Persona;
+            lastEmployeeSnapshot = checkpoint.Employee;
+
+            IsReplayingDay = true;
+            try
+            {
+                PersonaConfirmed?.Invoke(CurrentPersona);
+                StartDayInternal(day, checkpoint.BalanceWon, checkpoint.DurationSeconds,
+                    playDoorChime: true, inventoryCheckpoint: checkpoint.Inventory);
+            }
+            finally
+            {
+                IsReplayingDay = false;
+            }
         }
 
         private void HandleLobbyQuitClicked()
@@ -2909,6 +2998,36 @@ namespace OpenSourceTeam6.UI.Unity
             canvas.rootCanvas.pixelPerfect = true;
             if (canvas.overridePixelPerfect)
                 canvas.pixelPerfect = true;
+        }
+
+        public static void ApplyPaperNoteTypography(RectTransform content, Font font)
+        {
+            Vector3 scale = content.localScale;
+            float layoutScale = scale.x > 0f && scale.x < 1f && Mathf.Approximately(scale.x, scale.y)
+                ? scale.x
+                : 1f;
+
+            if (layoutScale < 1f)
+            {
+                // Bake the authored note scale into its layout so screen text is rasterized at its displayed size.
+                content.localScale = new Vector3(1f, 1f, scale.z);
+                content.sizeDelta *= layoutScale;
+                foreach (RectTransform child in content.GetComponentsInChildren<RectTransform>(true))
+                {
+                    if (child == content) continue;
+                    child.sizeDelta *= layoutScale;
+                    child.anchoredPosition *= layoutScale;
+                }
+            }
+
+            EnableScreenPixelAlignment(content.GetComponentInParent<Canvas>(true));
+            foreach (Text text in content.GetComponentsInChildren<Text>(true))
+            {
+                if (font != null) text.font = font;
+                text.fontSize = Mathf.Max(18, Mathf.RoundToInt(text.fontSize * layoutScale));
+                if (text.color.grayscale < 0.5f)
+                    text.color = new Color(0.09f, 0.08f, 0.07f, text.color.a);
+            }
         }
 
         public static void ApplyToHierarchy(GameObject root)

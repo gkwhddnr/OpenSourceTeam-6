@@ -48,6 +48,17 @@ namespace EmployeeVoice
         {
             if (nextDay != 1 && nextDay == day) return;
             if (nextDay == 1) Reputation = 70d;
+            ResetDailyReviews(nextDay);
+        }
+
+        public void RestartDay(int nextDay, double startingReputation)
+        {
+            Reputation = Math.Clamp(startingReputation, 0d, 100d);
+            ResetDailyReviews(nextDay);
+        }
+
+        private void ResetDailyReviews(int nextDay)
+        {
             day = nextDay;
             closed = false;
             openVisits.Clear();

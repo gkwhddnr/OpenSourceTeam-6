@@ -700,6 +700,13 @@ namespace OpenSourceTeam6.Customers.Unity
             SetAgentsStopped(pedestrians, paused);
         }
 
+        public void ResetForDayReplay()
+        {
+            ClearActivePopulation();
+            nextCustomerSpawn = Time.time;
+            nextPedestrianSpawn = Time.time;
+        }
+
         public void GetQueueSnapshot(List<CheckoutWaitSnapshot> output) => checkoutQueue.CopySnapshot(output);
 
         private void Start()
@@ -2068,7 +2075,9 @@ namespace OpenSourceTeam6.Customers.Unity
             }
         }
 
-        private void OnDisable()
+        private void OnDisable() => ClearActivePopulation();
+
+        private void ClearActivePopulation()
         {
             TrimPopulation(customers, 0);
             TrimPopulation(pedestrians, 0);

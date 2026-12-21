@@ -23,6 +23,8 @@ namespace OpenSourceTeam6.UI.Unity
         [SerializeField] private float bubbleDisplaySeconds = 4.5f;
 
         private float bubbleTimer;
+        private RectTransform hud;
+        private RectTransform bubbleRect;
         private Transform cachedMeasuredTarget;
         private float cachedTargetHeadHeight = -1f;
 
@@ -38,8 +40,48 @@ namespace OpenSourceTeam6.UI.Unity
             UiCrispTypographyUtility.ApplyToHierarchy(gameObject);
         }
 
+        // 이름표는 매장 안의 월드 UI로 유지하고, 대사만 출입문과 벽에 가리지 않는 HUD에 표시한다.
+        internal void BindHud(RectTransform root)
+        {
+            if (root == null || hud == root) return;
+            hud = root;
+            if (speechBubbleRoot == null || speechBubbleText == null) return;
+            bubbleRect = (RectTransform)speechBubbleRoot.transform;
+            bubbleRect.SetParent(hud, false);
+            bubbleRect.anchorMin = bubbleRect.anchorMax = new Vector2(0.5f, 0.5f);
+            bubbleRect.pivot = new Vector2(0.5f, 0f);
+            speechBubbleText.fontSize = 26;
+            speechBubbleText.supportRichText = false;
+            speechBubbleText.rectTransform.sizeDelta = new Vector2(-32f, -20f);
+        }
+
+        private void OnDisable()
+        {
+            HideBubble();
+        }
+
+        private void OnDestroy()
+        {
+            if (bubbleRect != null && bubbleRect.parent == hud) Destroy(speechBubbleRoot);
+        }
+
+        private void HideBubble()
+        {
+            bubbleTimer = 0f;
+            if (speechBubbleRoot != null) speechBubbleRoot.SetActive(false);
+        }
+
         private void LateUpdate()
         {
+            bool visible = hud == null || hud.gameObject.activeInHierarchy;
+            if (statusHeaderBg != null && statusHeaderBg.gameObject.activeSelf != visible)
+                statusHeaderBg.gameObject.SetActive(visible);
+            if (!visible)
+            {
+                if (bubbleTimer > 0f) HideBubble();
+                return;
+            }
+
             if (followTarget != null)
             {
                 transform.position = followTarget.position + ResolveEffectiveHeadOffset();
@@ -54,11 +96,36 @@ namespace OpenSourceTeam6.UI.Unity
             if (bubbleTimer > 0f)
             {
                 bubbleTimer -= Time.deltaTime;
-                if (bubbleTimer <= 0f && speechBubbleRoot != null)
-                {
-                    speechBubbleRoot.SetActive(false);
-                }
+                if (bubbleTimer <= 0f) HideBubble();
+                else if (hud != null && bubbleRect != null) PositionBubble(cam);
             }
+        }
+
+        private void PositionBubble(Camera cam)
+        {
+            Rect bounds = hud.rect;
+            const float margin = 18f;
+            if (bounds.width <= 2f * margin || bounds.height <= 2f * margin) return;
+            float width = Mathf.Min(560f, bounds.width - 2f * margin);
+            if (!Mathf.Approximately(bubbleRect.rect.width, width))
+                bubbleRect.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, width);
+            float height = Mathf.Max(60f, speechBubbleText.preferredHeight + 24f);
+            if (!Mathf.Approximately(bubbleRect.rect.height, height))
+                bubbleRect.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, height);
+
+            // 직원이 시야 뒤에 있으면 좌우가 뒤집힌 투영 좌표 대신 화면 위쪽에 대사를 고정한다.
+            Vector2 position = bounds.center + Vector2.up * (bounds.height * 0.22f);
+            if (cam != null && followTarget != null)
+            {
+                Vector3 screen = cam.WorldToScreenPoint(transform.position);
+                if (screen.z > cam.nearClipPlane &&
+                    RectTransformUtility.ScreenPointToLocalPointInRectangle(hud, screen, null, out Vector2 head))
+                    position = head + Vector2.up * 10f;
+            }
+            float inset = width * 0.5f + margin;
+            position.x = Mathf.Clamp(position.x, bounds.xMin + inset, bounds.xMax - inset);
+            position.y = Mathf.Clamp(position.y, bounds.yMin + margin, bounds.yMax - margin - height);
+            bubbleRect.localPosition = position;
         }
 
         public void SetFollowTarget(Transform target)
@@ -135,10 +202,9 @@ namespace OpenSourceTeam6.UI.Unity
         {
             if (speechBubbleRoot == null || speechBubbleText == null) return;
 
-            if (string.IsNullOrWhiteSpace(dialogue))
+            if (string.IsNullOrWhiteSpace(dialogue) || !isActiveAndEnabled || (hud != null && !hud.gameObject.activeInHierarchy))
             {
-                speechBubbleRoot.SetActive(false);
-                bubbleTimer = 0f;
+                HideBubble();
                 return;
             }
 
@@ -153,6 +219,7 @@ namespace OpenSourceTeam6.UI.Unity
             speechBubbleRoot.SetActive(true);
             UiCrispTypographyUtility.ApplyToHierarchy(speechBubbleRoot);
             bubbleTimer = Mathf.Max(1.5f, bubbleDisplaySeconds);
+            if (hud != null && bubbleRect != null) PositionBubble(Camera.main);
         }
     }
 }

@@ -19,6 +19,7 @@ namespace EmployeeVoice
         private int lastDay = -1;
         private StoreInventoryManager inventory;
         private readonly StoreVisitReviews reviews = new();
+        private readonly Dictionary<int, double> openingReputationByDay = new();
         private readonly List<CheckoutWaitSnapshot> checkoutQueue = new();
         private readonly SortedDictionary<string, int> damagedProducts = new();
 
@@ -95,7 +96,18 @@ namespace EmployeeVoice
         private void OnReviewDayStarted()
         {
             int day = ui.CurrentDayNumber;
-            reviews.BeginDay(day);
+            if (day <= 1) openingReputationByDay.Clear();
+            if (ui.IsReplayingDay && openingReputationByDay.TryGetValue(day, out double startingReputation))
+            {
+                reviews.RestartDay(day, startingReputation);
+                foreach (int recordedDay in new List<int>(openingReputationByDay.Keys))
+                    if (recordedDay > day) openingReputationByDay.Remove(recordedDay);
+            }
+            else
+            {
+                reviews.BeginDay(day);
+                openingReputationByDay[day] = reviews.Reputation;
+            }
             damagedProducts.Clear();
             // Apply before the NPC spawner runs. DayStarted also fires on a day-one retry.
             population.SetDay(day);

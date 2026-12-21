@@ -360,7 +360,11 @@ namespace OpenSourceTeam6.UI.Unity
             Action onToggleReport,
             Action onReturnLobby,
             Func<bool> reportVisibleProvider,
-            float initialRevealDelaySeconds = 0f)
+            float initialRevealDelaySeconds = 0f,
+            int retryDayNumber = 0,
+            bool canRetryCurrent = false,
+            bool canRetryPrevious = false,
+            Action<GameOverRetryChoice> onRetry = null)
         {
             if (!SupportsCinematic(report.EndingType))
             {
@@ -417,7 +421,14 @@ namespace OpenSourceTeam6.UI.Unity
             }
 
             string initialQuote = BuildFallbackEndingReactionQuote(activeEndingType, persona, lastInGameEmployeeDialogue);
-            BuildCinematicLetterboxHud(persona, initialQuote);
+            bool showRetryOptions = retryDayNumber > 0 && EndingPanelPresenter.IsFailureEnding(activeEndingType);
+            BuildCinematicLetterboxHud(
+                persona,
+                initialQuote,
+                retryDayNumber,
+                canRetryCurrent,
+                retryDayNumber > 1 && canRetryPrevious,
+                showRetryOptions ? onRetry : null);
             if (activeEndingType != StoreEndingType.NormalEnding2_SuccessHighStress)
             {
                 RequestLiveAiEndingReaction(activeEndingType, persona, endingStress);
@@ -3161,6 +3172,9 @@ namespace OpenSourceTeam6.UI.Unity
                         }
 
                         gunAnimator = gunInst.GetComponentInChildren<Animator>(true);
+                        // The director plays the prop effects. The vendor clip expects scripts removed above.
+                        if (gunAnimator != null)
+                            gunAnimator.fireEvents = false;
                     }
                     else
                     {
@@ -5570,8 +5584,16 @@ namespace OpenSourceTeam6.UI.Unity
         // Letterbox Cinematic Overlay HUD
         // =========================================================================
 
-        private void BuildCinematicLetterboxHud(EmployeePersonaSetupData persona, string initialAiQuote)
+        private void BuildCinematicLetterboxHud(
+            EmployeePersonaSetupData persona,
+            string initialAiQuote,
+            int retryDayNumber,
+            bool canRetryCurrent,
+            bool canRetryPrevious,
+            Action<GameOverRetryChoice> onRetry)
         {
+            const float controlRightInset = 68f;
+            bool showRetryOptions = onRetry != null;
             hudCanvasObj = new GameObject("EndingCinematicHudCanvas", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
             hudCanvasObj.transform.SetParent(stageRoot.transform, false);
 
@@ -5612,6 +5634,11 @@ namespace OpenSourceTeam6.UI.Unity
                             ? "폭발 엔딩  ·  알바생 스트레스 100 폭주 — 편의점 폭탄 테러"
                             : "화재 엔딩  ·  방화범 신고 실패 — 편의점 전소")));
 
+            if (showRetryOptions)
+            {
+                shortTitle = $"{retryDayNumber}일차 게임 오버  ·  {shortTitle}";
+            }
+
             hudTitleText = CreateUiLabel("TitleText", topBar.transform, uiFont, shortTitle, 30, accentColor, TextAnchor.MiddleCenter);
             StretchRect(hudTitleText.rectTransform, 48f, 8f, -48f, -14f);
 
@@ -5623,14 +5650,14 @@ namespace OpenSourceTeam6.UI.Unity
                 shortfallImpactFlashImg = flashObj.GetComponent<Image>();
             }
 
-            // 하단 시네마틱 레터박스 — 좌하단: 이름 / 입력한 성격 / AI 마지막 한마디, 우하단: 엔딩 리포트 + 메인 화면으로
+            // 하단 레터박스에 알바 대사와 엔딩 조작을 배치한다.
             GameObject botBar = CreateUiPanel("BottomLetterbox", hudCanvasObj.transform, new Color(0.02f, 0.03f, 0.05f, 0.88f));
             RectTransform botRt = botBar.GetComponent<RectTransform>();
             botRt.anchorMin = new Vector2(0f, 0f);
             botRt.anchorMax = new Vector2(1f, 0f);
             botRt.pivot = new Vector2(0.5f, 0f);
             botRt.offsetMin = new Vector2(-32f, -12f);
-            botRt.offsetMax = new Vector2(32f, 152f);
+            botRt.offsetMax = new Vector2(32f, showRetryOptions ? 240f : 152f);
 
             string empName = string.IsNullOrWhiteSpace(persona.EmployeeName)
                 ? EmployeePersonaPresets.Preset1Name
@@ -5676,21 +5703,40 @@ namespace OpenSourceTeam6.UI.Unity
             hudAiQuoteText.horizontalOverflow = HorizontalWrapMode.Wrap;
             SetAnchored(hudAiQuoteText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(68f, -88f), new Vector2(1280f, 44f));
 
-            // 우측 하단: 짧은 카메라 안내 + [엔딩 리포트] & [메인 화면으로] 버튼만 배치
             string hintLine = activeEndingType == StoreEndingType.BadEnding2_StressOverflow
                 ? "[1/2/3] 시점 · [Space] 정지 · [R] 재폭파"
                 : (activeEndingType == StoreEndingType.BadEnding1_TargetShortfall
                     ? "[1/2/3] 시점 · [Space] 정지 · [R] 다시 보기"
                     : "[1/2/3] 시점 전환 · [Space] 자동/수동");
             hudHintText = CreateUiLabel("HintText", botBar.transform, uiFont, hintLine, 14, new Color(0.66f, 0.75f, 0.85f, 0.85f), TextAnchor.MiddleRight);
-            SetAnchored(hudHintText.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-68f, -16f), new Vector2(440f, 24f));
+            SetAnchored(hudHintText.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-controlRightInset, -16f), new Vector2(440f, 24f));
 
             Button reportBtn = CreateUiButton(botBar.transform, uiFont, "엔딩 리포트", new Vector2(-286f, -52f), new Vector2(176f, 54f), new Color(0.20f, 0.36f, 0.56f, 1f), () => onToggleReportCallback?.Invoke());
             hudToggleReportBtnLabel = reportBtn.GetComponentInChildren<Text>(true);
 
-            CreateUiButton(botBar.transform, uiFont, "메인 화면으로", new Vector2(-68f, -52f), new Vector2(200f, 54f), new Color(0.46f, 0.24f, 0.28f, 1f), () => onReturnLobbyCallback?.Invoke());
+            CreateUiButton(botBar.transform, uiFont, "메인 화면으로", new Vector2(-controlRightInset, -52f), new Vector2(200f, 54f), new Color(0.46f, 0.24f, 0.28f, 1f), () => onReturnLobbyCallback?.Invoke());
+
+            if (showRetryOptions)
+            {
+                const float retryRowWidth = 560f;
+                float retryTextRightInset = controlRightInset + retryRowWidth + 24f;
+                ReserveSpaceForRetryButtons(hudNameText.rectTransform, retryTextRightInset);
+                ReserveSpaceForRetryButtons(hudTraitsText.rectTransform, retryTextRightInset);
+                ReserveSpaceForRetryButtons(hudAiQuoteText.rectTransform, retryTextRightInset);
+
+                var retryOptions = new GameOverRetryButtons(botBar.transform, uiFont, 22);
+                Vector2 topRight = Vector2.one;
+                SetAnchored(retryOptions.Root, topRight, topRight, topRight, new Vector2(-controlRightInset, -112f), new Vector2(retryRowWidth, 56f));
+                retryOptions.Configure(canRetryCurrent, canRetryPrevious, onRetry);
+            }
 
             RefreshHudVisibility();
+        }
+
+        private static void ReserveSpaceForRetryButtons(RectTransform text, float rightInset)
+        {
+            text.anchorMax = Vector2.one;
+            text.sizeDelta = new Vector2(-text.anchoredPosition.x - rightInset, text.sizeDelta.y);
         }
 
         private void RequestLiveAiEndingReaction(StoreEndingType endingType, EmployeePersonaSetupData persona, float endingStress)
