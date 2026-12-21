@@ -7,6 +7,22 @@ namespace OpenSourceTeam6.UI.EditorTests
 {
     public sealed class EconomyAndUiRulesTests
     {
+        [TestCase("말을 못 알아듣는 외국인", true)]
+        [TestCase("외국인이라 한국말을 잘 알아듣지 못한다.", true)]
+        [TestCase("한국어가 서툰 직원", true)]
+        [TestCase("특이사항: 한국어가 서툼", true)]
+        [TestCase("한국말을 알아듣기 어려워한다", true)]
+        [TestCase("음성 지시를 가끔 잘 못 알아들어요", true)]
+        [TestCase("외국인이지만 한국어에 능숙하다", false)]
+        [TestCase("외국인", false)]
+        [TestCase("계산이 서툴고 말을 잘 못한다", false)]
+        [TestCase(EmployeePersonaPresets.Preset1Traits, false)]
+        [TestCase(null, false)]
+        public void SpokenLanguageDifficulty_RequiresExplicitDifficulty(string traits, bool expected)
+        {
+            Assert.AreEqual(expected, EmployeePersonaPresets.HasSpokenLanguageDifficulty(traits));
+        }
+
         [Test]
         public void StressRules_ClassifyAndEfficiency_FollowsThresholds()
         {

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 
 namespace OpenSourceTeam6.UI.Core
 {
@@ -368,6 +369,18 @@ namespace OpenSourceTeam6.UI.Core
         public const int MaxTraitLength = 50;
         public const int DefaultHourlyWageWon = 10030;
         public const int DefaultDailyOperatingCostWon = 15000;
+
+        // 출신이 아니라 이력서에 명시한 음성 이해의 어려움만 판정한다.
+        public static bool HasSpokenLanguageDifficulty(string traits)
+        {
+            if (string.IsNullOrWhiteSpace(traits)) return false;
+            string text = Regex.Replace(traits, @"\s+", "");
+            const string listening = @"(?:한국어|한국말|말|음성(?:명령|지시)?|지시)(?:을|를|이|가|에|은|는)?" +
+                @"(?:가끔|종종|잘|제대로|일부)*(?:못알아듣|못알아들|알아듣지못|알아듣기어려|이해하지못|이해를?못|못이해|이해가어려|이해력이낮)";
+            const string language = @"(?:한국어|한국말)(?:이|가|에|는|를)?(?:아직|조금|많이|잘)*" +
+                @"(?:서툴|서툰|서툼|서투|미숙|익숙하지않|못함|못해|못하)";
+            return Regex.IsMatch(text, listening) || Regex.IsMatch(text, language);
+        }
 
         public const string Preset1Name = "김민수";
         public const string Preset1Traits = "성실하고 예의 바르지만 반복 재촉에는 스트레스를 받는다.";

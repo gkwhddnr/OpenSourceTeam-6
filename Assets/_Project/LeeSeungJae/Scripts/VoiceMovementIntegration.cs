@@ -56,6 +56,10 @@ namespace EmployeeVoice
         [SerializeField] private string microphoneDeviceName = "";
         [Tooltip("Boost quiet microphone recordings before transcription.")]
         [SerializeField] private bool boostQuietInput = true;
+        [InspectorName("음성 지시 재질문 확률 (%)")]
+        [Tooltip("말을 알아듣기 어려운 특이사항이 있는 직원에게만 적용합니다. 재질문 직후에는 한 번 건너뜁니다.")]
+        [SerializeField, Range(0, 100)] private int voiceRepeatChancePercent = 30;
+        private bool awaitingVoiceRetry;
         [Tooltip("Log transcripts and employee lines to the Console and enable in-memory comparisons (F10/F11).")]
         [SerializeField] private bool enableVoiceDiagnostics = false;
         [Tooltip("Use store vocabulary as Whisper context. Compare with F11.")]
@@ -287,6 +291,7 @@ namespace EmployeeVoice
             fatigueFloat = personality.fatigue;
             currentProfile = EmployeePersonaPresets.InferProfileFromTraits(personality.traits);
             workFatigueMultiplier = 1f;
+            awaitingVoiceRetry = false;
             stagedPersonaEvaluation = null;
             reason = "";
             UpdateHud();
@@ -295,6 +300,7 @@ namespace EmployeeVoice
 
         private void OnPersonaConfirmed(EmployeePersonaSetupData setupData)
         {
+            awaitingVoiceRetry = false;
             PersonaEvaluationResult evaluation = stagedPersonaEvaluation;
             stagedPersonaEvaluation = null;
             if (evaluation != null && evaluation.RequestId != appliedPersonaRequestId &&
@@ -455,6 +461,7 @@ namespace EmployeeVoice
 
         private void OnDayStarted()
         {
+            awaitingVoiceRetry = false;
             CancelWork();
             isEmployeeResting = false;
             StopEmployeeCleaningPhase();
@@ -482,12 +489,31 @@ namespace EmployeeVoice
             }
         }
 
-        private string ModelPath(string configured)
+        private static string ModelPath(string configured)
         {
             if (string.IsNullOrWhiteSpace(configured)) return "";
-            return !Application.isEditor && !Path.IsPathRooted(configured)
-                ? Path.Combine(Application.persistentDataPath, "EmployeeVoiceModels", Path.GetFileName(configured))
-                : Path.GetFullPath(configured);
+            if (Application.isEditor || Path.IsPathRooted(configured))
+            {
+                string path = Path.GetFullPath(configured);
+                return FindWhisperModel(path) ?? path;
+            }
+
+            string modelName = Path.GetFileName(configured);
+            string installed = Path.Combine(Application.persistentDataPath, "EmployeeVoiceModels", modelName);
+            string bundled = Path.Combine(Application.streamingAssetsPath, "EmployeeVoiceModels", modelName);
+            return FindWhisperModel(installed) ?? FindWhisperModel(bundled) ?? bundled;
+        }
+
+        private static string FindWhisperModel(string path)
+        {
+            const string SmallModelName = "ggml-small-q5_1.bin";
+            string directory = Path.GetDirectoryName(path) ?? string.Empty;
+            string turbo = Path.Combine(directory, "ggml-large-v3-turbo-q5_0.bin");
+            if (path.EndsWith(SmallModelName, StringComparison.OrdinalIgnoreCase) && File.Exists(turbo)) return turbo;
+            if (File.Exists(path)) return path;
+
+            string small = Path.Combine(directory, SmallModelName);
+            return File.Exists(small) ? small : null;
         }
 
         private void SetupWhisper()
@@ -495,22 +521,6 @@ namespace EmployeeVoice
             try
             {
                 string path = ModelPath(whisperModelPath);
-                if (!string.IsNullOrEmpty(path))
-                {
-                    string dir = Path.GetDirectoryName(path) ?? string.Empty;
-                    string turboPath = Path.Combine(dir, "ggml-large-v3-turbo-q5_0.bin");
-                    string legacySmallPath = Path.Combine(dir, "ggml-small-q5_1.bin");
-
-                    if (path.EndsWith("ggml-small-q5_1.bin", StringComparison.OrdinalIgnoreCase) && File.Exists(turboPath))
-                    {
-                        path = turboPath;
-                    }
-                    else if (!File.Exists(path) && File.Exists(legacySmallPath))
-                    {
-                        path = legacySmallPath;
-                    }
-                }
-
                 if (!File.Exists(path)) { Debug.LogWarning("[VoiceIntegration] Whisper model missing: " + path); return; }
                 bool useGpuRequested = enableWhisperGpu || path.EndsWith("ggml-large-v3-turbo-q5_0.bin", StringComparison.OrdinalIgnoreCase);
                 var root = new GameObject("Whisper runtime");
@@ -1120,7 +1130,7 @@ namespace EmployeeVoice
                     !NavMesh.SamplePosition(hit.point, out NavMeshHit navHit, 0.5f,
                         new NavMeshQueryFilter { agentTypeID = agent.agentTypeID, areaMask = agent.areaMask })) break;
                 selectedDestination = navHit.position;
-                Feedback(CommandFeedbackKind.Info, "이동 위치를 지정했습니다. R을 누르고 '저기로 가'라고 말씀해 주세요.");
+                Feedback(CommandFeedbackKind.Info, "이동 위치를 지정했습니다. [V]를 누르고 '저기로 가'라고 말씀해 주세요.");
                 return;
             }
             Feedback(CommandFeedbackKind.Info, "이동 가능한 바닥을 조준해 다시 클릭해 주세요.");
@@ -1206,7 +1216,7 @@ namespace EmployeeVoice
                 if (enableVoiceDiagnostics) Debug.Log("[VoiceIntegration] Recognized: " + transcript);
                 ui.PushVoiceStage(VoiceProcessStage.Processing, transcript);
                 processing = false;
-                await ProcessText(transcript, utteranceDestination, requestId, inputTimer);
+                await ProcessText(transcript, utteranceDestination, requestId, inputTimer, fromMicrophone: true);
             }
             catch (Exception ex) { if (IsCurrent(request)) Fail(CommandFeedbackKind.SystemOrMoveError, "음성 인식 실패: " + ex.Message); }
             finally { if (ownsTranscription) transcriptionInFlight = false; }
@@ -1221,7 +1231,28 @@ namespace EmployeeVoice
             _ = ProcessText(transcript, selectedDestination, Guid.NewGuid().ToString("D"), Stopwatch.StartNew());
         }
 
-        private async Task ProcessText(string text, Vector3? destination, string requestId, Stopwatch inputTimer)
+        private bool TryRequestVoiceRepeat(string text)
+        {
+            if (awaitingVoiceRetry)
+            {
+                awaitingVoiceRetry = false;
+                return false;
+            }
+            if (voiceRepeatChancePercent <= 0 ||
+                !EmployeePersonaPresets.HasSpokenLanguageDifficulty(personality.traits) ||
+                UnityEngine.Random.Range(0, 100) >= voiceRepeatChancePercent) return false;
+
+            // 인식은 성공했다. 기존 업무를 중단하거나 새 지시를 AI에 보내지 않고 되묻는다.
+            awaitingVoiceRetry = true;
+            ui.PushVoiceStage(VoiceProcessStage.Idle, text);
+            ui.PushCommandFeedback(new VoiceCommandFeedback(CommandFeedbackKind.Info, text, "ASK_REPEAT",
+                "직원이 지시를 이해하지 못했습니다. 다시 말하거나 Tab으로 입력하세요.",
+                "사장님, 잘 못 알아들었어요. 한 번만 더 말씀해 주실래요?"));
+            return true;
+        }
+
+        private async Task ProcessText(string text, Vector3? destination, string requestId, Stopwatch inputTimer,
+            bool fromMicrophone = false)
         {
             if (ui == null || ui.CurrentMode != UiScreenMode.InGame) return;
             if (string.IsNullOrWhiteSpace(text) || text.Length > 512)
@@ -1251,13 +1282,15 @@ namespace EmployeeVoice
                 }
             }
             if (processing || inferenceInFlight) { Feedback(CommandFeedbackKind.Info, "이전 명령을 처리 중입니다."); return; }
+            if (fromMicrophone && !cancelledImmediately && TryRequestVoiceRepeat(text)) return;
             if (aiService == null) aiService = new GatewayEmployeeAiService(gatewayBaseUrl);
             processing = true;
             inferenceInFlight = true;
             int request = generation;
             var cancellation = new CancellationTokenSource();
             decisionCancellation = cancellation;
-            ui.PushVoiceStage(VoiceProcessStage.Processing, text);
+            // 마이크 발화는 인식 직후 이미 대화 기록에 추가됐다.
+            if (!fromMicrophone || cancelledImmediately) ui.PushVoiceStage(VoiceProcessStage.Processing, text);
             try
             {
                 var snapshot = new EmployeeAiRequest(requestId, text, personality, activeWorkRole, activeMove != 0);
