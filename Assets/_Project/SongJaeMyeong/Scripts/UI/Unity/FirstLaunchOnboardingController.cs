@@ -12,9 +12,8 @@ namespace OpenSourceTeam6.UI.Unity
     using Time = UnityEngine.Time;
 
     /// <summary>
-    /// 프로그램 최초 실행 시 1회만 재생되는 오프닝 문구("살고 싶은 자, 일하라") 및
-    /// 최초 플레이 이력서 좌상단 가이드(주변 어둡게 강조 + E키 확인 전 모든 입력 차단)를 관리한다.
-    /// 상태는 Application.persistentDataPath/first_launch_state.json 파일에 영구 저장된다.
+    /// 게임을 실행할 때마다 오프닝을 한 번 재생한다.
+    /// 이력서 안내의 확인 여부만 first_launch_state.json에 보관한다.
     /// </summary>
     public sealed class FirstLaunchOnboardingController : MonoBehaviour
     {
@@ -23,12 +22,13 @@ namespace OpenSourceTeam6.UI.Unity
         [Serializable]
         private sealed class FirstLaunchStateData
         {
-            public bool hasCompletedBootIntro;
             public bool hasCompletedResumeGuide;
         }
 
-        [Header("최초 실행 인트로 설정")]
-        [SerializeField] private string bootIntroMessage = "살고 싶은 자, 일하라";
+        private static bool bootIntroStartedThisSession;
+
+        [Header("게임 시작 인트로 설정")]
+        [SerializeField] private string bootIntroMessage = "살아남고 싶은자 일해라";
         [SerializeField, Min(0f)] private float bootInitialBlackSeconds = 0.25f;
         [SerializeField, Min(0.05f)] private float bootTextFadeInSeconds = 0.75f;
         [SerializeField, Min(0f)] private float bootTextHoldSeconds = 1.80f;
@@ -63,6 +63,13 @@ namespace OpenSourceTeam6.UI.Unity
 
         public static string StateFilePath => Path.Combine(Application.persistentDataPath, StateFileName);
 
+        // 도메인 리로드가 꺼진 에디터에서도 새 Play 세션마다 한 번만 재생한다.
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetBootIntroSession()
+        {
+            bootIntroStartedThisSession = false;
+        }
+
         public static void ResetSavedState()
         {
             try
@@ -81,27 +88,13 @@ namespace OpenSourceTeam6.UI.Unity
 
         public bool TryPlayFirstLaunchBootIntro(Font uiFont, Action onCompleted = null)
         {
-            if (!Application.isPlaying)
+            if (!Application.isPlaying || bootIntroStartedThisSession)
             {
                 return false;
             }
-
-            FirstLaunchStateData state = LoadState();
-            if (state.hasCompletedBootIntro)
-            {
-                return false;
-            }
-
-            // 다음 프로그램 실행부터는 다시 뜨지 않도록 최초 실행 기록을 즉시 저장한다.
-            state.hasCompletedBootIntro = true;
-            SaveState(state);
 
             EnsureBootIntroOverlay(uiFont);
-            if (bootIntroCoroutine != null)
-            {
-                StopCoroutine(bootIntroCoroutine);
-            }
-
+            bootIntroStartedThisSession = true;
             bootIntroCompletedCallback = onCompleted;
             IsBootIntroActive = true;
             bootIntroCoroutine = StartCoroutine(CoPlayBootIntro());

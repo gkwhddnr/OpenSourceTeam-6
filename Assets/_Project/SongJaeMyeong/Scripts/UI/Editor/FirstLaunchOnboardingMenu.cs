@@ -7,12 +7,12 @@ namespace OpenSourceTeam6.UI.Editor
 {
     public static class FirstLaunchOnboardingMenu
     {
-        [MenuItem("OpenSourceTeam6/UI/최초 실행 인트로·이력서 가이드 기록 초기화")]
+        [MenuItem("OpenSourceTeam6/UI/이력서 가이드 확인 기록 초기화")]
         public static void ResetFirstLaunchOnboardingState()
         {
             string path = FirstLaunchOnboardingController.StateFilePath;
             FirstLaunchOnboardingController.ResetSavedState();
-            Debug.Log("[FirstLaunchOnboarding] 최초 실행 기록을 초기화했습니다. 다음 Play 시 오프닝 문구와 이력서 가이드가 다시 표시됩니다.\n경로: " + path);
+            Debug.Log("[FirstLaunchOnboarding] 채용 이력서 안내를 다시 표시합니다.\n경로: " + path);
         }
 
         [MenuItem("OpenSourceTeam6/UI/최초 실행 기록 폴더 열기")]

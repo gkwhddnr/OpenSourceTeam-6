@@ -6,7 +6,6 @@ using OpenSourceTeam6.UI.Core;
 using UnityEngine;
 using UnityEngine.AI;
 using UnityEngine.InputSystem;
-using UnityEngine.UI;
 
 namespace OpenSourceTeam6.UI.Unity
 {
@@ -74,8 +73,6 @@ namespace OpenSourceTeam6.UI.Unity
         private bool externalVoiceActive;
         private MonoBehaviour externalVoiceComponent;
         private SettingsPanelPresenter boundSettingsPanel;
-        private GameObject shortcutGuideObject;
-        private bool hasUpgradedShortcutGuideTypography;
 
         private void OnEnable()
         {
@@ -143,84 +140,6 @@ namespace OpenSourceTeam6.UI.Unity
             }
         }
 
-        private void SyncShortcutGuideVisibility()
-        {
-            if (shortcutGuideObject == null)
-            {
-                Transform guideTr = transform.Find("DemoShortcutGuide");
-                if (guideTr != null)
-                {
-                    shortcutGuideObject = guideTr.gameObject;
-                }
-            }
-
-            if (shortcutGuideObject == null || uiController == null) return;
-
-            bool shouldShow = uiController.CurrentMode == UiScreenMode.InGame &&
-                              !uiController.IsSettlementVisible &&
-                              !uiController.IsEndingVisible;
-            if (shortcutGuideObject.activeSelf != shouldShow)
-            {
-                shortcutGuideObject.SetActive(shouldShow);
-            }
-
-            if (shouldShow)
-            {
-                UpgradeShortcutGuideTypographyOnce();
-            }
-        }
-
-        private void UpgradeShortcutGuideTypographyOnce()
-        {
-            if (hasUpgradedShortcutGuideTypography || shortcutGuideObject == null) return;
-            hasUpgradedShortcutGuideTypography = true;
-
-            RectTransform cardRt = shortcutGuideObject.GetComponent<RectTransform>();
-            if (cardRt != null)
-            {
-                cardRt.anchoredPosition = new Vector2(-18f, 48f);
-                cardRt.sizeDelta = new Vector2(496f, 336f);
-            }
-
-            Transform contentTr = shortcutGuideObject.transform.Find("PostItContent");
-            if (contentTr is RectTransform contentRt)
-            {
-                contentRt.sizeDelta = new Vector2(808f, 484f);
-            }
-
-            Text guideTxt = shortcutGuideObject.GetComponentInChildren<Text>(true);
-            if (guideTxt == null) return;
-
-            Font readableFont = ResolveReadableGuideFont();
-            if (readableFont != null)
-            {
-                guideTxt.font = readableFont;
-            }
-
-            guideTxt.fontSize = Mathf.Max(guideTxt.fontSize, 42);
-            guideTxt.lineSpacing = 1.24f;
-            guideTxt.text =
-                "[조작 가이드 · 음성/명령]\n" +
-                "• WASD : 이동 · E : 결제 / 안내 / 메뉴얼\n" +
-                "• V : 음성 지시 · Tab : 텍스트 명령\n" +
-                "• Q : 매장 지도 · G : 알바 메모 · H : 대화\n" +
-                "• 좌클릭 : 이동 지정 · P / Esc : 일시정지";
-        }
-
-        private Font ResolveReadableGuideFont()
-        {
-            if (uiController != null)
-            {
-                Transform bannerTr = uiController.transform.Find("InGameHud/VoiceFeedbackDock/VoiceDockContent/FeedbackBanner/FeedbackBannerText");
-                if (bannerTr != null && bannerTr.TryGetComponent(out Text bannerTxt) && bannerTxt.font != null)
-                {
-                    return bannerTxt.font;
-                }
-            }
-
-            return null;
-        }
-
         private void BindSettingsMicrophoneRelay()
         {
             if (!externalVoiceActive || uiController == null) return;
@@ -255,8 +174,6 @@ namespace OpenSourceTeam6.UI.Unity
 
         private void Update()
         {
-            SyncShortcutGuideVisibility();
-
             bool pausedOrNotInGame = uiController == null ||
                 uiController.CurrentMode != UiScreenMode.InGame ||
                 uiController.IsPauseMenuOpen ||

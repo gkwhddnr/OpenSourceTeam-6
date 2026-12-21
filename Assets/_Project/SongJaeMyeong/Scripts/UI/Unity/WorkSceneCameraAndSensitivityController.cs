@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using OpenSourceTeam6.Customers.Unity;
 using OpenSourceTeam6.Movement.Unity;
@@ -67,6 +68,8 @@ namespace OpenSourceTeam6.UI.Unity
         private bool isSubscribedToUi;
         private IDisposable transitionInputLock;
         private Transform employeeTransform;
+        private CharacterAppearance hiddenEmployeeAppearance;
+        private readonly List<Renderer> hiddenEmployeeRenderers = new List<Renderer>();
         private Vector3 initialEmployeePosition;
         private Quaternion initialEmployeeRotation = Quaternion.identity;
         private bool hasCapturedEmployeeSpawn;
@@ -141,6 +144,8 @@ namespace OpenSourceTeam6.UI.Unity
 
         private void OnDisable()
         {
+            RestoreEmployeeVisuals();
+            hasInitializedCameraMode = false;
             UnbindUiEvents();
             ReleaseTransitionInputLock();
             StopPlayerFootstepsImmediate();
@@ -687,6 +692,37 @@ namespace OpenSourceTeam6.UI.Unity
             ApplyCameraMode(shouldUseFirstPerson, force: true);
         }
 
+        // 로비의 착석 모델은 별도 캐릭터다. 영업 직원의 AI, 이동, 채용 미리보기는 계속 사용할 수 있어야 한다.
+        private void HideEmployeeVisuals()
+        {
+            if (employeeTransform == null) return;
+            if (hiddenEmployeeAppearance == null && employeeTransform.TryGetComponent(out hiddenEmployeeAppearance))
+            {
+                hiddenEmployeeAppearance.AppearanceChanged += HideEmployeeVisuals;
+            }
+
+            foreach (var renderer in employeeTransform.GetComponentsInChildren<Renderer>(true))
+            {
+                if (renderer.forceRenderingOff) continue;
+                renderer.forceRenderingOff = true;
+                hiddenEmployeeRenderers.Add(renderer);
+            }
+        }
+
+        private void RestoreEmployeeVisuals()
+        {
+            if (hiddenEmployeeAppearance != null)
+            {
+                hiddenEmployeeAppearance.AppearanceChanged -= HideEmployeeVisuals;
+                hiddenEmployeeAppearance = null;
+            }
+            foreach (var renderer in hiddenEmployeeRenderers)
+            {
+                if (renderer != null) renderer.forceRenderingOff = false;
+            }
+            hiddenEmployeeRenderers.Clear();
+        }
+
         private void ApplyCameraMode(bool useFirstPerson, bool force)
         {
             if (!force && hasInitializedCameraMode && isUsingFirstPersonCamera == useFirstPerson)
@@ -697,6 +733,8 @@ namespace OpenSourceTeam6.UI.Unity
             hasInitializedCameraMode = true;
             isUsingFirstPersonCamera = useFirstPerson;
             EnsurePlayerAstronautVisual();
+            if (useFirstPerson) RestoreEmployeeVisuals();
+            else HideEmployeeVisuals();
 
             if (lobbyOverviewCamera != null)
             {

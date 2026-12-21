@@ -345,7 +345,6 @@ namespace OpenSourceTeam6.UI.Unity
             GameObject slot = new GameObject($"CharWarmupProxy_{index}");
             slot.SetActive(false);
             slot.transform.SetParent(warmupProxyRoot.transform, false);
-            slot.transform.localScale = Vector3.one * 0.04f;
 
             GameObject instance = Instantiate(baseCharPrefab, slot.transform, false);
             instance.name = $"ProxyModel_{index}";
@@ -366,6 +365,9 @@ namespace OpenSourceTeam6.UI.Unity
                 if (colliders[i] != null)
                 {
                     colliders[i].enabled = false;
+                    // Unity validates the step offset on activation even for a disabled controller.
+                    if (colliders[i] is CharacterController controller)
+                        controller.stepOffset = 0f;
                 }
             }
 
@@ -400,6 +402,7 @@ namespace OpenSourceTeam6.UI.Unity
                 }
             }
 
+            slot.transform.localScale = Vector3.one * 0.04f;
             slot.SetActive(true);
             return slot.transform;
         }

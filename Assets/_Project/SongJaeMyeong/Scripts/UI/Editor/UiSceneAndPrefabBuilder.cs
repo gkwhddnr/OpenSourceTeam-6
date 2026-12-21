@@ -3123,49 +3123,6 @@ namespace OpenSourceTeam6.UI.Editor
             driverSo.FindProperty("restTarget").objectReferenceValue = restTarget;
             driverSo.ApplyModifiedPropertiesWithoutUndo();
 
-            Canvas demoHintCanvas = demoObj.AddComponent<Canvas>();
-            demoHintCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            demoHintCanvas.sortingOrder = 49;
-            CanvasScaler hintScaler = demoObj.AddComponent<CanvasScaler>();
-            hintScaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            hintScaler.referenceResolution = new Vector2(1920f, 1080f);
-            hintScaler.matchWidthOrHeight = 0.5f;
-
-            GameObject hintBox = CreatePostItNoteCard(
-                "DemoShortcutGuide",
-                demoObj.transform,
-                _smoothRectSprite != null ? _smoothRectSprite : whiteSprite,
-                new Vector2(1f, 0f),
-                new Vector2(1f, 0f),
-                new Vector2(1f, 0f),
-                new Vector2(-18f, 48f),
-                new Vector2(496f, 336f),
-                tiltDegrees: -1.8f,
-                tintColor: new Color(1f, 0.99f, 0.96f, 1f),
-                out Transform hintContent,
-                topPad: 56f,
-                bottomPad: 38f,
-                sidePad: 46f,
-                contentSupersample: 2f);
-            hintBox.GetComponent<Image>().raycastTarget = false;
-
-            Text hintTxt = CreatePaperText(
-                "ShortcutText",
-                hintContent,
-                ResolvePrimaryUiFont(),
-                "[조작 가이드 · 음성/명령]\n" +
-                "• WASD : 이동 · E : 결제 / 안내 / 메뉴얼\n" +
-                "• V : 음성 지시 · Tab : 텍스트 명령\n" +
-                "• Q : 매장 지도 · G : 알바 메모 · H : 대화\n" +
-                "• 좌클릭 : 이동 지정 · P / Esc : 일시정지",
-                42,
-                FontStyle.Normal,
-                new Color(0.16f, 0.14f, 0.12f, 1f),
-                TextAnchor.UpperLeft);
-            hintTxt.lineSpacing = 1.24f;
-            hintTxt.raycastTarget = false;
-            StretchFull(hintTxt.rectTransform);
-
             EditorSceneManager.SaveScene(scene, WorkScenePath);
         }
 
